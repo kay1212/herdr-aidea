@@ -42,6 +42,12 @@ bash tests/install.test.sh
 
 全部在暫存目錄進行，不碰真正的 Herdr。
 
+停靠面板的判斷邏輯（`mods/ide/dock.js`，不匯入 Herdr 模組）：
+
+```sh
+node --test tests/dock.test.mjs
+```
+
 編輯器行為無法送按鍵，用指令與截圖：
 
 ```sh
