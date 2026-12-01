@@ -20,6 +20,7 @@ const HINTS = [
 ];
 const findLast = (list, test) => { for (let i = list.length - 1; i >= 0; i--) if (test(list[i])) return list[i]; return undefined; };
 const findLastIndex = (list, test) => { for (let i = list.length - 1; i >= 0; i--) if (test(list[i])) return i; return -1; };
+const NOTICE_MS = 4000;
 const KIND_COLOR = { class: "#6897BB", interface: "#6897BB", trait: "#6897BB", enum: "#6897BB", function: "#FFC66D", method: "#FFC66D", const: "#9876AA" };
 
 export class EditorView {
@@ -76,7 +77,7 @@ export class EditorView {
   get tab() { return this.tabs[this.active] ?? null; }
   abs(file) { return file.startsWith("/") ? file : `${this.root}/${file}`; }
   rel(file) { return this.root ? L.relative(this.root, file) : file; }
-  say(text) { this.message = { text, until: Date.now() + 4000 }; }
+  say(text) { this.message = { text, until: Date.now() + NOTICE_MS }; }
 
   storeKey() { return `ide.tabs:${this.root}`; }
   persist() {
@@ -276,8 +277,9 @@ export class EditorView {
   closeTab(index, cx, force) {
     const tab = this.tabs[index];
     if (!tab) return;
-    if (tab.dirty && !force && !tab.confirm) {
-      tab.confirm = true;
+    // The second close only counts while the warning is still on screen; a stale confirmation would discard edits silently.
+    if (tab.dirty && !force && !(tab.confirmUntil > Date.now())) {
+      tab.confirmUntil = Date.now() + NOTICE_MS;
       this.say(`${L.basename(tab.path)} has unsaved changes: close again to discard`);
       return;
     }
