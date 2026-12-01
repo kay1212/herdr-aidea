@@ -1,6 +1,6 @@
 ## 1. 先確認 Herdr 的行為
 
-- [ ] 1.1 在暫存的 `HERDR_APP_HOME` 之外無法實驗，所以用一個丟棄用的小 mod（不進 repo）停靠在 layout 的測試節點，記錄鍵盤焦點在它身上時 `focused()` 與 `spaces()` 的回傳值；做完移除該 mod 與測試節點
+- [ ] 1.1 問過 Kay 後，在真正的 Herdr 做一次小實驗：放一個丟棄用的小 mod（不進 repo）到 layout 的臨時節點，記錄鍵盤焦點在它身上時 `focused()` 與 `spaces()` 的回傳值；做完移除該 mod 與臨時節點，layout 檔還原成實驗前的內容
 - [ ] 1.2 確認 `layout()` 節點的隱藏欄位名稱與 `layout.toggle`、`layout.show`、`layout.hide` 對欄節點的效果
 - [ ] 1.3 把 1.1、1.2 的結果寫進 `design.md` 的 Context；結果若與 D4 的假設不同，先調整設計並告知 Kay 再往下
 
