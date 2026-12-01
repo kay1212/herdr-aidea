@@ -20,6 +20,7 @@ mods/ide/
   search.js    搜尋彈窗（SearchView）
   lib.js       共用函式：檔案清單、rg、CodeGraph、大綱解析、文字位置換算
   find.js      檔案內尋找的純邏輯，不匯入 Herdr 模組（測試在 tests/find.test.mjs）
+  click.js     點擊跳轉的判斷邏輯，不匯入 Herdr 模組（測試在 tests/click.test.mjs）
   link.js      終端機 cmd-click 檔案路徑的處理
 
 mods/ide-files/  mods/ide-symbols/  mods/ide-text/  mods/ide-recent/
@@ -107,6 +108,17 @@ mods/ide-files/  mods/ide-symbols/  mods/ide-text/  mods/ide-recent/
 | `copyPath` | ⇧⌘C | 複製 `相對路徑:行號` |
 | `files` / `symbols` / `text` / `recent` | 無（走全域鍵） | 開搜尋彈窗 |
 | `escape` | Esc（`on_key_down`） | 關指令列或結果面板，焦點回編輯器 |
+
+### 點擊跳轉（⌘ 點擊、⇧⌘ 點擊）
+
+編輯元件不回報滑鼠點在哪個字上，但點擊會移動游標，而外層 `div#ide-editor` 的事件處理執行時元件已經改完選取了。所以做法是：按下時記錄，放開時用游標位置呼叫現有的 `definition` 或 `usages`。
+
+- `this.press`：按下時記的 `{ state, mods, clicks, pos, before, down }`。它不是工作區欄位。三個作廢條件：放開時 `press.state` 不是目前分頁的編輯元件；在編輯區外按下任何滑鼠鍵（`on_mouse_down_out`）；`switchTo`。不作廢的話，在編輯區按下、拖到外面才放開留下的記錄，會跟之後不相干的一次放開配成對。
+- `clickTarget`（`click.js`）決定要不要觸發：要按著 ⌘、不能有 ⌥ 或 ⌃、`click_count` 是 1、按下與放開的距離不超過 `DRAG_PX`、按下與放開的選取範圍相同。只比選取範圍不夠，因為拖捲軸或在行尾空白拖曳不會改選取。雙擊的第一下會照單擊觸發；擋第二下是因為第一下可能已經跳走，第二下會落在新位置上。
+- ⇧ 點擊會把選取從原本的游標延伸到點擊處，`selected_range()` 不說哪一端是點擊處，所以要事先記下原本的游標：`tab.before`。不用 `tab.at`，它最多落後一個 `tick`，而且還負責判斷要不要更新麵包屑。
+- `tab.before` 的更新時機：滑鼠在編輯區上移動而且沒按著按鍵、修飾鍵改變、放開事件處理結尾、`tick`（這四個經過 `noteBefore`，`tab.land` 存在時不寫入，免得記到跳轉的輔助行），以及 `settle` 選完最後一個位置之後。
+- 觸發前先用 `L.wordAt` 確認位置上有識別字，沒有就靜靜不做事。`L.wordAt` 會把緊貼游標左邊的識別字算進來，這是刻意保留的（點在最後一個字母的右半邊游標就落在那裡），代價是行尾空白的誤觸發（`docs/spec.md` 已知問題）。
+- `clickUp` 呼叫 `definition`、`usages` 之後要自己 `cx.notify()`；這兩個函式不要求重畫，鍵盤指令是靠 `on_action` 代勞。
 
 ### 尋找與符合處面板
 
@@ -205,7 +217,6 @@ Herdr 會在第一次看到時把 `ide` 加進個人 layout 的 `link_handlers`�
 沒有游標螢幕座標、文字裝飾、滑鼠點擊位置、行號欄標記。因此做不到：
 
 - 跟著游標的補全選單
-- cmd-click 程式碼跳轉
 - 錯誤波浪線
 - 行內參數名提示
 - 多游標的程式控制
