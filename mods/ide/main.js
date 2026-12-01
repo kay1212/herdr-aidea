@@ -2,11 +2,12 @@ import { View } from "gpui-kit";
 import { props } from "herdr";
 import { EditorView } from "./editor.js";
 import { SearchView } from "./search.js";
+import { ToggleView } from "./toggle.js";
 
 export default class Ide extends View {
   init(_props, cx) {
     const p = props() ?? {};
-    this.impl = p.view === "search" ? new SearchView() : new EditorView();
+    this.impl = p.role === "toggle" ? new ToggleView() : p.view === "search" ? new SearchView() : new EditorView();
     this.impl.init(p, cx);
   }
 

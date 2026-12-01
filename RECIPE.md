@@ -65,19 +65,44 @@ Esc 先關指令列，再關結果面板。
 
 搜尋彈窗：Tab 與 Shift-Tab 切換模式。Files 是對 `rg --files` 的模糊比對（300 筆，快取 30 秒）。Symbols 要兩個字元以上，查索引（80 筆）。Find in Files 要兩個字元以上，執行 `rg`（400 筆），有區分大小寫、整字、正規表示式三個開關。Recent 列出這個根目錄開過的檔案。Enter 或點擊開啟結果。
 
+**停靠面板（選用）：**
+
+除了窗格，編輯器也可以停靠在 layout 右側，用分頁列的按鈕顯示或隱藏。面板跟著焦點終端所在的專案切換，每個專案保留自己的分頁與未存檔的修改；面板存在時，從搜尋彈窗或終端機連結開的檔案會開在面板裡。
+
+要讓某個個人 layout 有它，在該 layout 檔（`layouts/<名稱>.json`）加兩個節點。改之前先備份；Herdr 存檔即時生效。
+
+分頁列所在的 `row` 裡，放在分頁區塊之後：
+
+```json
+{ "id": "ide-toggle", "type": "block", "size": { "px": 70 },
+  "content": { "mod": "ide", "props": { "role": "toggle" } } }
+```
+
+內容區的 `row` 裡，放在終端區塊之後：
+
+```json
+{ "id": "ide-panel", "type": "column", "hidden": true,
+  "size": { "px": 620 }, "min": 380, "max": 1400,
+  "children": [
+    { "id": "ide", "type": "block", "content": { "mod": "ide", "props": { "role": "dock" } } }
+  ] }
+```
+
+面板節點的 `id` 必須是 `ide-panel`，按鈕與開檔都靠它找面板。另外在 layout 的根節點加上 `"link_handlers": ["ide"]`（已有清單就把 `"ide"` 加進去），終端機連結才會送到編輯器。
+
 **用什麼做的：**
 
-- `mods/ide/`：`main.js` 依 `props().view` 選畫面（`"search"` 是彈窗，其餘是編輯窗格）；`editor.js`、`search.js`、`lib.js`、`link.js`；`mod.json` 有 `"place": "none"`、`"focusable": true`、`link_handlers` 與五個 `palette` 項目。
+- `mods/ide/`：`main.js` 依 `props()` 選畫面（`role: "toggle"` 是分頁列的按鈕，`view: "search"` 是彈窗，其餘是編輯器；`role: "dock"` 讓編輯器以停靠面板的方式運作）；`editor.js`、`search.js`、`lib.js`、`link.js`、`toggle.js`、`dock.js`（不匯入 Herdr 的判斷邏輯，可用 `node --test` 測）；`mod.json` 有 `"place": "none"`、`"focusable": true`、`link_handlers` 與五個 `palette` 項目。
 - `mods/ide-files`、`ide-symbols`、`ide-text`、`ide-recent`：1×1 的 popup，呼叫 `openOverlay({ mod: "ide", kind: "dialog", frame: "none", width: 860, height: 0.74, props: { view: "search", mode } })` 後關掉自己。按鍵可以用名稱開 mod，但不能帶 props。
 - 編輯窗格的 props：`{ root }`。搜尋彈窗的 props：`{ view: "search", mode, root?, seed? }`。
 - 來自 `gpui-kit`：`View`、`div`。
 - 來自 `gpui-base`：`Editor`、`EditorState`、`Input`、`InputState`、`ScrollHandle`、`v_flex`、`h_flex`。
 - 來自 `herdr`：`exec`、`readTextFile`、`writeTextFile`、`nextCommand`、`openOverlay`、`closeOverlay`、`panes`、`focused`、`shared`、`setShared`、`run`、`props`、`theme`、`settings`、`window`、`checking`。
-- 執行的 app 指令：`tab.new`、`tab.select`、`pane.focus`。
+- 執行的 app 指令：`tab.new`、`tab.select`、`pane.focus`、`layout.toggle`、`layout.show`、`layout.hide`。
 - 執行的外部程式：`rg`、`codegraph`（`query`、`callers`，帶 `--json`）、`git rev-parse --show-toplevel`、`git ls-files`、`ls -1Ap`、`test -d`、`sh -c`（把 `rg` 接到 `head`）。
 - shared 狀態：`ide.panes`（根目錄 → 窗格 id）、`ide.open`（最近一次開檔要求）、`ide.recent`（根目錄 → 最多 40 個路徑）。localStorage：`ide.tabs:<根目錄>`。
 - `keys.json`：`global` 五個鍵，以及與 `editor.js` 的 `KEYS` 陣列一致的 `mod:ide` 區段 23 個鍵。
-- 沒有圖檔。不連網路。
+- 圖檔：`mods/ide/open-ide.svg`（按鈕圖示，16×16 全彩）。不連網路。
 
 **注意事項：**
 

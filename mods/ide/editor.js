@@ -1,10 +1,11 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, InputState, Input, ScrollHandle } from "gpui-base";
 import {
-  exec, readTextFile, writeTextFile, nextCommand, openOverlay, panes, focused, shared, setShared,
+  exec, run, readTextFile, writeTextFile, nextCommand, openOverlay, panes, focused, spaces, layout, shared, setShared,
   theme, settings, window, checking,
 } from "herdr";
 import * as L from "./lib.js";
+import { PANEL_ID, panelState, nextContext, touch, pickEviction, requestFor } from "./dock.js";
 
 const CTX = "HerdrIde";
 const KEYS = [
@@ -36,7 +37,14 @@ function newWorkspace(root) {
 
 export class EditorView {
   init(p, cx) {
-    this.ws = newWorkspace(p.root ?? null);
+    this.dock = p.role === "dock";
+    this.ws = newWorkspace(this.dock ? null : p.root ?? null);
+    this.blank = this.ws;
+    this.workspaces = new Map();
+    this.order = [];
+    this.context = null;
+    this.moves = 0;
+    this.roots = new Map();
     this.message = null;
     this.lastCommand = { name: null, at: 0 };
     this.handle = cx.focus_handle();
@@ -64,7 +72,7 @@ export class EditorView {
         cx.notify();
       }
     });
-    cx.spawn(async (cx) => {
+    if (!this.dock) cx.spawn(async (cx) => {
       if (!this.root) {
         const cwd = focused()?.cwd;
         this.root = (cwd && (await L.gitRoot(cwd))) ?? cwd ?? null;
@@ -82,7 +90,8 @@ export class EditorView {
   rel(file) { return this.root ? L.relative(this.root, file) : file; }
   say(text) { this.message = { text, until: Date.now() + NOTICE_MS }; }
 
-  storeKey() { return `ide.tabs:${this.root}`; }
+  // The panel and a pane can show the same project at once; one key would let each overwrite the other's tabs.
+  storeKey() { return `${this.dock ? "ide.dock" : "ide.tabs"}:${this.root}`; }
   persist() {
     if (!this.root) return;
     localStorage.setItem(this.storeKey(), JSON.stringify({ files: this.tabs.map((t) => t.path), active: this.active, tree: this.tree.open }));
@@ -100,7 +109,7 @@ export class EditorView {
 
   // A copy cannot ask which pane it is, so it claims the ide pane nobody else registered.
   claim() {
-    if (!this.root) return;
+    if (this.dock || !this.root) return;
     const live = panes().filter((p) => p.mod === "ide");
     const reg = { ...(shared(L.PANES_KEY) ?? {}) };
     let changed = false;
@@ -120,8 +129,50 @@ export class EditorView {
     if (changed) setShared(L.PANES_KEY, reg);
   }
 
+  shown() {
+    return !this.dock || panelState(layout()) === "shown";
+  }
+
+  // The panel follows the project the person is in, but only when that changes: re-reading focus on
+  // every tick would pull it back from a file opened in another project.
+  follow(cx) {
+    if (!this.shown()) return;
+    const f = focused(), space = spaces().find((s) => s.active);
+    const next = nextContext(this.context, f ? { space: f.space, cwd: f.cwd } : null, space ? { id: space.id, folder: space.folder } : null);
+    if (next === this.context) return;
+    this.context = next;
+    const dir = next.dir, moves = this.moves;
+    if (!dir) { this.switchTo(null, cx); cx.notify(); return; }
+    if (this.roots.has(dir)) { this.switchTo(this.roots.get(dir), cx); cx.notify(); return; }
+    cx.spawn(async (cx) => {
+      const root = (await L.gitRoot(dir)) ?? dir;
+      this.roots.set(dir, root);
+      if (this.moves !== moves || this.context !== next) return;
+      this.switchTo(root, cx);
+      cx.notify();
+    });
+  }
+
+  switchTo(root, cx) {
+    this.moves++;
+    if (this.ws.root === root) return;
+    if (!root) { this.ws = this.blank; return; }
+    let ws = this.workspaces.get(root);
+    const fresh = !ws;
+    if (fresh) { ws = newWorkspace(root); this.workspaces.set(root, ws); }
+    this.ws = ws;
+    this.order = touch(this.order, root);
+    if (fresh) this.restore(cx);
+    const dirty = new Set([...this.workspaces].filter(([, w]) => w.tabs.some((t) => t.dirty)).map(([r]) => r));
+    for (let victim = pickEviction(this.order, dirty); victim; victim = pickEviction(this.order, dirty)) {
+      for (const tab of this.workspaces.get(victim).tabs) tab.state?.release();
+      this.workspaces.delete(victim);
+      this.order = this.order.filter((r) => r !== victim);
+    }
+  }
+
   tick(cx) {
-    this.claim();
+    if (this.dock) this.follow(cx); else this.claim();
     let dirty = false;
     if (this.message && Date.now() > this.message.until) { this.message = null; dirty = true; }
     const tab = this.tab;
@@ -138,7 +189,7 @@ export class EditorView {
 
   pollDisk(cx) {
     const tab = this.tab;
-    if (!tab?.state || tab.saving || window()?.active === false) return;
+    if (!tab?.state || tab.saving || window()?.active === false || !this.shown()) return;
     cx.spawn(async (cx) => {
       const text = await readTextFile(tab.path).catch(() => undefined);
       if (text === undefined || tab.saving || this.tab !== tab || text === tab.disk) return;
@@ -340,7 +391,9 @@ export class EditorView {
     const tab = this.tab;
     switch (name) {
       case "save": return this.save(cx);
-      case "close": return this.closeTab(this.active, cx);
+      case "close":
+        if (this.dock && !this.tabs.length) return run("layout.hide", { id: PANEL_ID });
+        return this.closeTab(this.active, cx);
       case "find": case "replace": return this.findOpen(name === "replace");
       case "findNext": return this.bar?.mode === "find" ? this.findStep(1) : this.findOpen(false);
       case "findPrev": return this.bar?.mode === "find" ? this.findStep(-1) : this.findOpen(false);
@@ -738,7 +791,8 @@ export class EditorView {
         .child(this.button(t, "ide-b-symbols", "Symbols", () => this.openSearch("symbols")))
         .child(this.button(t, "ide-b-text", "Find in Files", () => this.openSearch("text")))
         .child(this.button(t, "ide-b-structure", "Structure", () => this.structureOpen()))
-        .child(this.button(t, "ide-b-save", "Save", (cx) => this.save(cx))));
+        .child(this.button(t, "ide-b-save", "Save", (cx) => this.save(cx)))
+        .when(this.dock, (el) => el.child(this.button(t, "ide-b-hide", "×", () => run("layout.hide", { id: PANEL_ID })))));
   }
 
   renderCrumbs(t, tab) {
@@ -839,8 +893,9 @@ export class EditorView {
 
   render(cx) {
     const req = shared(L.OPEN_KEY);
-    if (req && req.n !== this.seen && req.root === this.root && Date.now() - req.at < 20000) {
+    if (requestFor(req, { role: this.dock ? "dock" : "pane", root: this.root, seen: this.seen, now: Date.now() })) {
       this.seen = req.n;
+      if (this.dock) this.switchTo(req.root, cx);
       this.open(req.file, req.line, req.column, cx);
     }
     const t = theme(), s = settings(), tab = this.tab, mono = s.font_family;

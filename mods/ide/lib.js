@@ -1,4 +1,5 @@
-import { exec, run, panes, shared, setShared } from "herdr";
+import { exec, run, panes, layout, shared, setShared } from "herdr";
+import { PANEL_ID, panelState } from "./dock.js";
 
 export const OPEN_KEY = "ide.open";
 export const PANES_KEY = "ide.panes";
@@ -54,7 +55,15 @@ export function rootOfPane(paneId) {
 }
 
 export function openFile(root, file, line, column) {
-  setShared(OPEN_KEY, { root, file, line: line ?? null, column: column ?? null, n: `${Date.now()}-${Math.random()}`, at: Date.now() });
+  const docked = panelState(layout()) !== "missing";
+  setShared(OPEN_KEY, {
+    root, file, line: line ?? null, column: column ?? null, n: `${Date.now()}-${Math.random()}`, at: Date.now(),
+    target: docked ? "dock" : "pane",
+  });
+  if (docked) {
+    run("layout.show", { id: PANEL_ID });
+    return;
+  }
   const pane = livePane(root);
   if (pane) {
     run("tab.select", { id: pane.tab });

@@ -27,6 +27,17 @@ mods/ide-files/  mods/ide-symbols/  mods/ide-text/  mods/ide-recent/
 
 為什麼需要四個 `ide-*` 小 mod：`keys.json` 的按鍵只能用 `mod.open:<名稱>` 開一個 mod，不能帶 props，所以無法直接指定搜尋模式。
 
+## 1.5 停靠面板（2026-12-01 新增）
+
+- `main.js` 依 `props()` 多兩個分支：`role: "toggle"` 用 `toggle.js` 的 `ToggleView`；`role: "dock"` 仍是 `EditorView`，只是 `this.dock` 為真。
+- **工作區**：一個專案根目錄的全部狀態（`root`、`tabs`、`active`、`bar`、`panel`、`back`、`forward`、`cursor`、`tree`、`focusOn`）放在 `newWorkspace()` 產生的物件裡。`EditorView` 上同名的屬性是檔尾用 `Object.defineProperty` 定義的存取子，讀寫的都是 `this.ws`。換專案就是換 `this.ws`。
+- 非同步工作跨過 `await` 之後不能再讀 `this.root` 或 `this.tree`（可能已經換了工作區）：先把 `this.ws`、`root`、`tree` 存進區域變數，回來後比對 `this.ws` 是否還是同一個。`loadDir`、`definition`、`usages` 都這樣做。
+- 面板模式：`this.workspaces`（根目錄 → 工作區）、`this.order`（最近使用順序）、`this.blank`（沒有專案時的空工作區）。`follow()` 在 400ms 的 `tick` 裡算情境，變了才 `switchTo()`；`this.moves` 用來丟掉過期的非同步切換。
+- `dock.js` 不匯入任何 Herdr 模組，放可以單獨測的判斷：找 layout 節點、情境、最近使用與釋放、開檔要求該由誰處理。測試在 `tests/dock.test.mjs`。
+- 開檔要求多一個 `target` 欄位（`"dock"` 或 `"pane"`）。`lib.js` 的 `openFile` 看 layout 有沒有 `ide-panel` 節點來決定；`editor.js` 的 `render` 用 `requestFor()` 判斷要不要處理。
+- 面板的分頁清單存在 `ide.dock:<根目錄>`，窗格用 `ide.tabs:<根目錄>`。
+- 實驗確認過的 Herdr 行為：隱藏的節點在 `layout()` 裡有 `hidden: true`；隱藏的區塊計時器照跑；鍵盤焦點在停靠的 mod 上時 `focused()` 不變；焦點在 mod 窗格上時 `focused().cwd` 是 `null`。
+
 ## 2. 兩個畫面
 
 `main.js` 的 `Ide` 類別在 `init` 讀 `props()`：

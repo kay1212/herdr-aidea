@@ -70,6 +70,11 @@ herdr-app check ~/.config/herdr-app/mods/ide
 - 改快捷鍵：同時改 `mods/ide/editor.js` 的 `KEYS` 與根目錄 `keys.json` 的 `mod:ide`。兩者要一致。
 - 改搜尋彈窗的尺寸：`mods/ide/editor.js` 一處與四個 `ide-*` 各一處，共五處。
 - 內部做法變了：更新 `docs/internals.md`。
+- 新的判斷邏輯盡量放進 `mods/ide/dock.js` 這類不匯入 Herdr 的模組，先寫測試再實作。
+
+## layout 檔
+
+停靠面板與按鈕要在 layout 檔裡加節點才會出現（節點內容見 `RECIPE.md`）。安裝腳本不碰 layout 檔，這是手動編輯：改之前先把 `~/.config/herdr-app/layouts/<名稱>.json` 備份到 repo 外，只新增節點，不動既有節點，改完在 `~/.config/herdr-app/AGENTS.local.md` 記一筆。
 
 ## 不能進 repo 的東西
 
