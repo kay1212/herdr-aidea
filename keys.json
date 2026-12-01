@@ -22,6 +22,7 @@
     "cmd-l": "ide.goto",
     "cmd-f12": "ide.structure",
     "cmd-b": "ide.definition",
+    "cmd-shift-b": "ide.usages",
     "alt-f7": "ide.usages",
     "shift-f12": "ide.usages",
     "cmd-[": "ide.back",

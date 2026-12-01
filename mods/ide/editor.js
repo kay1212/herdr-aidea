@@ -12,14 +12,14 @@ const CTX = "HerdrIde";
 const CODE_CTX = "HerdrIdeCode";
 const KEYS = [
   ["cmd-s", "save"], ["cmd-w", "close"], ["cmd-f", "find"], ["cmd-r", "replace"], ["cmd-g", "findNext"], ["cmd-shift-g", "findPrev"],
-  ["cmd-l", "goto"], ["cmd-f12", "structure"], ["cmd-b", "definition"], ["alt-f7", "usages"], ["shift-f12", "usages"],
+  ["cmd-l", "goto"], ["cmd-f12", "structure"], ["cmd-b", "definition"], ["cmd-shift-b", "usages"], ["alt-f7", "usages"], ["shift-f12", "usages"],
   ["cmd-[", "back"], ["cmd-]", "forward"], ["cmd-/", "comment"], ["cmd-d", "duplicate"], ["cmd-backspace", "deleteLine"],
   ["alt-shift-up", "moveUp"], ["alt-shift-down", "moveDown"], ["cmd-shift-[", "prevTab"], ["cmd-shift-]", "nextTab"],
   ["cmd-1", "tree"], ["ctrl-space", "complete"], ["cmd-shift-c", "copyPath"],
 ];
 const HINTS = [
   ["⇧⌘O", "Go to file"], ["⌘O", "Go to symbol"], ["⇧⌘F", "Find in files"], ["⌘E", "Recent files"], ["⌘B", "Go to declaration"],
-  ["⌥F7", "Find usages"], ["⌘F12", "File structure"], ["⌘L", "Go to line"], ["⌘F / ⌘R", "Find / replace"], ["⌘1", "Project tree"],
+  ["⇧⌘B", "Find usages"], ["⌘F12", "File structure"], ["⌘L", "Go to line"], ["⌘F / ⌘R", "Find / replace"], ["⌘1", "Project tree"],
 ];
 const findLast = (list, test) => { for (let i = list.length - 1; i >= 0; i--) if (test(list[i])) return list[i]; return undefined; };
 const findLastIndex = (list, test) => { for (let i = list.length - 1; i >= 0; i--) if (test(list[i])) return i; return -1; };

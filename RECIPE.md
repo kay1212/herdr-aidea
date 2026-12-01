@@ -38,7 +38,7 @@
 | `structure` | cmd-f12 | 檔案結構清單 |
 | `complete` | ctrl-space | 補全清單 |
 | `definition` | cmd-b | 跳到定義 |
-| `usages` | alt-f7、shift-f12 | 找引用 |
+| `usages` | cmd-shift-b、alt-f7、shift-f12 | 找引用 |
 | `back` / `forward` | cmd-[ / cmd-] | 跳轉歷史 |
 | `comment` | cmd-/ | 切換行註解 |
 | `duplicate` | cmd-d | 複製行 |
@@ -103,7 +103,7 @@ Esc 先關指令列，再關結果面板。
 - 執行的 app 指令：`tab.new`、`tab.select`、`pane.focus`、`layout.toggle`、`layout.show`、`layout.hide`。
 - 執行的外部程式：`rg`、`codegraph`（`query`、`callers`，帶 `--json`）、`git rev-parse --show-toplevel`、`git ls-files`、`ls -1Ap`、`test -d`、`sh -c`（把 `rg` 接到 `head`）。
 - shared 狀態：`ide.panes`（根目錄 → 窗格 id）、`ide.open`（最近一次開檔要求）、`ide.recent`（根目錄 → 最多 40 個路徑）。localStorage：`ide.tabs:<根目錄>`。
-- `keys.json`：`global` 五個鍵，以及與 `editor.js` 的 `KEYS` 陣列一致的 `mod:ide` 區段 23 個鍵。
+- `keys.json`：`global` 五個鍵，以及與 `editor.js` 的 `KEYS` 陣列一致的 `mod:ide` 區段 24 個鍵。
 - 圖檔：`mods/ide/open-ide.svg`（按鈕圖示，16×16 全彩）。不連網路。
 
 **注意事項：**

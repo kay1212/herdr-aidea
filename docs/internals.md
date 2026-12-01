@@ -96,7 +96,7 @@ mods/ide-files/  mods/ide-symbols/  mods/ide-text/  mods/ide-recent/
 | `structure` | ⌘F12 | 檔案結構清單 |
 | `complete` | ⌃Space | 補全清單 |
 | `definition` | ⌘B | 跳到定義 |
-| `usages` | ⌥F7、⇧F12 | 找引用 |
+| `usages` | ⇧⌘B、⌥F7、⇧F12 | 找引用 |
 | `back` / `forward` | ⌘[ / ⌘] | 跳轉歷史 |
 | `comment` | ⌘/ | 切換行註解 |
 | `duplicate` | ⌘D | 複製行 |
@@ -194,7 +194,7 @@ Herdr 會在第一次看到時把 `ide` 加進個人 layout 的 `link_handlers`�
 要改的是本 repo 根目錄的 `keys.json`（只含編輯器的鍵），再用 `scripts/install.sh` 合併進 Herdr 的 `keys.json`。
 
 - `global`：`cmd-shift-e` → `pane.split { direction: "right", mod: "ide" }`（在目前窗格右邊開編輯器，root 取該窗格 `cwd` 的 git toplevel）、`cmd-shift-o` → `mod.open:ide-files`、`cmd-o` → `mod.open:ide-symbols`、`cmd-shift-f` → `mod.open:ide-text`、`cmd-e` → `mod.open:ide-recent`。
-- `mod:ide`：23 個鍵對應 `ide.<指令>`，目的是蓋過全域的 `cmd-w`（關 Herdr 分頁）、`cmd-d`、`cmd-b`、`cmd-[`、`cmd-]`、`cmd-1`、`cmd-/`。
+- `mod:ide`：24 個鍵對應 `ide.<指令>`，目的是蓋過全域的 `cmd-w`（關 Herdr 分頁）、`cmd-d`、`cmd-b`、`cmd-[`、`cmd-]`、`cmd-1`、`cmd-/`。
 
 **尚未驗證**：`mod:ide` 區段與 key context 綁定在真實按鍵下是否如預期蓋過全域鍵。建立時無法送按鍵，只驗證了指令本身。
 

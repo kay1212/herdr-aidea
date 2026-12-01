@@ -81,7 +81,7 @@ fresh_install() {
   check "repo keys merged" repo_keys_merged
   check "cmd-q kept" key_is '.global."cmd-q"' '"app.quit"'
   check "cmd-w kept" key_is '.global."cmd-w"' '"tab.close"'
-  check "23 mod:ide keys" key_is '."mod:ide" | length' 23
+  check "24 mod:ide keys" key_is '."mod:ide" | length' 24
   check "terminal section kept" key_is '.terminal' '{"cmd-f":"terminal.search"}'
   check "backup written" exists "$home/keys.json.bak"
 }
@@ -201,7 +201,7 @@ no_sections() {
   run
   check "exit 0" code_is 0
   check "5 global keys" key_is '.global | length' 5
-  check "23 mod:ide keys" key_is '."mod:ide" | length' 23
+  check "24 mod:ide keys" key_is '."mod:ide" | length' 24
 }
 
 missing_home() {
