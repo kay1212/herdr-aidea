@@ -60,4 +60,4 @@
 - [x] 9.2 `RECIPE.md`：加入三種 `props` 的說明、要加進 layout 的兩個節點、圖示
 - [x] 9.3 `docs/internals.md`：工作區、情境追蹤、`dock.js`、開檔要求的 `target`
 - [x] 9.4 `AGENTS.md`：新測試指令、改 layout 屬於手動編輯且要先備份
-- [ ] 9.5 確認 repo 內沒有工作專案的名稱、路徑或截圖
+- [x] 9.5 確認 repo 內沒有工作專案的名稱、路徑或截圖
