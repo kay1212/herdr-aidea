@@ -42,10 +42,10 @@ bash tests/install.test.sh
 
 全部在暫存目錄進行，不碰真正的 Herdr。
 
-停靠面板的判斷邏輯（`mods/ide/dock.js`，不匯入 Herdr 模組）：
+停靠面板的判斷邏輯（`mods/ide/dock.js`）與檔案內尋找的邏輯（`mods/ide/find.js`），兩者都不匯入 Herdr 模組：
 
 ```sh
-node --test tests/dock.test.mjs
+node --test tests/dock.test.mjs tests/find.test.mjs
 ```
 
 編輯器行為無法送按鍵，用指令與截圖：
@@ -70,7 +70,7 @@ herdr-app check ~/.config/herdr-app/mods/ide
 - 改快捷鍵：同時改 `mods/ide/editor.js` 的 `KEYS` 與根目錄 `keys.json` 的 `mod:ide`。兩者要一致。
 - 改搜尋彈窗的尺寸：`mods/ide/editor.js` 一處與四個 `ide-*` 各一處，共五處。
 - 內部做法變了：更新 `docs/internals.md`。
-- 新的判斷邏輯盡量放進 `mods/ide/dock.js` 這類不匯入 Herdr 的模組，先寫測試再實作。
+- 新的判斷邏輯盡量放進 `mods/ide/dock.js`、`mods/ide/find.js` 這類不匯入 Herdr 的模組，先寫測試再實作。
 
 ## layout 檔
 

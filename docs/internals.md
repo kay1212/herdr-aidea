@@ -19,6 +19,7 @@ mods/ide/
   editor.js    編輯窗格（EditorView）
   search.js    搜尋彈窗（SearchView）
   lib.js       共用函式：檔案清單、rg、CodeGraph、大綱解析、文字位置換算
+  find.js      檔案內尋找的純邏輯，不匯入 Herdr 模組（測試在 tests/find.test.mjs）
   link.js      終端機 cmd-click 檔案路徑的處理
 
 mods/ide-files/  mods/ide-symbols/  mods/ide-text/  mods/ide-recent/
@@ -68,7 +69,7 @@ mods/ide-files/  mods/ide-symbols/  mods/ide-text/  mods/ide-recent/
   - `state` 是 `EditorState`，每個分頁一個，關分頁時 `release()`。
   - `disk` 是上次讀到或寫入的磁碟內容，用來判斷 dirty 與當作 `writeTextFile` 的 `expected`。
 - `this.bar`：指令列，`mode` 為 `find` / `goto` / `list`。
-- `this.panel`：結果面板 `{ title, items, at }`。
+- `this.panel`：結果面板 `{ title, items, at }`。尋找時是符合處面板 `{ kind: "matches", title, items, start, total, capped, at }`，見下面「尋找與符合處面板」。
 - `this.focusOn`：`editor` / `panel`，決定上下鍵與 Enter 給誰。
 - `this.back` / `this.forward`：跳轉歷史堆疊，各存 `{ path, offset }`。
 - 分頁清單、作用中分頁、專案樹開關存在 `localStorage` 的 `ide.tabs:<root>`，重開後還原（最多 12 個）。
@@ -90,7 +91,7 @@ mods/ide-files/  mods/ide-symbols/  mods/ide-text/  mods/ide-recent/
 | `save` | ⌘S | 存檔 |
 | `close` | ⌘W | 關閉分頁；有未存修改時先警告，4 秒內再按一次才關 |
 | `find` / `replace` | ⌘F / ⌘R | 開尋找列／含取代 |
-| `findNext` / `findPrev` | ⌘G / ⇧⌘G | 下一個／上一個 |
+| `findNext` / `findPrev` | ⌘G / ⇧⌘G | 下一個／上一個，焦點移到程式編輯區 |
 | `goto` | ⌘L | 跳到 `行[:列]` |
 | `structure` | ⌘F12 | 檔案結構清單 |
 | `complete` | ⌃Space | 補全清單 |
@@ -106,6 +107,19 @@ mods/ide-files/  mods/ide-symbols/  mods/ide-text/  mods/ide-recent/
 | `copyPath` | ⇧⌘C | 複製 `相對路徑:行號` |
 | `files` / `symbols` / `text` / `recent` | 無（走全域鍵） | 開搜尋彈窗 |
 | `escape` | Esc（`on_key_down`） | 關指令列或結果面板，焦點回編輯器 |
+
+### 尋找與符合處面板
+
+`find.js` 的函式：`findMatches`（找位移）、`matchRows`（把一段符合處轉成面板的列，行號一趟算完）、`displayWidth`（欄寬，全形算 2）、`windowStart`（600 列的範圍起點）、`stepIndex`（下一個索引）、`keepsQuery`（再按 ⌘F 時要不要保留搜尋字）。常數 `MATCH_LIMIT`、`PANEL_ROWS`、`BEFORE_WIDTH`、`HIT_WIDTH`、`ROW_WIDTH`。
+
+- 符合處面板與引用面板共用同一個位置，用 `panel.kind === "matches"` 區分，`renderPanel` 各有畫法。`panel.items` 只有畫出來的最多 600 列；`panel.start` 是第一列在全部符合處裡的索引。選取、點擊都用 `panel.start + i`，捲動用 `scroll_to_item(panel.at - panel.start)`。
+- 面板只由 `syncMatchPanel()` 建立與關閉，而它只在 `findUpdate`、`findStep`、`pickMatch` 的結尾被呼叫。`findUpdate` 沒有會跳過它的提早返回。它不呼叫 `showPanel`，所以不搶搜尋列的焦點。
+- 設定 `this.bar` 一律經過 `setBar()`（`listPick` 清掉清單列除外），由它在離開尋找列時關掉符合處面板。`closeMatchPanel()` 只關 `kind === "matches"` 的面板。
+- `bar.state` 是這次計算所對的編輯元件。`bar` 屬於工作區而不是分頁，所以 `render` 開頭的 `findSync()` 比對它與目前分頁的編輯元件，不同就重算；這一處涵蓋切分頁、開檔、前進後退、關分頁，以及檔案從「還在讀」變成「讀完」。
+- `bar.text` 是這次計算所對的內容。編輯元件的 `change` 處理只在內容不等於它時重算。`replaceOne` 是先改內容再自己重算；`change` 若晚一步才觸發，這個比對讓它不會在 `jumpOffset` 把游標暫放在別行的時候去覆寫 `bar.origin`。
+- `bar.unvisited`：重算但沒有選取時為真，表示 `bar.at` 指的符合處還沒走到；`stepIndex` 這時往後走會停在原地。
+- 焦點等落地完成才給：`handFocus(tab)` 先把焦點放到根元素並設 `tab.focusOnLand`；`settle()` 選完最後一個位置後，根元素仍有焦點（`this.handle.is_focused()`）才呼叫 `focusEditor()`。`jumpOffset` 開頭會清掉這個記號，所以 `handFocus` 要在 `jumpOffset` 之後呼叫。
+- 搜尋輸入框 `this.inputs.find` 整個編輯器只有一個，停靠面板的所有工作區共用。`switchTo` 換工作區後把它設回該工作區的 `bar.query`；輸入框的 `change` 處理在內容等於 `bar.query` 時不做事，避免這次設定移動游標。取代輸入框沒有這樣處理。
 
 **改快捷鍵要同時改兩處**：`editor.js` 的 `KEYS` 陣列，以及 `keys.json` 的 `mod:ide` 區段。空白頁的提示文字在 `HINTS`。
 
