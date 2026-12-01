@@ -233,10 +233,36 @@ keeps_changed_dropped_file() {
   check "file kept" exists "$home/mods/ide/old.js"
 }
 
+empty_home_var_refused() {
+  # HOME points at a fake tree so a fallback to the default home could never reach the real Herdr.
+  local fake="$TMP/fakehome-$RANDOM"
+  mkdir -p "$fake/.config/herdr-app"
+  printf '%s\n' "$BASE_KEYS" > "$fake/.config/herdr-app/keys.json"
+  home="$fake/.config/herdr-app"
+  STATES+=("$(state_dir "$home")")
+  HOME="$fake" HERDR_APP_HOME="" bash "$INSTALL" --no-check > "$TMP/out" 2> "$TMP/err"
+  code=$?
+  check "exit 1" code_is 1
+  check "default home not installed into" missing "$home/mods"
+}
+
+missing_tracked_file() {
+  local clone="$TMP/clone-$RANDOM"
+  git clone -q "$ROOT" "$clone"
+  cp "$INSTALL" "$clone/scripts/install.sh"
+  rm "$clone/mods/ide/search.js"
+  new_home
+  HERDR_APP_HOME="$home" bash "$clone/scripts/install.sh" --no-check > "$TMP/out" 2> "$TMP/err"
+  code=$?
+  check "exit 1" code_is 1
+  check "names the file" err_has 'mods/ide/search.js'
+  check "nothing installed" missing "$home/mods"
+}
+
 for name in fresh_install second_run_writes_nothing keeps_app_written_files first_run_identical_home \
   drift_in_mod_file drift_first_run drift_in_mod_ide_keys global_key_conflict force_overwrites \
   dry_run_changes_nothing invalid_keys_json home_with_space no_sections missing_home \
-  removes_dropped_file keeps_changed_dropped_file; do
+  removes_dropped_file keeps_changed_dropped_file empty_home_var_refused missing_tracked_file; do
   t "$name"
 done
 

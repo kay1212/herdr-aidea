@@ -28,6 +28,10 @@ command -v jq > /dev/null || die "jq is required"
 command -v git > /dev/null || die "git is required"
 
 root=$(cd "$(dirname "$0")/.." && pwd -P)
+# An empty value is almost always a harness mistake; falling back would install into the live Herdr.
+if [ -n "${HERDR_APP_HOME+set}" ] && [ -z "$HERDR_APP_HOME" ]; then
+  die "HERDR_APP_HOME is set but empty"
+fi
 home=${HERDR_APP_HOME:-$HOME/.config/herdr-app}
 [ -d "$home" ] || die "Herdr home not found: $home"
 home=$(cd "$home" && pwd -P)
@@ -73,6 +77,9 @@ while IFS= read -r -d '' f; do
   sources+=("$f")
 done < <(git -C "$root" ls-files -z mods)
 [ "${#sources[@]}" -gt 0 ] || die "no tracked files under mods/"
+for f in "${sources[@]}"; do
+  [ -f "$root/$f" ] || die "tracked file is missing from the working tree: $f (restore it or git rm it)"
+done
 
 writes=()
 removes=()

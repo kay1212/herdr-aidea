@@ -24,7 +24,7 @@ scripts/install.sh --no-check # 略過 herdr-app check 與 status
 | 結束碼 | 意思 |
 | --- | --- |
 | 0 | 成功，或沒有東西要寫 |
-| 1 | 用法或環境錯誤：找不到 Herdr home、缺 `jq`、`keys.json` 不是合法 JSON |
+| 1 | 用法或環境錯誤：找不到 Herdr home、`HERDR_APP_HOME` 是空字串、缺 `jq`、`keys.json` 不是合法 JSON、git 追蹤的檔案不在工作目錄。複製途中失敗（例如目標唯讀）也是 1，這時可能已寫入部分檔案，排除原因後重跑即可 |
 | 2 | Herdr 那邊的檔案或按鍵被改過，什麼都沒寫 |
 | 3 | 已寫入，但 `herdr-app check` 或 `herdr-app status` 回報錯誤 |
 

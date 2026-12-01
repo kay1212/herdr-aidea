@@ -20,7 +20,7 @@ With no file open the body shows the project folder name and ten shortcut hints.
 
 The search dialog is 860px wide and 0.74 of the window tall: a row of four modes (Files, Symbols, Find in Files, Recent) with the project path, the input, a results list with 24px rows, a 9-line preview of the selected result, and a hint row.
 
-Dark themes use Darcula syntax colors (`#CC7832` keywords, `#6A8759` strings, `#808080` comments, `#FFC66D` functions, `#6897BB` numbers, `#9876AA` constants). Everything else takes the Herdr theme's colors.
+Dark themes use Darcula syntax colors (`#CC7832` keywords, `#6A8759` strings, `#808080` comments, `#FFC66D` functions, `#6897BB` numbers, `#9876AA` constants). Kind labels in lists use fixed colors (`#6897BB` types, `#FFC66D` functions and call sites, `#9876AA` constants) and text-search matches are highlighted `#32593D`. Everything else takes the Herdr theme's colors.
 
 **How it behaves:**
 
@@ -47,7 +47,7 @@ Editor commands, each reachable as `ide.<name>`:
 | `prevTab` / `nextTab` | cmd-shift-[ / cmd-shift-] | Switch tab |
 | `tree` | cmd-1 | Toggle the project tree |
 | `copyPath` | cmd-shift-c | Copy `relative/path:line` |
-| `files` / `symbols` / `text` / `recent` | toolbar buttons | Open the search dialog in that mode |
+| `files` / `symbols` / `text` / `recent` | toolbar buttons (none for `recent`) | Open the search dialog in that mode |
 
 Escape closes the command bar, then the results panel.
 
@@ -70,6 +70,7 @@ Search dialog: Tab and Shift-Tab switch modes. Files is a fuzzy match over `rg -
 - `mods/ide/`: `main.js` picks the view from `props().view` (`"search"` is the dialog, anything else the editor pane); `editor.js`, `search.js`, `lib.js`, `link.js`; `mod.json` with `"place": "none"`, `"focusable": true`, `link_handlers` and five `palette` entries.
 - `mods/ide-files`, `ide-symbols`, `ide-text`, `ide-recent`: 1×1 popups that call `openOverlay({ mod: "ide", kind: "dialog", frame: "none", width: 860, height: 0.74, props: { view: "search", mode } })` and close themselves. A key can open a mod by name but cannot pass props.
 - Editor pane props: `{ root }`. Search dialog props: `{ view: "search", mode, root?, seed? }`.
+- From `gpui-kit`: `View`, `div`.
 - From `gpui-base`: `Editor`, `EditorState`, `Input`, `InputState`, `ScrollHandle`, `v_flex`, `h_flex`.
 - From `herdr`: `exec`, `readTextFile`, `writeTextFile`, `nextCommand`, `openOverlay`, `closeOverlay`, `panes`, `focused`, `shared`, `setShared`, `run`, `props`, `theme`, `settings`, `window`, `checking`.
 - App commands it runs: `tab.new`, `tab.select`, `pane.focus`.
