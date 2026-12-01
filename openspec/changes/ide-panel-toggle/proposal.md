@@ -13,18 +13,15 @@
 - 不新增快捷鍵。
 - 現有的窗格形式、⇧⌘E、搜尋彈窗、所有 `ide.<指令>` 行為不變。
 
-已定案（Kay，2026-12-01）：面板跟著專案走、與 skillshare 並排、開檔優先開在面板、不要快捷鍵。
+已定案（Kay，2026-12-01）：面板跟著專案走、與 skillshare 並排、開檔優先開在面板、不要快捷鍵、採主流做法。
 
-尚待定案：按鈕與面板怎麼進到 layout。Herdr 的規則是 mod 只能畫在 layout 給它的區塊裡，所以「永遠看得到的按鈕」與「停靠的面板」一定是 layout 上的兩個節點；差別在於這兩個節點由誰加：
-
-- **由 ide mod 自己加（建議）**：命令面板新增 `IDE: Add panel to this layout` 與 `IDE: Remove panel from this layout`。執行時 mod 讀目前的 layout，把按鈕插到分頁列旁、把面板插到內容區右側，再用 Herdr 的 `layout.set` 寫回。換到別的 layout 再執行一次即可，不需要安裝腳本去改 layout 檔。限制：只能用在個人 layout（Herdr 不允許改內建 layout 的結構）；找不到分頁列或內容區的 layout 會顯示訊息而不動它。
-- 由安裝腳本改 layout 檔：每個 layout 都要在這個 repo 裡維護對應的修改，而且是在 Herdr 之外改它的檔案。
+主流做法指的是：mod 只提供按鈕與面板，把它們放進某個 layout 是在該 layout 的檔案裡加兩個節點，與 skillshare 及 Herdr 官方文件的做法一致。這個 change 會把節點寫進 `RECIPE.md`，並加進 Kay 目前使用的 `herdr-skillshare`。安裝腳本不碰 layout 檔。先前考慮過「由 mod 用指令把自己插進 layout」，查過現有的 mod 沒有前例，不採用。
 
 ## Capabilities
 
 ### New Capabilities
 
-- `ide-panel-toggle`：分頁列的 `ide` 按鈕、停靠在 layout 右側的編輯器面板、顯示與隱藏的行為、面板跟著目前專案切換、開檔要求優先送到面板、把按鈕與面板節點加進目前 layout 與移除的指令。
+- `ide-panel-toggle`：分頁列的 `ide` 按鈕、停靠在 layout 右側的編輯器面板、顯示與隱藏的行為、面板跟著目前專案切換、開檔要求優先送到面板、要加進 layout 的兩個節點。
 
 ### Modified Capabilities
 
@@ -33,9 +30,8 @@
 ## Impact
 
 - `mods/ide/main.js`：依 `props().role` 多一個分支。
-- `mods/ide/` 新增畫按鈕的程式；`mods/ide/editor.js` 與 `lib.js` 視上面第 1、4 點的答案調整根目錄的決定方式與窗格登記。
-- `mods/ide/mod.json`：命令面板新增兩個項目。
-- Herdr 那邊的 `layouts/<名稱>.json`：執行加入指令後，由 Herdr 寫入兩個節點（分頁列旁的按鈕、內容區右側的面板欄）。安裝腳本不碰 layout 檔。
+- `mods/ide/` 新增畫按鈕的程式；`mods/ide/editor.js` 與 `lib.js` 調整根目錄的決定方式與開檔要求的去向；新增不相依 Herdr 的 `mods/ide/dock.js` 與它的測試。
+- Herdr 那邊的 `layouts/<名稱>.json`：手動加入兩個節點（分頁列旁的按鈕、內容區右側的面板欄）與 `link_handlers`。這次只改 `herdr-skillshare`。安裝腳本不碰 layout 檔。
 - `docs/spec.md`、`docs/internals.md`、`RECIPE.md`、`AGENTS.md`：補上新行為與安裝說明。
-- 相依：Herdr 的 `layout()`、`layout.toggle`、`layout.set`。不新增外部程式。
+- 相依：Herdr 的 `layout()`、`layout.toggle`、`layout.show`、`layout.hide`、`focused()`、`spaces()`。測試用 Node 內建的測試執行器。不新增外部程式。
 - 風險：安裝時寫入 `mods/ide*` 會讓開著的編輯器重載；改 layout 檔會影響整個視窗的排版。
