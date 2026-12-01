@@ -23,18 +23,21 @@ const findLastIndex = (list, test) => { for (let i = list.length - 1; i >= 0; i-
 const NOTICE_MS = 4000;
 const KIND_COLOR = { class: "#6897BB", interface: "#6897BB", trait: "#6897BB", enum: "#6897BB", function: "#FFC66D", method: "#FFC66D", const: "#9876AA" };
 
+// Everything that belongs to one project root. The view reads and writes it through the accessors
+// defined below the class, so swapping `ws` swaps the whole editor to another project.
+const WORKSPACE_FIELDS = ["root", "tabs", "active", "bar", "panel", "back", "forward", "cursor", "tree", "focusOn"];
+
+function newWorkspace(root) {
+  return {
+    root, tabs: [], active: -1, bar: null, panel: null, back: [], forward: [], cursor: null, focusOn: undefined,
+    tree: { open: false, entries: new Map(), expanded: new Set(), loading: new Set() },
+  };
+}
+
 export class EditorView {
   init(p, cx) {
-    this.root = p.root ?? null;
-    this.tabs = [];
-    this.active = -1;
-    this.bar = null;
-    this.panel = null;
+    this.ws = newWorkspace(p.root ?? null);
     this.message = null;
-    this.back = [];
-    this.forward = [];
-    this.cursor = null;
-    this.tree = { open: false, entries: new Map(), expanded: new Set(), loading: new Set() };
     this.lastCommand = { name: null, at: 0 };
     this.handle = cx.focus_handle();
     this.listScroll = ScrollHandle.new();
@@ -559,11 +562,13 @@ export class EditorView {
       return this.jumpOffset(tab, hits[0].offset, hits[0].offset + at.word.length);
     }
     const name = at.word.replace(/^\$/, "");
+    const ws = this.ws;
     this.say(`Looking for ${name}…`);
     cx.spawn(async (cx) => {
-      const found = (await L.searchSymbols(this.root, name, 80)) ?? [];
+      const found = (await L.searchSymbols(ws.root, name, 80)) ?? [];
       let hits = found.filter((s) => s.name === name);
-      if (!hits.length) hits = await L.grepDeclarations(this.root, name);
+      if (!hits.length) hits = await L.grepDeclarations(ws.root, name);
+      if (this.ws !== ws) return;
       const mine = this.rel(tab.path);
       const self = at.owner && /^(\$this|self|static|this)$/.test(at.owner);
       const owner = at.owner && !self && !at.owner.startsWith("$") ? at.owner : null;
@@ -588,12 +593,14 @@ export class EditorView {
     if (!at) return this.say("Nothing under the cursor");
     if (at.variable) return this.showPanel(`Usages of ${at.word} in this function`, this.localHits(tab, at));
     const name = at.word.replace(/^\$/, "");
+    const ws = this.ws;
     this.say(`Finding usages of ${name}…`);
     cx.spawn(async (cx) => {
       const [calls, texts] = await Promise.all([
-        L.findCallers(this.root, name),
-        L.searchText(this.root, name, { word: true, caseSensitive: true }, 400),
+        L.findCallers(ws.root, name),
+        L.searchText(ws.root, name, { word: true, caseSensitive: true }, 400),
       ]);
+      if (this.ws !== ws) return;
       const seen = new Set();
       const items = [];
       for (const c of calls ?? []) { seen.add(`${c.file}:${c.line}`); items.push(c); }
@@ -664,15 +671,16 @@ export class EditorView {
   }
 
   loadDir(dir, cx) {
-    if (!this.root || this.tree.loading.has(dir)) return;
-    this.tree.loading.add(dir);
+    const root = this.root, tree = this.tree;
+    if (!root || tree.loading.has(dir)) return;
+    tree.loading.add(dir);
     cx.spawn(async (cx) => {
-      const r = await exec("ls", ["-1Ap", dir ? `${this.root}/${dir}` : this.root], { timeout: 8000 }).catch(() => null);
+      const r = await exec("ls", ["-1Ap", dir ? `${root}/${dir}` : root], { timeout: 8000 }).catch(() => null);
       const rows = (r?.stdout ?? "").split("\n").filter((n) => n && n !== ".git/" && n !== ".DS_Store").slice(0, 800)
         .map((n) => (n.endsWith("/") ? { name: n.slice(0, -1), dir: true } : { name: n, dir: false }))
         .sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name));
-      this.tree.entries.set(dir, rows);
-      this.tree.loading.delete(dir);
+      tree.entries.set(dir, rows);
+      tree.loading.delete(dir);
       cx.notify();
     });
   }
@@ -870,4 +878,11 @@ export class EditorView {
           .child(div().flex_none().child(tab.saving ? "saving…" : tab.dirty ? "modified" : "saved"))
           .child(div().flex_none().child(L.langOf(tab.path)))));
   }
+}
+
+for (const field of WORKSPACE_FIELDS) {
+  Object.defineProperty(EditorView.prototype, field, {
+    get() { return this.ws[field]; },
+    set(value) { this.ws[field] = value; },
+  });
 }
