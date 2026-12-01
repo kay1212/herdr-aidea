@@ -1,112 +1,112 @@
 # IDE
 
-A JetBrains-style code editor that lives in a Herdr pane beside your terminals. Files open in tabs with Darcula syntax colors; a search dialog finds files, symbols and text across the project; go to declaration and find usages work from the keyboard. It is built for reading and small edits next to an agent, not as a replacement for a full IDE.
+一個 JetBrains 風格的程式編輯器，住在 Herdr 的窗格裡，就在終端機旁邊。檔案以分頁開啟，用 Darcula 配色上色；搜尋彈窗可以找整個專案的檔案、符號與文字；跳到定義與找引用用鍵盤操作。它是給你在 agent 旁邊讀程式、做小修改用的，不是要取代完整的 IDE。
 
-The full behavior, item by item with what has and has not been verified, is in `docs/spec.md`. This recipe is the short version.
+完整的行為逐條列在 `docs/spec.md`，每條標明是否驗證過。這份是精簡版，照 Herdr 規定的重建說明格式寫。
 
-**What you see:**
+**看到什麼：**
 
-The editor pane, top to bottom:
+編輯窗格由上到下：
 
-1. Tab strip, 32px. File tabs on the left (scrolls sideways; a tab shows `parent/name` when two share a name; `●` when modified, `×` otherwise). Six text buttons on the right: Project, Files, Symbols, Find in Files, Structure, Save.
-2. Breadcrumb, 22px: `relative/path › Class › method()` on the left, `line:column` on the right.
-3. Command bar, only when open: find and replace, go to line, or a filterable list (file structure and completion share it; rows 22px, list at most 264px tall).
-4. Conflict banner, only when the file was deleted on disk or changed on disk under unsaved edits.
-5. Body: project tree (230px, toggles) and the editor.
-6. Results panel, 230px, only when open: usages or several declaration candidates, one row each with kind, `file:line` and the line's text.
-7. Status bar, 20px: a message or the project path, then `saved` / `modified` / `saving…`, then the language.
+1. 分頁列，32px。左邊是檔案分頁（可橫向捲動；兩個分頁同名時顯示「上層資料夾/檔名」；有修改顯示 `●`，否則 `×`）。右邊六個文字按鈕：Project、Files、Symbols、Find in Files、Structure、Save。
+2. 麵包屑，22px：左邊「相對路徑 › 類別 › 方法()」，右邊「行:列」。
+3. 指令列，需要時才出現：尋找與取代、跳到行，或一個可過濾的清單（檔案結構與補全共用；每列 22px，清單最高 264px）。
+4. 衝突橫幅，只在檔案被刪除、或在有未存修改時被外部改動才出現。
+5. 主體：專案樹（230px，可開關）與編輯器。
+6. 結果面板，230px，需要時才出現：引用或多個定義候選，每列顯示種類、`檔案:行` 與該行文字。
+7. 狀態列，20px：訊息或專案路徑，接著 `saved` / `modified` / `saving…`，再來是語言。
 
-With no file open the body shows the project folder name and ten shortcut hints.
+沒有開檔時，主體顯示專案資料夾名稱與十條快捷鍵提示。
 
-The search dialog is 860px wide and 0.74 of the window tall: a row of four modes (Files, Symbols, Find in Files, Recent) with the project path, the input, a results list with 24px rows, a 9-line preview of the selected result, and a hint row.
+搜尋彈窗寬 860px、高為視窗的 0.74：一列四個模式（Files、Symbols、Find in Files、Recent）與專案路徑、輸入列、每列 24px 的結果清單、選中結果的 9 行預覽、按鍵提示列。
 
-Dark themes use Darcula syntax colors (`#CC7832` keywords, `#6A8759` strings, `#808080` comments, `#FFC66D` functions, `#6897BB` numbers, `#9876AA` constants). Kind labels in lists use fixed colors (`#6897BB` types, `#FFC66D` functions and call sites, `#9876AA` constants) and text-search matches are highlighted `#32593D`. Everything else takes the Herdr theme's colors.
+深色主題用 Darcula 配色（關鍵字 `#CC7832`、字串 `#6A8759`、註解 `#808080`、函式 `#FFC66D`、數字 `#6897BB`、常數 `#9876AA`）。清單裡的種類標籤用固定顏色（型別 `#6897BB`、函式與呼叫點 `#FFC66D`、常數 `#9876AA`），全文搜尋的符合處以 `#32593D` 標出。其餘都用 Herdr 主題的顏色。
 
-**How it behaves:**
+**怎麼運作：**
 
-This mod shows no agent status.
+這個 mod 不顯示 agent 狀態。
 
-Editor commands, each reachable as `ide.<name>`:
+編輯器的指令，每個都可以用 `ide.<名稱>` 觸發：
 
-| Command | Key | What it does |
+| 指令 | 鍵 | 作用 |
 | --- | --- | --- |
-| `save` | cmd-s | Save |
-| `close` | cmd-w | Close the tab; a modified tab warns first |
-| `find` / `replace` | cmd-f / cmd-r | Find bar, with a replace row for `replace` |
-| `findNext` / `findPrev` | cmd-g / cmd-shift-g | Next / previous match |
-| `goto` | cmd-l | Go to `line[:column]` |
-| `structure` | cmd-f12 | File structure list |
-| `complete` | ctrl-space | Completion list |
-| `definition` | cmd-b | Go to declaration |
-| `usages` | alt-f7, shift-f12 | Find usages |
-| `back` / `forward` | cmd-[ / cmd-] | Jump history |
-| `comment` | cmd-/ | Toggle line comment |
-| `duplicate` | cmd-d | Duplicate line |
-| `deleteLine` | cmd-backspace | Delete line |
-| `moveUp` / `moveDown` | alt-shift-up / alt-shift-down | Move line |
-| `prevTab` / `nextTab` | cmd-shift-[ / cmd-shift-] | Switch tab |
-| `tree` | cmd-1 | Toggle the project tree |
-| `copyPath` | cmd-shift-c | Copy `relative/path:line` |
-| `files` / `symbols` / `text` / `recent` | toolbar buttons (none for `recent`) | Open the search dialog in that mode |
+| `save` | cmd-s | 存檔 |
+| `close` | cmd-w | 關閉分頁；有修改的分頁先警告，4 秒內再關一次才關 |
+| `find` / `replace` | cmd-f / cmd-r | 尋找列；`replace` 多一列取代 |
+| `findNext` / `findPrev` | cmd-g / cmd-shift-g | 下一個、上一個符合處 |
+| `goto` | cmd-l | 跳到 `行[:列]` |
+| `structure` | cmd-f12 | 檔案結構清單 |
+| `complete` | ctrl-space | 補全清單 |
+| `definition` | cmd-b | 跳到定義 |
+| `usages` | alt-f7、shift-f12 | 找引用 |
+| `back` / `forward` | cmd-[ / cmd-] | 跳轉歷史 |
+| `comment` | cmd-/ | 切換行註解 |
+| `duplicate` | cmd-d | 複製行 |
+| `deleteLine` | cmd-backspace | 刪除行 |
+| `moveUp` / `moveDown` | alt-shift-up / alt-shift-down | 移動行 |
+| `prevTab` / `nextTab` | cmd-shift-[ / cmd-shift-] | 切換分頁 |
+| `tree` | cmd-1 | 開關專案樹 |
+| `copyPath` | cmd-shift-c | 複製 `相對路徑:行號` |
+| `files` / `symbols` / `text` / `recent` | 工具列按鈕（`recent` 沒有按鈕） | 以該模式開搜尋彈窗 |
 
-Escape closes the command bar, then the results panel.
+Esc 先關指令列，再關結果面板。
 
-Global keys: cmd-shift-e splits an editor to the right of the current pane; cmd-shift-o, cmd-o, cmd-shift-f and cmd-e open the search dialog on files, symbols, text and recent files.
+全域鍵：cmd-shift-e 在目前窗格右邊分割出編輯器；cmd-shift-o、cmd-o、cmd-shift-f、cmd-e 分別開搜尋彈窗的檔案、符號、全文、最近檔案模式。
 
-Go to declaration: a `$variable` jumps to its first occurrence in the enclosing function (or lists its occurrences if the cursor is already there). Anything else is looked up in the project's CodeGraph index by exact name, falling back to an `rg` guess at declaration lines. Candidates narrow by what precedes the word: `$this` / `self` / `static` keeps the current file, a class name keeps symbols qualified by it, `new` keeps classes. One candidate opens directly; several go to the results panel.
+跳到定義：`$變數` 跳到它在所在函式內第一次出現的地方（游標已經在那裡就改列出所有出現處）。其他識別字以完全相同的名稱查專案的 CodeGraph 索引，查不到就用 `rg` 猜宣告的那一行。候選依識別字前面的東西縮小：`$this` / `self` / `static` 只留本檔，類別名只留完整名稱含它的，`new` 只留類別。一個候選直接開，多個列在結果面板。
 
-Find usages: a `$variable` lists its occurrences in the enclosing function. Anything else merges call sites from the index (first, with exact positions) and whole-word, case-sensitive `rg` hits, without repeating a `file:line`.
+找引用：`$變數` 列出它在所在函式內的出現處。其他識別字合併索引裡的呼叫點（排前面，有精確位置）與 `rg` 的整字、區分大小寫結果，同一個 `檔案:行` 不重複。
 
-Completion offers words of three or more characters from the current file, most frequent first, then symbol names from the index. It appears in the command bar, not at the cursor.
+補全：列出本檔內三個字元以上的字，出現次數多的在前，再加上索引裡的符號名稱。清單出現在指令列，不是跟著游標。
 
-Files: nothing over 1 MiB or containing a NUL byte opens. Indentation is detected per file (hard tabs, 2 or 4 spaces). Saving refuses to write when the file changed on disk since it was read. The active tab's file is checked every 2 seconds: with no unsaved edits it reloads in place, otherwise the banner offers `Load disk version` or `Overwrite with mine`.
+檔案：超過 1 MiB 或含 NUL 位元組的不開。縮排逐檔偵測（tab、2 或 4 個空白）。存檔時若檔案在讀入之後被改過就拒絕寫入。目前分頁的檔案每 2 秒檢查一次：沒有未存修改就原地重新載入，否則橫幅提供 `Load disk version` 與 `Overwrite with mine`。
 
-One editor pane is registered per project root. Opening a file from the search dialog or a terminal link goes to that pane, or opens a new tab named `IDE · <folder>` when there is none. Open tabs, the active tab and the tree toggle are restored per root (at most 12 tabs).
+每個專案根目錄登記一個編輯窗格。從搜尋彈窗或終端機連結開檔時送到那個窗格；沒有就開一個名為 `IDE · <資料夾>` 的新分頁。開著的分頁、目前分頁、專案樹開關依根目錄還原（最多 12 個分頁）。
 
-Search dialog: Tab and Shift-Tab switch modes. Files is a fuzzy match over `rg --files` (300 results, cached 30 seconds). Symbols needs two characters and asks the index (80 results). Find in Files needs two characters and runs `rg` (400 results) with case, whole-word and regex toggles. Recent lists files opened in this root. Enter or a click opens the result.
+搜尋彈窗：Tab 與 Shift-Tab 切換模式。Files 是對 `rg --files` 的模糊比對（300 筆，快取 30 秒）。Symbols 要兩個字元以上，查索引（80 筆）。Find in Files 要兩個字元以上，執行 `rg`（400 筆），有區分大小寫、整字、正規表示式三個開關。Recent 列出這個根目錄開過的檔案。Enter 或點擊開啟結果。
 
-**Built from:**
+**用什麼做的：**
 
-- `mods/ide/`: `main.js` picks the view from `props().view` (`"search"` is the dialog, anything else the editor pane); `editor.js`, `search.js`, `lib.js`, `link.js`; `mod.json` with `"place": "none"`, `"focusable": true`, `link_handlers` and five `palette` entries.
-- `mods/ide-files`, `ide-symbols`, `ide-text`, `ide-recent`: 1×1 popups that call `openOverlay({ mod: "ide", kind: "dialog", frame: "none", width: 860, height: 0.74, props: { view: "search", mode } })` and close themselves. A key can open a mod by name but cannot pass props.
-- Editor pane props: `{ root }`. Search dialog props: `{ view: "search", mode, root?, seed? }`.
-- From `gpui-kit`: `View`, `div`.
-- From `gpui-base`: `Editor`, `EditorState`, `Input`, `InputState`, `ScrollHandle`, `v_flex`, `h_flex`.
-- From `herdr`: `exec`, `readTextFile`, `writeTextFile`, `nextCommand`, `openOverlay`, `closeOverlay`, `panes`, `focused`, `shared`, `setShared`, `run`, `props`, `theme`, `settings`, `window`, `checking`.
-- App commands it runs: `tab.new`, `tab.select`, `pane.focus`.
-- Programs it runs: `rg`, `codegraph` (`query`, `callers`, with `--json`), `git rev-parse --show-toplevel`, `git ls-files`, `ls -1Ap`, `test -d`, `sh -c` (to pipe `rg` into `head`).
-- Shared state: `ide.panes` (root → pane id), `ide.open` (the latest open request), `ide.recent` (root → up to 40 paths). localStorage: `ide.tabs:<root>`.
-- `keys.json`: five `global` keys and a 23-key `mod:ide` section mirroring the `KEYS` array in `editor.js`.
-- No art. No network access.
+- `mods/ide/`：`main.js` 依 `props().view` 選畫面（`"search"` 是彈窗，其餘是編輯窗格）；`editor.js`、`search.js`、`lib.js`、`link.js`；`mod.json` 有 `"place": "none"`、`"focusable": true`、`link_handlers` 與五個 `palette` 項目。
+- `mods/ide-files`、`ide-symbols`、`ide-text`、`ide-recent`：1×1 的 popup，呼叫 `openOverlay({ mod: "ide", kind: "dialog", frame: "none", width: 860, height: 0.74, props: { view: "search", mode } })` 後關掉自己。按鍵可以用名稱開 mod，但不能帶 props。
+- 編輯窗格的 props：`{ root }`。搜尋彈窗的 props：`{ view: "search", mode, root?, seed? }`。
+- 來自 `gpui-kit`：`View`、`div`。
+- 來自 `gpui-base`：`Editor`、`EditorState`、`Input`、`InputState`、`ScrollHandle`、`v_flex`、`h_flex`。
+- 來自 `herdr`：`exec`、`readTextFile`、`writeTextFile`、`nextCommand`、`openOverlay`、`closeOverlay`、`panes`、`focused`、`shared`、`setShared`、`run`、`props`、`theme`、`settings`、`window`、`checking`。
+- 執行的 app 指令：`tab.new`、`tab.select`、`pane.focus`。
+- 執行的外部程式：`rg`、`codegraph`（`query`、`callers`，帶 `--json`）、`git rev-parse --show-toplevel`、`git ls-files`、`ls -1Ap`、`test -d`、`sh -c`（把 `rg` 接到 `head`）。
+- shared 狀態：`ide.panes`（根目錄 → 窗格 id）、`ide.open`（最近一次開檔要求）、`ide.recent`（根目錄 → 最多 40 個路徑）。localStorage：`ide.tabs:<根目錄>`。
+- `keys.json`：`global` 五個鍵，以及與 `editor.js` 的 `KEYS` 陣列一致的 `mod:ide` 區段 23 個鍵。
+- 沒有圖檔。不連網路。
 
-**Watch out:**
+**注意事項：**
 
-- `init(props, cx)` receives `undefined` as its first argument on this Herdr version. Read `props()` from `"herdr"`.
-- A mod cannot learn its own pane id. Each editor claims the `ide` pane nobody else has registered, on a 400ms timer.
-- `EditorState` exposes no cursor screen position, text decorations, click position or gutter marks. A popup at the cursor, cmd-click navigation, error squiggles, inlay hints and scripted multi-cursor are not possible.
-- `set_selected_range` scrolls only until the target is barely visible. Select a line 12 below, then 6 above, then the target, 35ms apart, to land it inside the view.
-- `InputState.set_value` does not reliably fire `change`. Compare the stored query with the input before stepping through matches.
-- A list with `overflow_y_scrollbar` needs an explicit height; `max_h` collapses it to zero.
-- Decide "modified" by comparing the buffer with the last disk content, not by a flag.
-- Always pipe `rg` through `head`: a common word otherwise prints the whole repository.
-- The same key can arrive twice, as a key-context action and through `keys.json`. Drop a repeat of the same command within 60ms.
-- Changing a shortcut means changing both `KEYS` in `editor.js` and the `mod:ide` section of `keys.json`.
-- Herdr adds the mod to `link_handlers` only on the personal layout showing when it first sees the mod. Other layouts need it added by hand.
-- Not verified on the original build: real key presses and mouse clicks, replace and replace all, the two conflict buttons, cmd-clicked terminal links, light themes. `docs/spec.md` lists known issues.
+- 這個版本的 Herdr，`init(props, cx)` 的第一個參數是 `undefined`。要從 `"herdr"` 匯入 `props()` 來讀。
+- mod 無法得知自己的窗格 id。每個編輯器用 400ms 的計時器，認領還沒被登記的 `ide` 窗格。
+- `EditorState` 不提供游標的螢幕座標、文字裝飾、點擊位置、行號欄標記。所以跟著游標的選單、cmd-click 跳轉、錯誤波浪線、行內提示、程式控制的多游標都做不到。
+- `set_selected_range` 只捲到目標剛好看得見。要讓目標落在畫面內側，先選下方 12 行、再選上方 6 行、最後選目標，各隔 35ms。
+- `InputState.set_value` 不一定觸發 `change`。逐一跳到符合處之前，先比對記下的搜尋字與輸入框內容。
+- 有 `overflow_y_scrollbar` 的清單需要明確高度；用 `max_h` 會塌成零高。
+- 「有沒有修改」要用目前內容與上次的磁碟內容比較來判斷，不要靠旗標。
+- `rg` 一定要接 `head`：否則搜常見的字會印出整個專案。
+- 同一個鍵可能到達兩次，一次是 key context 的動作，一次經由 `keys.json`。60ms 內重複的同名指令要丟掉。
+- 改快捷鍵要同時改 `editor.js` 的 `KEYS` 與 `keys.json` 的 `mod:ide` 區段。
+- Herdr 只在第一次看到這個 mod 時，把它加進當時顯示的個人 layout 的 `link_handlers`。其他 layout 要手動加。
+- 原始版本沒有驗證過的：真實按鍵與滑鼠點擊、取代與全部取代、衝突橫幅的兩個按鈕、cmd-click 終端機連結、淺色主題。已知問題列在 `docs/spec.md`。
 
-**Done when:**
+**完成的判斷：**
 
-Each check uses `herdr-app do` and `herdr-app shot`; keys cannot be sent.
+每一項都用 `herdr-app do` 與 `herdr-app shot` 檢查；按鍵無法送出。
 
-- `herdr-app check` passes for all five mods and `herdr-app status` shows no errors.
-- `pane.split` with `{"direction":"right","mod":"ide","props":{"root":"/path/to/project"}}` shows the editor pane, and a PHP file in it is colored.
-- The breadcrumb shows the path, class and method under the cursor, with `line:column`.
-- `ide.structure` lists the file's classes and functions with the entry at the cursor selected.
-- `ide.definition` on a method call opens the declaring file at the right line; on an ambiguous name it lists candidates narrowed by the class before `::` or `->`.
-- `ide.usages` on a function shows index call sites followed by text hits; on a `$variable` it shows only occurrences in the enclosing function.
-- `ide.complete` lists words from the file.
-- `ide.find` shows a match count; `ide.duplicate`, `ide.comment`, `ide.moveUp` and `ide.moveDown` change the buffer; `ide.save` writes the file.
-- Changing an open, unmodified file on disk reloads it in the editor within a few seconds.
-- `ide.tree` shows the project tree.
-- `mod.open` with `{"name":"ide-files"}` shows the search dialog; each of the four modes returns results with a preview.
-- Opening a file through the dialog lands in the existing editor pane for that root.
+- 五個 mod 的 `herdr-app check` 都通過，`herdr-app status` 沒有錯誤。
+- 以 `{"direction":"right","mod":"ide","props":{"root":"/path/to/project"}}` 執行 `pane.split` 會出現編輯窗格，裡面的 PHP 檔有上色。
+- 麵包屑顯示游標所在的路徑、類別與方法，以及「行:列」。
+- `ide.structure` 列出檔案的類別與函式，並選在游標所在的那一項。
+- 在方法呼叫上執行 `ide.definition` 會開到宣告它的檔案與正確的行；名稱有多個候選時，依 `::` 或 `->` 前面的類別縮小後列出。
+- 在函式上執行 `ide.usages` 先顯示索引的呼叫點，再顯示全文結果；在 `$變數` 上只顯示所在函式內的出現處。
+- `ide.complete` 列出檔案裡的字。
+- `ide.find` 顯示符合數；`ide.duplicate`、`ide.comment`、`ide.moveUp`、`ide.moveDown` 會改變內容；`ide.save` 寫入檔案。
+- 在磁碟上改一個開著且沒有修改的檔案，幾秒內編輯器會重新載入。
+- `ide.tree` 顯示專案樹。
+- 以 `{"name":"ide-files"}` 執行 `mod.open` 會出現搜尋彈窗；四個模式都有結果與預覽。
+- 從彈窗開檔會開在該根目錄既有的編輯窗格。
