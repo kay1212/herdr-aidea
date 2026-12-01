@@ -10,11 +10,24 @@ function charWidth(ch) {
   return WIDE.some(([from, to]) => code >= from && code <= to) ? 2 : 1;
 }
 
+// A few characters lowercase to a longer string ("İ"), which would shift every offset after them;
+// replace would then splice the file at the wrong place. Those characters are left unfolded instead.
+function foldCase(text) {
+  const lower = text.toLowerCase();
+  if (lower.length === text.length) return lower;
+  let out = "";
+  for (let i = 0; i < text.length; i++) {
+    const one = text[i].toLowerCase();
+    out += one.length === 1 ? one : text[i];
+  }
+  return out;
+}
+
 export function findMatches(text, query, caseSensitive, limit) {
   const out = [];
   if (!query) return out;
-  const hay = caseSensitive ? text : text.toLowerCase();
-  const needle = caseSensitive ? query : query.toLowerCase();
+  const hay = caseSensitive ? text : foldCase(text);
+  const needle = caseSensitive ? query : foldCase(query);
   for (let i = hay.indexOf(needle); i >= 0 && out.length < limit; i = hay.indexOf(needle, i + needle.length)) out.push(i);
   return out;
 }
@@ -47,7 +60,7 @@ const untab = (s) => s.replace(/\t/g, "    ");
 
 export function matchRows(text, matches, length, start, count) {
   const rows = [];
-  // One forward pass over the newlines: counting from the top for every row made large files stall.
+  // One forward pass over the newlines: counting from the top per row is quadratic on large files.
   let line = 1, seen = 0;
   for (let k = start; k < matches.length && rows.length < count; k++) {
     const m = matches[k];
@@ -84,4 +97,8 @@ export function stepIndex(at, by, total, unvisited) {
 export function keepsQuery(selection, match) {
   if (selection.start === selection.end) return true;
   return Boolean(match) && selection.start === match.start && selection.end === match.end;
+}
+// While a jump is landing the cursor sits on a helper line; the last queued selection is where it will end up.
+export function landingStart(land, cursor) {
+  return land?.length ? land[land.length - 1].start : cursor;
 }

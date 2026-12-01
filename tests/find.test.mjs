@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { findMatches, displayWidth, matchRows, windowStart, stepIndex, keepsQuery } from "../mods/ide/find.js";
+import { findMatches, displayWidth, matchRows, windowStart, stepIndex, keepsQuery, landingStart } from "../mods/ide/find.js";
 
 test("findMatches: 不重疊、由前往後", () => {
   assert.deepEqual(findMatches("aaaa", "aa", true, 5000), [0, 2]);
@@ -96,4 +96,15 @@ test("keepsQuery", () => {
   assert.equal(keepsQuery({ start: 6, end: 9 }, { start: 1, end: 4 }), false);
   assert.equal(keepsQuery({ start: 6, end: 9 }, null), false);
   assert.equal(keepsQuery({ start: 5, end: 5 }, null), true);
+});
+
+test("findMatches: 轉小寫後長度會變的字元不讓位移偏掉", () => {
+  assert.deepEqual(findMatches("İ foo İ FOO", "foo", false, 5000), [2, 8]);
+});
+test("landingStart: 跳轉還在定位時用目標位置，否則用游標", () => {
+  assert.equal(landingStart([{ start: 40, end: 40 }, { start: 90, end: 93 }], 400), 90);
+  assert.equal(landingStart([{ start: 90, end: 93 }], 400), 90);
+  assert.equal(landingStart([], 400), 400);
+  assert.equal(landingStart(null, 400), 400);
+  assert.equal(landingStart(undefined, 7), 7);
 });

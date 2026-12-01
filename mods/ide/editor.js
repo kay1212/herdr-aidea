@@ -6,7 +6,7 @@ import {
 } from "herdr";
 import * as L from "./lib.js";
 import { PANEL_ID, panelState, nextContext, touch, pickEviction, requestFor } from "./dock.js";
-import { MATCH_LIMIT, PANEL_ROWS, findMatches, matchRows, windowStart, stepIndex, keepsQuery } from "./find.js";
+import { MATCH_LIMIT, PANEL_ROWS, findMatches, matchRows, windowStart, stepIndex, keepsQuery, landingStart } from "./find.js";
 
 const CTX = "HerdrIde";
 const CODE_CTX = "HerdrIdeCode";
@@ -227,7 +227,7 @@ export class EditorView {
     tab.state.set_selected_range({ start: clamp(sel.start), end: clamp(sel.end) });
     tab.dirty = false; tab.conflict = false; tab.theirs = null; tab.outline = null;
     // set_value is not known to fire "change", so the matches are refreshed here.
-    if (tab === this.tab && this.bar?.mode === "find") this.findUpdate(false);
+    if (tab === this.tab && this.bar?.mode === "find") { this.bar.origin = clamp(sel.start); this.findUpdate(false); }
   }
 
   open(file, line, column, cx, opts = {}) {
@@ -542,7 +542,7 @@ export class EditorView {
     if (!this.tabs.length) { this.bar = null; this.closeMatchPanel(); return; }
     const state = this.tab?.state ?? null;
     if ((bar.state ?? null) === state) return;
-    if (state) bar.origin = state.selected_range().start;
+    if (state) bar.origin = landingStart(this.tab.land, state.selected_range().start);
     this.findUpdate(false);
   }
 
@@ -667,6 +667,8 @@ export class EditorView {
   // ---- navigation -----------------------------------------------------
 
   showPanel(title, items) {
+    // Left open, the find bar would put its matches back over this list on the next recompute, and it blocks the list's arrow keys.
+    if (this.bar?.mode === "find") this.setBar(null);
     this.panel = { title, items, at: 0 };
     this.focusOn = "panel";
     this.handle.focus();
@@ -913,7 +915,7 @@ export class EditorView {
       return frame(h_flex().items_center()).child("Go to line").child(field(this.inputs.goto, 140)).child(div().text_color(t.dim).child("Enter to jump · Esc to cancel"));
     }
     if (bar.mode === "find") {
-      const count = bar.matches.length ? `${bar.at + 1}/${bar.matches.length}${bar.matches.length >= 5000 ? "+" : ""}` : this.inputs.find.value() ? "no matches" : "";
+      const count = bar.matches.length ? `${bar.at + 1}/${bar.matches.length}${bar.matches.length >= MATCH_LIMIT ? "+" : ""}` : this.inputs.find.value() ? "no matches" : "";
       return frame(v_flex())
         .child(h_flex().items_center().gap(6)
           .child(field(this.inputs.find, 300))
