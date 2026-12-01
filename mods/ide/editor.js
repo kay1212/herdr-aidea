@@ -6,6 +6,7 @@ import {
 } from "herdr";
 import * as L from "./lib.js";
 import { PANEL_ID, panelState, nextContext, touch, pickEviction, requestFor } from "./dock.js";
+import { MATCH_LIMIT, PANEL_ROWS, findMatches, matchRows, windowStart, stepIndex, keepsQuery } from "./find.js";
 
 const CTX = "HerdrIde";
 const CODE_CTX = "HerdrIdeCode";
@@ -57,7 +58,11 @@ export class EditorView {
       goto: InputState.new({ placeholder: "line[:column]" }),
       list: InputState.new({ placeholder: "Type to filter" }),
     };
-    this.inputs.find.on("change", (_e, cx) => { this.findUpdate(true); cx.notify(); });
+    this.inputs.find.on("change", (_e, cx) => {
+      // Restoring a workspace's query fires this too; recomputing then would move that workspace's cursor.
+      if (this.inputs.find.value() === this.bar?.query) return;
+      this.findUpdate(true); cx.notify();
+    });
     this.inputs.find.on("submit", (e, cx) => { this.findStep(e?.shift ? -1 : 1); cx.notify(); });
     this.inputs.replace.on("submit", (_e, cx) => { this.replaceOne(); cx.notify(); });
     this.inputs.goto.on("submit", (_e, cx) => this.gotoSubmit(cx));
@@ -176,6 +181,8 @@ export class EditorView {
       this.workspaces.delete(victim);
       this.order = this.order.filter((r) => r !== victim);
     }
+    // One find input serves every workspace, so it has to show the query of the one now on screen.
+    if (this.bar?.mode === "find" && this.inputs.find.value() !== this.bar.query) this.inputs.find.set_value(this.bar.query ?? "");
   }
 
   tick(cx) {
@@ -219,6 +226,8 @@ export class EditorView {
     const clamp = (n) => Math.min(n, text.length);
     tab.state.set_selected_range({ start: clamp(sel.start), end: clamp(sel.end) });
     tab.dirty = false; tab.conflict = false; tab.theirs = null; tab.outline = null;
+    // set_value is not known to fire "change", so the matches are refreshed here.
+    if (tab === this.tab && this.bar?.mode === "find") this.findUpdate(false);
   }
 
   open(file, line, column, cx, opts = {}) {
@@ -246,6 +255,13 @@ export class EditorView {
             const dirty = tab.state.value() !== tab.disk;
             tab.outline = null;
             if (dirty !== tab.dirty) { tab.dirty = dirty; cx.notify(); }
+            const bar = this.bar;
+            // Replace recomputes on its own; comparing the text keeps a late event from re-running it with the cursor mid-landing.
+            if (bar?.mode === "find" && this.tab === tab && tab.state.value() !== bar.text) {
+              bar.origin = tab.state.selected_range().start;
+              this.findUpdate(false);
+              cx.notify();
+            }
           });
           if (tab.pending) this.jump(tab, tab.pending.line, tab.pending.column);
           if (this.tab === tab && !opts.quiet) tab.state.focus();
@@ -279,6 +295,7 @@ export class EditorView {
   jumpOffset(tab, start, end) {
     const text = tab.state.value(), line = L.positionOf(text, start).line;
     const below = L.offsetOf(text, line + 12, 1), above = L.offsetOf(text, Math.max(1, line - 6), 1);
+    tab.focusOnLand = false;
     tab.state.set_selected_range({ start: below, end: below });
     tab.land = [{ start: above, end: above }, { start, end: end ?? start }];
   }
@@ -293,6 +310,10 @@ export class EditorView {
         if (next && tab.state) tab.state.set_selected_range(next);
       }
       tab.land = null; tab.landing = false;
+      const give = tab.focusOnLand;
+      tab.focusOnLand = false;
+      // Focus is given back only if nobody moved it elsewhere while the jump was landing.
+      if (give && this.tab === tab && this.handle.is_focused()) this.focusEditor();
       cx.notify();
     });
   }
@@ -330,8 +351,22 @@ export class EditorView {
     this.focusOn = "editor";
     if (this.tab?.state) this.tab.state.focus(); else this.handle.focus();
   }
+  // Until a jump lands the cursor sits on a helper line, where typed keys would edit the wrong place,
+  // so focus waits on the root and settle() passes it on.
+  handFocus(tab) {
+    this.focusOn = "editor";
+    this.handle.focus();
+    tab.focusOnLand = true;
+  }
+  closeMatchPanel() {
+    if (this.panel?.kind === "matches") this.panel = null;
+  }
+  setBar(next) {
+    this.bar = next;
+    if (next?.mode !== "find") this.closeMatchPanel();
+  }
   closeBar() {
-    this.bar = null;
+    this.setBar(null);
     this.focusEditor();
   }
 
@@ -402,9 +437,12 @@ export class EditorView {
         if (this.dock && !this.tabs.length) return run("layout.hide", { id: PANEL_ID });
         return this.closeTab(this.active, cx);
       case "find": case "replace": return this.findOpen(name === "replace");
-      case "findNext": return this.bar?.mode === "find" ? this.findStep(1) : this.findOpen(false);
-      case "findPrev": return this.bar?.mode === "find" ? this.findStep(-1) : this.findOpen(false);
-      case "goto": if (!tab?.state) return; this.bar = { mode: "goto" }; this.inputs.goto.set_value(""); return this.inputs.goto.focus();
+      case "findNext": case "findPrev":
+        if (this.bar?.mode !== "find") return this.findOpen(false);
+        this.findStep(name === "findNext" ? 1 : -1);
+        if (this.bar.at >= 0 && tab?.state) this.handFocus(tab);
+        return;
+      case "goto": if (!tab?.state) return; this.setBar({ mode: "goto" }); this.inputs.goto.set_value(""); return this.inputs.goto.focus();
       case "structure": return this.structureOpen();
       case "complete": return this.completeOpen(cx);
       case "definition": return this.definition(cx);
@@ -436,28 +474,40 @@ export class EditorView {
   findOpen(withReplace) {
     const tab = this.tab;
     if (!tab?.state) return;
-    const seed = this.selectionText();
-    this.bar = { mode: "find", replace: withReplace, matches: [], at: -1, origin: tab.state.selected_range().start, caseSensitive: this.bar?.caseSensitive ?? false };
-    if (seed) this.inputs.find.set_value(seed);
-    this.findUpdate(true);
+    const seed = this.selectionText(), sel = tab.state.selected_range(), bar = this.bar;
+    if (bar?.mode !== "find") {
+      this.setBar({ mode: "find", replace: withReplace, matches: [], at: -1, origin: sel.start, caseSensitive: false });
+      if (seed) this.inputs.find.set_value(seed);
+      this.findUpdate(true);
+      return this.inputs.find.focus();
+    }
+    bar.replace = withReplace;
     this.inputs.find.focus();
+    const current = bar.at >= 0 ? { start: bar.matches[bar.at], end: bar.matches[bar.at] + bar.query.length } : null;
+    // Coming back from the editor the selection is the match itself; seeding from it would swap "foo" for the "FOO" it landed on.
+    if (!seed || keepsQuery(sel, current)) return;
+    bar.origin = sel.start;
+    this.inputs.find.set_value(seed);
+    this.findUpdate(true);
   }
 
   findUpdate(select) {
-    const tab = this.tab, bar = this.bar;
-    if (!tab?.state || bar?.mode !== "find") return;
-    const q = this.inputs.find.value();
+    const bar = this.bar;
+    if (bar?.mode !== "find") return;
+    const state = this.tab?.state ?? null, q = this.inputs.find.value();
+    bar.state = state;
+    bar.text = state ? state.value() : null;
     bar.query = q;
-    bar.matches = [];
+    bar.matches = state && q ? findMatches(bar.text, q, bar.caseSensitive, MATCH_LIMIT) : [];
     bar.at = -1;
-    if (!q) return;
-    const text = bar.caseSensitive ? tab.state.value() : tab.state.value().toLowerCase();
-    const needle = bar.caseSensitive ? q : q.toLowerCase();
-    for (let i = text.indexOf(needle); i >= 0 && bar.matches.length < 5000; i = text.indexOf(needle, i + needle.length)) bar.matches.push(i);
-    if (!bar.matches.length) return;
-    const next = bar.matches.findIndex((m) => m >= bar.origin);
-    bar.at = next < 0 ? 0 : next;
-    if (select) this.jumpOffset(tab, bar.matches[bar.at], bar.matches[bar.at] + q.length);
+    bar.unvisited = false;
+    if (bar.matches.length) {
+      const next = bar.matches.findIndex((m) => m >= bar.origin);
+      bar.at = next < 0 ? 0 : next;
+      if (select) this.jumpOffset(this.tab, bar.matches[bar.at], bar.matches[bar.at] + q.length);
+      else bar.unvisited = true;
+    }
+    this.syncMatchPanel();
   }
 
   findStep(by) {
@@ -465,9 +515,47 @@ export class EditorView {
     if (!tab?.state || bar?.mode !== "find") return;
     if (bar.query !== this.inputs.find.value()) return this.findUpdate(true);
     if (!bar.matches.length) return;
-    bar.at = (bar.at + by + bar.matches.length) % bar.matches.length;
+    bar.at = stepIndex(bar.at, by, bar.matches.length, bar.unvisited);
+    bar.unvisited = false;
     bar.origin = bar.matches[bar.at];
-    this.jumpOffset(tab, bar.origin, bar.origin + this.inputs.find.value().length);
+    this.jumpOffset(tab, bar.origin, bar.origin + bar.query.length);
+    this.syncMatchPanel();
+  }
+
+  // The panel must not take focus: the find input keeps receiving keys while it updates.
+  syncMatchPanel() {
+    const bar = this.bar;
+    if (bar?.mode !== "find" || !this.tab?.state || bar.at < 0) return this.closeMatchPanel();
+    const total = bar.matches.length, start = windowStart(bar.at, total, PANEL_ROWS);
+    this.panel = {
+      kind: "matches", title: `Matches of "${bar.query}"`,
+      items: matchRows(bar.text, bar.matches, bar.query.length, start, PANEL_ROWS),
+      start, total, capped: total >= MATCH_LIMIT, at: bar.at,
+    };
+    this.panelScroll.scroll_to_item(bar.at - start);
+  }
+
+  // The bar belongs to the workspace, not to a tab, so every way of changing the current file is caught here instead of at each entry point.
+  findSync() {
+    const bar = this.bar;
+    if (bar?.mode !== "find") return;
+    if (!this.tabs.length) { this.bar = null; this.closeMatchPanel(); return; }
+    const state = this.tab?.state ?? null;
+    if ((bar.state ?? null) === state) return;
+    if (state) bar.origin = state.selected_range().start;
+    this.findUpdate(false);
+  }
+
+  pickMatch(index) {
+    const tab = this.tab, bar = this.bar;
+    if (!tab?.state || bar?.mode !== "find" || bar.matches[index] === undefined) return;
+    this.record();
+    bar.at = index;
+    bar.origin = bar.matches[index];
+    bar.unvisited = false;
+    this.jumpOffset(tab, bar.origin, bar.origin + bar.query.length);
+    this.syncMatchPanel();
+    this.handFocus(tab);
   }
 
   replaceOne() {
@@ -514,8 +602,8 @@ export class EditorView {
     if (!tab?.state) return;
     const all = this.outlineOf(tab).map((o) => ({ label: o.name, kind: o.kind, hint: `:${o.line}`, indent: o.indent, offset: o.offset }));
     const cursor = tab.state.selected_range().start;
-    this.bar = { mode: "list", title: "Structure", all, items: all, at: Math.max(0, findLastIndex(all, (o) => o.offset <= cursor)),
-      pick: (item) => { this.record(); this.jumpOffset(tab, item.offset); } };
+    this.setBar({ mode: "list", title: "Structure", all, items: all, at: Math.max(0, findLastIndex(all, (o) => o.offset <= cursor)),
+      pick: (item) => { this.record(); this.jumpOffset(tab, item.offset); } });
     this.inputs.list.set_value("");
     this.inputs.list.focus();
     this.listScroll.scroll_to_item(this.bar.at);
@@ -535,7 +623,7 @@ export class EditorView {
     const all = [...seen.entries()].sort((a, b) => b[1] - a[1]).map(([label]) => ({ label, kind: "word", hint: "this file" }));
     const bar = { mode: "list", title: "Complete", all, items: [], at: 0,
       pick: (item) => { tab.state.set_selected_range({ start, end }); tab.state.replace(item.label); } };
-    this.bar = bar;
+    this.setBar(bar);
     this.inputs.list.set_value(prefix);
     this.listFilter();
     this.inputs.list.focus();
@@ -853,20 +941,33 @@ export class EditorView {
   }
 
   renderPanel(t, mono) {
-    const panel = this.panel;
-    return v_flex().h(230).flex_none().border_t(1).border_color(t.border).bg(t.surface)
-      .child(h_flex().h(24).flex_none().px(10).gap(8).items_center().text_size(11).border_b(1).border_color(t.border)
-        .child(div().font_semibold().text_color(t.foreground).child(panel.title))
-        .child(div().text_color(t.dim).child(`${panel.items.length} result${panel.items.length === 1 ? "" : "s"} · ↑↓ Enter · Esc`))
-        .child(div().flex_1())
-        .child(this.button(t, "ide-panel-close", "×", () => { this.panel = null; this.focusEditor(); })))
-      .child(v_flex().id("ide-panel").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.panelScroll).font_family(mono)
-        .children(panel.items.slice(0, 600).map((item, i) => h_flex().id(`ide-pi-${i}`).h(22).flex_none().px(10).gap(10).items_center().cursor_pointer()
-          .when(i === panel.at, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
+    const panel = this.panel, matches = panel.kind === "matches";
+    const note = matches
+      ? `${panel.total}${panel.capped ? "+" : ""} match${panel.total === 1 ? "" : "es"}`
+      : `${panel.items.length} result${panel.items.length === 1 ? "" : "s"} · ↑↓ Enter · Esc`;
+    const row = (i, on) => h_flex().id(`ide-pi-${i}`).h(22).flex_none().px(10).gap(10).items_center().cursor_pointer()
+      .when(on, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover));
+    const rows = matches
+      ? panel.items.map((item, i) => row(i, panel.start + i === panel.at)
+          .on_click((_e, cx) => { this.pickMatch(panel.start + i); cx.notify(); })
+          .child(div().w(44).flex_none().text_right().text_size(11.5).text_color(t.dim).child(String(item.line)))
+          .child(h_flex().flex_1().min_w(0).overflow_hidden().whitespace_nowrap().text_size(11.5).text_color(t.muted)
+            .child(item.before)
+            .child(div().bg("#32593D").text_color("#ffffff").child(item.hit))
+            .child(item.after)))
+      : panel.items.slice(0, 600).map((item, i) => row(i, i === panel.at)
           .on_click((_e, cx) => { this.panelPick(cx, i); cx.notify(); })
           .child(div().w(34).flex_none().text_size(10).text_color(item.kind === "call" ? "#FFC66D" : t.dim).child(item.kind ?? ""))
           .child(div().flex_none().max_w(380).truncate().text_size(11.5).text_color(t.accent).child(`${item.file.length > 58 ? `…${item.file.slice(-57)}` : item.file}:${item.line}`))
-          .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(item.text ?? "")))));
+          .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(item.text ?? "")));
+    return v_flex().h(230).flex_none().border_t(1).border_color(t.border).bg(t.surface)
+      .child(h_flex().h(24).flex_none().px(10).gap(8).items_center().text_size(11).border_b(1).border_color(t.border)
+        .child(div().font_semibold().text_color(t.foreground).child(panel.title))
+        .child(div().text_color(t.dim).child(note))
+        .child(div().flex_1())
+        .child(this.button(t, "ide-panel-close", "×", () => { this.panel = null; this.focusEditor(); })))
+      .child(v_flex().id("ide-panel").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.panelScroll).font_family(mono)
+        .children(rows));
   }
 
   renderEmpty(t) {
@@ -905,6 +1006,7 @@ export class EditorView {
       if (this.dock) this.switchTo(req.root, cx);
       this.open(req.file, req.line, req.column, cx);
     }
+    this.findSync();
     const t = theme(), s = settings(), tab = this.tab, mono = s.font_family;
     this.settle(tab, cx);
     let root = v_flex().id("ide-root").key_context(CTX).track_focus(this.handle).size_full().min_h(0).overflow_hidden()
