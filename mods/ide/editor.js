@@ -7,7 +7,7 @@ import {
 import * as L from "./lib.js";
 import { PANEL_ID, panelState, nextContext, touch, pickEviction, requestFor } from "./dock.js";
 import { MATCH_LIMIT, PANEL_ROWS, findMatches, matchRows, windowStart, stepIndex, keepsQuery, landingStart, firstFrom } from "./find.js";
-import { clickTarget } from "./click.js";
+import { clickTarget, pressCollapse } from "./click.js";
 
 const CTX = "HerdrIde";
 const CODE_CTX = "HerdrIdeCode";
@@ -1062,7 +1062,13 @@ export class EditorView {
         : tab.state ? div().id("ide-editor").key_context(CODE_CTX).flex_1().min_w(0).h_full()
           .on_mouse_down("left", (e) => {
             this.focusOn = "editor";
-            this.press = { state: tab.state, mods: e.modifiers, clicks: e.click_count, pos: e.position, before: tab.before, down: tab.state.selected_range() };
+            const press = { state: tab.state, mods: e.modifiers, clicks: e.click_count, pos: e.position, before: tab.before, down: tab.state.selected_range() };
+            const caret = pressCollapse(press);
+            if (caret !== null) {
+              press.down = { start: caret, end: caret };
+              tab.state.set_selected_range(press.down);
+            }
+            this.press = press;
           })
           .on_mouse_up("left", (e, cx) => this.clickUp(tab, e, cx))
           // A press that ends outside never reaches on_mouse_up here; left behind, it would pair with an unrelated release.

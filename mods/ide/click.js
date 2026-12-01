@@ -12,10 +12,24 @@ export function clickTarget({ mods, clicks, moved, before, down, up } = {}) {
   if (!(typeof moved === "number" && moved <= DRAG_PX)) return null;
   if (!same(down, up)) return null;
   if (!mods.shift) return up.start === up.end ? { action: "definition", offset: up.start } : null;
-  if (up.start === up.end) return { action: "usages", offset: up.start };
+  const offset = clickedEnd(up, before);
+  return offset === null ? null : { action: "usages", offset };
+}
+
+// Shift-click stretches the selection from the old cursor to the pointer; the end that was not there before is the click.
+export function clickedEnd(sel, before) {
+  if (sel.start === sel.end) return sel.start;
   if (!before) return null;
-  // Shift-click stretches the selection from the old cursor to the pointer; the end that was not there before is the click.
   const known = (offset) => offset === before.start || offset === before.end;
-  if (known(up.start) === known(up.end)) return null;
-  return { action: "usages", offset: known(up.start) ? up.end : up.start };
+  if (known(sel.start) === known(sel.end)) return null;
+  return known(sel.start) ? sel.end : sel.start;
+}
+
+// Where to put the caret the moment a shift-cmd press lands, so the stretched selection does not stay
+// on screen for as long as the button is held. Null when there is nothing to collapse or the end is unknown.
+export function pressCollapse({ mods, clicks, before, down } = {}) {
+  if (!mods || !down) return null;
+  if (!mods.platform || !mods.shift || mods.alt || mods.control || clicks !== 1) return null;
+  if (down.start === down.end) return null;
+  return clickedEnd(down, before);
 }

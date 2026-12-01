@@ -118,6 +118,7 @@ mods/ide-files/  mods/ide-symbols/  mods/ide-text/  mods/ide-recent/
 - `clickTarget`（`click.js`）決定要不要觸發：要按著 ⌘、不能有 ⌥ 或 ⌃、`click_count` 是 1、按下與放開的距離不超過 `DRAG_PX`、按下與放開的選取範圍相同。只比選取範圍不夠，因為拖捲軸或在行尾空白拖曳不會改選取。雙擊的第一下會照單擊觸發；擋第二下是因為第一下可能已經跳走，第二下會落在新位置上。
 - ⇧ 點擊會把選取從原本的游標延伸到點擊處，`selected_range()` 不說哪一端是點擊處，所以要事先記下原本的游標：`tab.before`。不用 `tab.at`，它最多落後一個 `tick`，而且還負責判斷要不要更新麵包屑。
 - `tab.before` 的更新時機：滑鼠在編輯區上移動而且沒按著按鍵、修飾鍵改變、放開事件處理結尾、`tick`（這四個經過 `noteBefore`，`tab.land` 存在時不寫入，免得記到跳轉的輔助行），以及 `settle` 選完最後一個位置之後。
+- ⇧⌘ 按下時就用 `pressCollapse` 算出點擊的那一端並把選取收成游標，`press.down` 記的是收完之後的範圍；放開時 `clickTarget` 看到的是空的選取，直接用它的位置。等放開才收的話，按住滑鼠多久反白就留多久。分不出端點時不收，放開時 `clickTarget` 也會回傳 null。
 - 觸發前先用 `L.wordAt` 確認位置上有識別字，沒有就靜靜不做事。`L.wordAt` 會把緊貼游標左邊的識別字算進來，這是刻意保留的（點在最後一個字母的右半邊游標就落在那裡），代價是行尾空白的誤觸發（`docs/spec.md` 已知問題）。
 - `clickUp` 呼叫 `definition`、`usages` 之後要自己 `cx.notify()`；這兩個函式不要求重畫，鍵盤指令是靠 `on_action` 代勞。
 

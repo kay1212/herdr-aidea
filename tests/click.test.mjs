@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { clickTarget, DRAG_PX } from "../mods/ide/click.js";
+import { clickTarget, clickedEnd, pressCollapse, DRAG_PX } from "../mods/ide/click.js";
 
 const cmd = { platform: true, shift: false, alt: false, control: false };
 const shiftCmd = { ...cmd, shift: true };
@@ -61,4 +61,26 @@ test("⇧⌘ 點擊而原本就有一段選取", () => {
 test("已知限制：before 過期時會選到另一端", () => {
   const up = span(51, 145);
   assert.deepEqual(clickTarget(press({ mods: shiftCmd, before: at(51), down: up, up })), { action: "usages", offset: 145 });
+});
+
+test("clickedEnd：不是錨點的那一端", () => {
+  assert.equal(clickedEnd(span(51, 145), at(145)), 51);
+  assert.equal(clickedEnd(span(51, 145), at(51)), 145);
+  assert.equal(clickedEnd(at(60), undefined), 60);
+  assert.equal(clickedEnd(span(51, 145), undefined), null);
+  assert.equal(clickedEnd(span(51, 145), at(10)), null);
+  assert.equal(clickedEnd(span(51, 145), span(51, 145)), null);
+});
+test("pressCollapse：⇧⌘ 單擊而且分得出端點時，按下就回傳要收到的位置", () => {
+  assert.equal(pressCollapse({ mods: shiftCmd, clicks: 1, before: at(145), down: span(51, 145) }), 51);
+  assert.equal(pressCollapse({ mods: shiftCmd, clicks: 1, before: at(145), down: at(145) }), null);
+  assert.equal(pressCollapse({ mods: cmd, clicks: 1, before: at(145), down: span(51, 145) }), null);
+  assert.equal(pressCollapse({ mods: shiftCmd, clicks: 2, before: at(145), down: span(51, 145) }), null);
+  assert.equal(pressCollapse({ mods: { ...shiftCmd, alt: true }, clicks: 1, before: at(145), down: span(51, 145) }), null);
+  assert.equal(pressCollapse({ mods: { ...shiftCmd, platform: false }, clicks: 1, before: at(145), down: span(51, 145) }), null);
+  assert.equal(pressCollapse({ mods: shiftCmd, clicks: 1, before: at(10), down: span(51, 145) }), null);
+  assert.equal(pressCollapse({ mods: undefined, clicks: 1, before: at(145), down: span(51, 145) }), null);
+});
+test("按下時收掉之後，放開照樣判定為找引用", () => {
+  assert.deepEqual(clickTarget(press({ mods: shiftCmd, before: at(145), down: at(51), up: at(51) })), { action: "usages", offset: 51 });
 });
