@@ -214,6 +214,7 @@ Herdr 會在第一次看到時把 `ide` 加進個人 layout 的 `link_handlers`�
 - `set_selected_range` 會把目標捲進可視範圍，但只捲到剛好看得見（貼在邊緣）。`jumpOffset` 先選目標下方 12 行，再隔 35ms 選上方 6 行，最後選目標，讓目標落在畫面內側。後兩步由 `settle()` 在 `render` 時排程。
 - 對 `InputState` 呼叫 `set_value` 不一定觸發 `change` 事件，所以 `findStep` 會比對 `bar.query` 與輸入框內容，不同就重算。
 - `overflow_y_scrollbar` 的清單需要明確高度，用 `max_h` 會塌成零高。
+- `render` 執行期間不能呼叫 `set_selected_range`，Herdr 會拒絕並顯示「This view could not be re-rendered」。開檔請求是在 `render` 裡偵測到的，所以實際的開檔（對已載入的分頁會立刻移動選取）要丟到 `cx.spawn` 的工作裡做。`findSync` 留在 `render` 裡是因為它只讀不寫編輯元件。
 - 程式呼叫 `EditorState.set_value` 是否觸發 `change` 沒有確認過，所以 dirty 用「目前內容是否等於 `disk`」判斷，不依賴旗標。
 - QuickJS 是否支援 `findLast` 不確定，檔案內自備 `findLast` / `findLastIndex`。
 

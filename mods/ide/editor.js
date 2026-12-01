@@ -1005,8 +1005,13 @@ export class EditorView {
     const req = shared(L.OPEN_KEY);
     if (requestFor(req, { role: this.dock ? "dock" : "pane", root: this.root, seen: this.seen, now: Date.now() })) {
       this.seen = req.n;
-      if (this.dock) this.switchTo(req.root, cx);
-      this.open(req.file, req.line, req.column, cx);
+      // Opening a tab that is already loaded moves its selection, which the host refuses during render.
+      cx.spawn(async (cx) => {
+        await cx.sleep(1);
+        if (this.dock) this.switchTo(req.root, cx);
+        this.open(req.file, req.line, req.column, cx);
+        cx.notify();
+      });
     }
     this.findSync();
     const t = theme(), s = settings(), tab = this.tab, mono = s.font_family;
