@@ -1,10 +1,10 @@
 ## 1. 純邏輯與測試（`mods/ide/click.js`、`tests/click.test.mjs`）
 
-- [ ] 1.1 先寫失敗的測試再實作 `clickTarget({ mods, clicks, moved, before, down, up })` 與常數 `DRAG_PX`（design D3）：`mods`、`down`、`up` 缺漏、沒有按 ⌘、同時按 ⌥ 或 ⌃、雙擊、移動超過與剛好等於門檻、`down` 與 `up` 不同、⌘ 點擊得到空選取、⌘ 點擊得到非空選取、⇧⌘ 點擊的起點是點擊處、終點是點擊處、點在原游標位置、沒有 `before`、兩端都對得上、兩端都對不上、`before` 本身是一段選取、`before` 過期時的結果（記錄這個已知限制的實際輸出）
+- [ ] 1.1 先寫失敗的測試再實作 `clickTarget({ mods, clicks, moved, before, down, up })` 與常數 `DRAG_PX`（design D3）：`mods`、`down`、`up` 缺漏、沒有按 ⌘、同時按 ⌥ 或 ⌃、`clicks` 是 2、`moved` 缺漏或不是數字、移動超過與剛好等於門檻、`down` 與 `up` 不同、⌘ 點擊得到空選取、⌘ 點擊得到非空選取、⇧⌘ 點擊的起點是點擊處、終點是點擊處、點在原游標位置、沒有 `before`、兩端都對得上、兩端都對不上、`before` 本身是一段選取、`before` 過期時的結果（記錄這個已知限制的實際輸出）、完整的雙擊序列（第一下 `clicks: 1` 回傳動作，第二下 `clicks: 2` 回傳 null）
 
 ## 2. 編輯器接線（`mods/ide/editor.js`）
 
-- [ ] 2.1 `tab.before` 的五個更新時機（design D2）：外層 `on_mouse_move`（沒有按著按鍵時）、外層 `on_modifiers_changed`、放開事件處理結尾、`settle` 選完最後一個位置之後、`tick`（`tab.land` 存在時跳過）。不動 `tab.at`
+- [ ] 2.1 `tab.before` 的五個更新時機（design D2）：外層 `on_mouse_move`（沒有按著按鍵時）、外層 `on_modifiers_changed`、放開事件處理結尾、`tick`，這四個經過同一個小函式，`tab.land` 存在時不寫入；另外 `settle` 選完最後一個位置之後寫入。不動 `tab.at`
 - [ ] 2.2 外層 `on_mouse_down("left")` 記下 `this.press`（`state`、`mods`、`clicks`、`pos`、`before`、`down`），原本記住焦點的行為保留；外層 `on_mouse_down_out` 與 `switchTo` 清掉 `this.press`（design D1）
 - [ ] 2.3 外層 `on_mouse_up("left")`：`press.state` 不符就作廢；用 `clickTarget` 判斷；位置上有識別字才觸發，`usages` 先把選取收成游標再呼叫，`definition` 直接呼叫；呼叫後 `cx.notify()`（design D1、D4）
 
@@ -22,7 +22,7 @@
   - ⌘ 點函式名稱；⌘ 點類別名稱跳到別的檔案後按 ⌘[ 回來；⌘ 點查不到定義的名稱
   - ⇧⌘ 點函式名稱；⇧⌘ 連續點兩個不同的名稱；⇧⌘ 點游標原本所在的位置；用方向鍵移動游標後立刻 ⇧⌘ 點別的名稱
   - ⌘ 點空行與 `;` 之後的空白；按著 ⌘ 拖曳選字；按著 ⌘ 在行尾空白處拖曳；按著 ⇧⌘ 拖曳
-  - ⌘ 雙擊；⌥⌘ 點擊；⌃⌘ 點擊
+  - ⌘ 雙擊（跳一次，不會連跳兩次）；⌥⌘ 點擊；⌃⌘ 點擊
   - 按著 ⌘ 點行號、摺疊箭頭、捲軸（看會不會誤跳）
   - 一般點擊、一般拖曳選取、雙擊選字、只按 ⇧ 點擊延伸選取都照常
   - 尋找列開著時 ⌘ 點擊
