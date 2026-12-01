@@ -356,13 +356,14 @@ export class EditorView {
   // already done it, so the old cursor has to be on record beforehand. tab.at cannot serve: it lags by a tick
   // and also drives the breadcrumb. Mid-jump the cursor sits on a helper line, which must not be recorded.
   noteBefore(tab) {
-    if (tab?.state && !tab.land) tab.before = tab.state.selected_range();
+    // Handlers keep the tab they were rendered with; one closed since then has a released state that cannot be read.
+    if (tab === this.tab && tab?.state && !tab.land) tab.before = tab.state.selected_range();
   }
 
   clickUp(tab, e, cx) {
     const press = this.press;
     this.press = null;
-    if (press && press.state === tab.state) {
+    if (press && tab === this.tab && press.state === tab.state) {
       const up = tab.state.selected_range();
       const moved = Math.hypot(e.position.x - press.pos.x, e.position.y - press.pos.y);
       const hit = clickTarget({ mods: press.mods, clicks: press.clicks, moved, before: press.before, down: press.down, up });
