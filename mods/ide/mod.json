@@ -1,0 +1,54 @@
+{
+  "place": "none",
+  "title": "IDE",
+  "focusable": true,
+  "link_handlers": [
+    {
+      "kind": "file",
+      "pattern": "(?i)\\.(php|phtml|inc|js|mjs|cjs|jsx|ts|tsx|vue|svelte|css|scss|less|html?|twig|json|jsonc|ya?ml|toml|ini|conf|env|xml|md|markdown|txt|sql|sh|bash|zsh|py|rb|go|rs|java|kt|c|h|cpp|hpp|cs|lua|swift|log|lock|gitignore|dockerfile)(:\\d+(:\\d+)?)?$"
+    }
+  ],
+  "palette": [
+    {
+      "title": "IDE: Open Editor Beside (split right)",
+      "command": "pane.split",
+      "args": {
+        "direction": "right",
+        "mod": "ide"
+      },
+      "words": "editor split right side"
+    },
+    {
+      "title": "IDE: Go to File…",
+      "command": "mod.open",
+      "args": {
+        "name": "ide-files"
+      },
+      "words": "open file search editor"
+    },
+    {
+      "title": "IDE: Go to Symbol…",
+      "command": "mod.open",
+      "args": {
+        "name": "ide-symbols"
+      },
+      "words": "class function method search editor"
+    },
+    {
+      "title": "IDE: Find in Files…",
+      "command": "mod.open",
+      "args": {
+        "name": "ide-text"
+      },
+      "words": "grep search text editor"
+    },
+    {
+      "title": "IDE: Recent Files…",
+      "command": "mod.open",
+      "args": {
+        "name": "ide-recent"
+      },
+      "words": "recent editor"
+    }
+  ]
+}

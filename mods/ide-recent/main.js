@@ -1,0 +1,16 @@
+// A key in keys.json can only open a mod by name, so this one hands over to the IDE's search dialog in "recent" mode.
+import { View, div } from "gpui-kit";
+import { props, openOverlay, closeOverlay, checking } from "herdr";
+
+export default class IdeOpen extends View {
+  init() {
+    if (checking()) return;
+    const self = props()?.overlay;
+    openOverlay({ mod: "ide", kind: "dialog", frame: "none", width: 860, height: 0.74, props: { view: "search", mode: "recent" } });
+    if (self) closeOverlay(self);
+  }
+
+  render() {
+    return div();
+  }
+}

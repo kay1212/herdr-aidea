@@ -1,0 +1,871 @@
+import { div } from "gpui-kit";
+import { v_flex, h_flex, Editor, EditorState, InputState, Input, ScrollHandle } from "gpui-base";
+import {
+  exec, readTextFile, writeTextFile, nextCommand, openOverlay, panes, focused, shared, setShared,
+  theme, settings, window, checking,
+} from "herdr";
+import * as L from "./lib.js";
+
+const CTX = "HerdrIde";
+const KEYS = [
+  ["cmd-s", "save"], ["cmd-w", "close"], ["cmd-f", "find"], ["cmd-r", "replace"], ["cmd-g", "findNext"], ["cmd-shift-g", "findPrev"],
+  ["cmd-l", "goto"], ["cmd-f12", "structure"], ["cmd-b", "definition"], ["alt-f7", "usages"], ["shift-f12", "usages"],
+  ["cmd-[", "back"], ["cmd-]", "forward"], ["cmd-/", "comment"], ["cmd-d", "duplicate"], ["cmd-backspace", "deleteLine"],
+  ["alt-shift-up", "moveUp"], ["alt-shift-down", "moveDown"], ["cmd-shift-[", "prevTab"], ["cmd-shift-]", "nextTab"],
+  ["cmd-1", "tree"], ["ctrl-space", "complete"], ["cmd-shift-c", "copyPath"],
+];
+const HINTS = [
+  ["⇧⌘O", "Go to file"], ["⌘O", "Go to symbol"], ["⇧⌘F", "Find in files"], ["⌘E", "Recent files"], ["⌘B", "Go to declaration"],
+  ["⌥F7", "Find usages"], ["⌘F12", "File structure"], ["⌘L", "Go to line"], ["⌘F / ⌘R", "Find / replace"], ["⌘1", "Project tree"],
+];
+const findLast = (list, test) => { for (let i = list.length - 1; i >= 0; i--) if (test(list[i])) return list[i]; return undefined; };
+const findLastIndex = (list, test) => { for (let i = list.length - 1; i >= 0; i--) if (test(list[i])) return i; return -1; };
+const KIND_COLOR = { class: "#6897BB", interface: "#6897BB", trait: "#6897BB", enum: "#6897BB", function: "#FFC66D", method: "#FFC66D", const: "#9876AA" };
+
+export class EditorView {
+  init(p, cx) {
+    this.root = p.root ?? null;
+    this.tabs = [];
+    this.active = -1;
+    this.bar = null;
+    this.panel = null;
+    this.message = null;
+    this.back = [];
+    this.forward = [];
+    this.cursor = null;
+    this.tree = { open: false, entries: new Map(), expanded: new Set(), loading: new Set() };
+    this.lastCommand = { name: null, at: 0 };
+    this.handle = cx.focus_handle();
+    this.listScroll = ScrollHandle.new();
+    this.panelScroll = ScrollHandle.new();
+    this.inputs = {
+      find: InputState.new({ placeholder: "Find in file" }),
+      replace: InputState.new({ placeholder: "Replace with" }),
+      goto: InputState.new({ placeholder: "line[:column]" }),
+      list: InputState.new({ placeholder: "Type to filter" }),
+    };
+    this.inputs.find.on("change", (_e, cx) => { this.findUpdate(true); cx.notify(); });
+    this.inputs.find.on("submit", (e, cx) => { this.findStep(e?.shift ? -1 : 1); cx.notify(); });
+    this.inputs.replace.on("submit", (_e, cx) => { this.replaceOne(); cx.notify(); });
+    this.inputs.goto.on("submit", (_e, cx) => this.gotoSubmit(cx));
+    this.inputs.list.on("change", (_e, cx) => { this.listFilter(); cx.notify(); });
+    this.inputs.list.on("submit", (_e, cx) => this.listPick(cx));
+
+    cx.bind_keys(KEYS.map(([keystroke, name]) => ({ keystroke, action: `ide::${name}`, context: CTX })));
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const c = await nextCommand();
+        if (c === "focus") this.focusEditor();
+        else this.command(c, cx);
+        cx.notify();
+      }
+    });
+    cx.spawn(async (cx) => {
+      if (!this.root) {
+        const cwd = focused()?.cwd;
+        this.root = (cwd && (await L.gitRoot(cwd))) ?? cwd ?? null;
+      }
+      this.restore(cx);
+      cx.notify();
+    });
+    if (checking()) return;
+    cx.timer.every(400, (cx) => this.tick(cx));
+    cx.timer.every(2000, (cx) => this.pollDisk(cx));
+  }
+
+  get tab() { return this.tabs[this.active] ?? null; }
+  abs(file) { return file.startsWith("/") ? file : `${this.root}/${file}`; }
+  rel(file) { return this.root ? L.relative(this.root, file) : file; }
+  say(text) { this.message = { text, until: Date.now() + 4000 }; }
+
+  storeKey() { return `ide.tabs:${this.root}`; }
+  persist() {
+    if (!this.root) return;
+    localStorage.setItem(this.storeKey(), JSON.stringify({ files: this.tabs.map((t) => t.path), active: this.active, tree: this.tree.open }));
+  }
+  restore(cx) {
+    if (!this.root) return;
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(this.storeKey()) ?? "null"); } catch {}
+    if (!saved) return;
+    if (saved.tree) this.toggleTree(cx);
+    const files = (saved.files ?? []).slice(0, 12);
+    files.forEach((path) => this.open(path, null, null, cx, { quiet: true }));
+    if (files.length) this.active = Math.max(0, Math.min(saved.active ?? 0, this.tabs.length - 1));
+  }
+
+  // A copy cannot ask which pane it is, so it claims the ide pane nobody else registered.
+  claim() {
+    if (!this.root) return;
+    const live = panes().filter((p) => p.mod === "ide");
+    const reg = { ...(shared(L.PANES_KEY) ?? {}) };
+    let changed = false;
+    for (const [root, id] of Object.entries(reg)) {
+      if (!live.some((p) => p.pane === id)) { delete reg[root]; changed = true; }
+    }
+    if (!this.mine) {
+      // The newest pane takes over its project, so files open in the split the person just made.
+      const taken = new Set(Object.values(reg));
+      const free = live.filter((p) => !taken.has(p.pane));
+      const fresh = free.find((p) => p.focused) ?? free[free.length - 1];
+      this.mine = fresh?.pane ?? reg[this.root] ?? null;
+      if (fresh) { reg[this.root] = fresh.pane; changed = true; }
+    } else if (!reg[this.root] && live.some((p) => p.pane === this.mine)) {
+      reg[this.root] = this.mine; changed = true;
+    }
+    if (changed) setShared(L.PANES_KEY, reg);
+  }
+
+  tick(cx) {
+    this.claim();
+    let dirty = false;
+    if (this.message && Date.now() > this.message.until) { this.message = null; dirty = true; }
+    const tab = this.tab;
+    if (tab?.state && window()?.active !== false) {
+      const r = tab.state.selected_range();
+      if (r.start !== tab.at?.start || r.end !== tab.at?.end) {
+        tab.at = r;
+        this.cursor = L.positionOf(tab.state.value(), r.start);
+        dirty = true;
+      }
+    }
+    if (dirty) cx.notify();
+  }
+
+  pollDisk(cx) {
+    const tab = this.tab;
+    if (!tab?.state || tab.saving || window()?.active === false) return;
+    cx.spawn(async (cx) => {
+      const text = await readTextFile(tab.path).catch(() => undefined);
+      if (text === undefined || tab.saving || this.tab !== tab || text === tab.disk) return;
+      if (text === null) {
+        if (!tab.missing) { tab.missing = true; cx.notify(); }
+        return;
+      }
+      tab.missing = false;
+      if (tab.dirty) { tab.conflict = true; tab.theirs = text; cx.notify(); return; }
+      this.replaceBuffer(tab, text);
+      this.say("Reloaded: changed on disk");
+      cx.notify();
+    });
+  }
+
+  replaceBuffer(tab, text) {
+    const sel = tab.state.selected_range();
+    tab.disk = text;
+    tab.state.set_value(text);
+    const clamp = (n) => Math.min(n, text.length);
+    tab.state.set_selected_range({ start: clamp(sel.start), end: clamp(sel.end) });
+    tab.dirty = false; tab.conflict = false; tab.theirs = null; tab.outline = null;
+  }
+
+  open(file, line, column, cx, opts = {}) {
+    const path = this.abs(file);
+    if (!opts.quiet) this.record();
+    let index = this.tabs.findIndex((t) => t.path === path);
+    if (index < 0) {
+      const tab = { path, state: null, disk: null, dirty: false, loading: true, error: null, pending: line ? { line, column } : null };
+      this.tabs.push(tab);
+      index = this.tabs.length - 1;
+      cx.spawn(async (cx) => {
+        try {
+          const text = await readTextFile(path);
+          if (text === null) throw new Error("File not found");
+          if (text.includes("\0")) throw new Error("Binary file");
+          const t = theme(), s = settings();
+          const hard = /^\t/m.test(text);
+          const two = !hard && /^ {2}\S/m.test(text) && !/^ {4}\S/m.test(text);
+          tab.disk = text;
+          tab.state = EditorState.new({
+            language: L.langOf(path), value: text, font_family: s.font_family, tab_size: two ? 2 : 4, hard_tabs: hard,
+            syntax: L.syntaxColors(t, s.dark !== false),
+          });
+          tab.state.on("change", (_e, cx) => {
+            const dirty = tab.state.value() !== tab.disk;
+            tab.outline = null;
+            if (dirty !== tab.dirty) { tab.dirty = dirty; cx.notify(); }
+          });
+          if (tab.pending) this.jump(tab, tab.pending.line, tab.pending.column);
+          if (this.tab === tab && !opts.quiet) tab.state.focus();
+        } catch (e) {
+          tab.error = /1 MiB|too large/i.test(String(e)) ? "File is larger than 1 MiB" : String(e?.message ?? e);
+        } finally {
+          tab.loading = false; tab.pending = null;
+          cx.notify();
+        }
+      });
+    } else if (line) {
+      const tab = this.tabs[index];
+      if (tab.state) this.jump(tab, line, column); else tab.pending = { line, column };
+    }
+    if (!opts.quiet) {
+      this.active = index;
+      this.cursor = null;
+      this.tabs[index].state?.focus();
+      L.pushRecent(this.root, path);
+      this.persist();
+    }
+  }
+
+  jump(tab, line, column) {
+    const at = L.offsetOf(tab.state.value(), line, column ?? 1);
+    this.jumpOffset(tab, at, at);
+  }
+
+  // The editor scrolls only as far as it must, which leaves a target on the very edge of the view.
+  // Visiting a line below and a line above first puts it a few rows inside, whichever way the jump goes.
+  jumpOffset(tab, start, end) {
+    const text = tab.state.value(), line = L.positionOf(text, start).line;
+    const below = L.offsetOf(text, line + 12, 1), above = L.offsetOf(text, Math.max(1, line - 6), 1);
+    tab.state.set_selected_range({ start: below, end: below });
+    tab.land = [{ start: above, end: above }, { start, end: end ?? start }];
+  }
+
+  settle(tab, cx) {
+    if (!tab?.land || tab.landing) return;
+    tab.landing = true;
+    cx.spawn(async (cx) => {
+      while (tab.land?.length) {
+        await cx.sleep(35);
+        const next = tab.land?.shift();
+        if (next && tab.state) tab.state.set_selected_range(next);
+      }
+      tab.land = null; tab.landing = false;
+      cx.notify();
+    });
+  }
+
+  here() {
+    const tab = this.tab;
+    return tab?.state ? { path: tab.path, offset: tab.state.selected_range().start } : null;
+  }
+  record() {
+    const at = this.here();
+    if (!at) return;
+    const last = this.back[this.back.length - 1];
+    if (last?.path === at.path && last.offset === at.offset) return;
+    this.back.push(at);
+    if (this.back.length > 60) this.back.shift();
+    this.forward = [];
+  }
+  travel(from, to, cx) {
+    const target = from.pop();
+    if (!target) return this.say("No more history");
+    const at = this.here();
+    if (at) to.push(at);
+    const index = this.tabs.findIndex((t) => t.path === target.path);
+    if (index >= 0 && this.tabs[index].state) {
+      this.active = index;
+      this.jumpOffset(this.tabs[index], Math.min(target.offset, this.tabs[index].state.value().length));
+      this.tabs[index].state.focus();
+    } else {
+      this.open(target.path, null, null, cx, { quiet: true });
+      this.active = this.tabs.findIndex((t) => t.path === target.path);
+    }
+  }
+
+  focusEditor() {
+    this.focusOn = "editor";
+    if (this.tab?.state) this.tab.state.focus(); else this.handle.focus();
+  }
+  closeBar() {
+    this.bar = null;
+    this.focusEditor();
+  }
+
+  closeTab(index, cx, force) {
+    const tab = this.tabs[index];
+    if (!tab) return;
+    if (tab.dirty && !force && !tab.confirm) {
+      tab.confirm = true;
+      this.say(`${L.basename(tab.path)} has unsaved changes: close again to discard`);
+      return;
+    }
+    tab.state?.release();
+    this.tabs.splice(index, 1);
+    if (this.active >= this.tabs.length) this.active = this.tabs.length - 1;
+    else if (index < this.active) this.active--;
+    this.cursor = null;
+    this.persist();
+    this.focusEditor();
+  }
+
+  save(cx, overwrite) {
+    const tab = this.tab;
+    if (!tab?.state || tab.saving) return;
+    if (!tab.dirty && !overwrite) return this.say("No changes to save");
+    const text = tab.state.value();
+    tab.saving = true;
+    cx.spawn(async (cx) => {
+      try {
+        const expected = overwrite ? await readTextFile(tab.path) : tab.disk;
+        await writeTextFile(tab.path, text, expected);
+        tab.disk = text; tab.conflict = false; tab.theirs = null; tab.missing = false;
+        tab.dirty = tab.state.value() !== text;
+        this.say(`Saved ${L.basename(tab.path)}`);
+      } catch {
+        tab.conflict = true;
+        this.say("Not saved: the file changed on disk");
+      } finally {
+        tab.saving = false;
+        cx.notify();
+      }
+    });
+  }
+
+  selectionText() {
+    const tab = this.tab;
+    if (!tab?.state) return "";
+    const r = tab.state.selected_range();
+    const text = r.end > r.start ? tab.state.value().slice(r.start, r.end) : "";
+    return text.includes("\n") ? "" : text;
+  }
+
+  openSearch(mode, text) {
+    if (!this.root) return this.say("No project folder");
+    const seed = text ?? (mode === "text" || mode === "symbols" ? this.selectionText() : "");
+    openOverlay({ mod: "ide", kind: "dialog", frame: "none", width: 860, height: 0.74, props: { view: "search", mode, root: this.root, seed } });
+  }
+
+  command(name, cx) {
+    const now = Date.now();
+    // The same key can arrive twice: as a key-context action and through keys.json.
+    if (this.lastCommand.name === name && now - this.lastCommand.at < 60) return;
+    this.lastCommand = { name, at: now };
+    const tab = this.tab;
+    switch (name) {
+      case "save": return this.save(cx);
+      case "close": return this.closeTab(this.active, cx);
+      case "find": case "replace": return this.findOpen(name === "replace");
+      case "findNext": return this.bar?.mode === "find" ? this.findStep(1) : this.findOpen(false);
+      case "findPrev": return this.bar?.mode === "find" ? this.findStep(-1) : this.findOpen(false);
+      case "goto": if (!tab?.state) return; this.bar = { mode: "goto" }; this.inputs.goto.set_value(""); return this.inputs.goto.focus();
+      case "structure": return this.structureOpen();
+      case "complete": return this.completeOpen(cx);
+      case "definition": return this.definition(cx);
+      case "usages": return this.usages(cx);
+      case "back": return this.travel(this.back, this.forward, cx);
+      case "forward": return this.travel(this.forward, this.back, cx);
+      case "comment": case "duplicate": case "deleteLine": case "moveUp": case "moveDown": return this.lineOp(name);
+      case "prevTab": case "nextTab":
+        if (!this.tabs.length) return;
+        this.active = (this.active + (name === "nextTab" ? 1 : this.tabs.length - 1)) % this.tabs.length;
+        this.cursor = null; this.persist();
+        return this.focusEditor();
+      case "tree": return this.toggleTree(cx);
+      case "files": case "symbols": case "text": case "recent": return this.openSearch(name);
+      case "copyPath":
+        if (!tab) return;
+        cx.write_to_clipboard(`${this.rel(tab.path)}${this.cursor ? `:${this.cursor.line}` : ""}`);
+        return this.say("Copied path:line");
+      case "escape":
+        if (this.bar) return this.closeBar();
+        if (this.panel) { this.panel = null; return this.focusEditor(); }
+        return;
+      default: return;
+    }
+  }
+
+  // ---- find / replace -------------------------------------------------
+
+  findOpen(withReplace) {
+    const tab = this.tab;
+    if (!tab?.state) return;
+    const seed = this.selectionText();
+    this.bar = { mode: "find", replace: withReplace, matches: [], at: -1, origin: tab.state.selected_range().start, caseSensitive: this.bar?.caseSensitive ?? false };
+    if (seed) this.inputs.find.set_value(seed);
+    this.findUpdate(true);
+    this.inputs.find.focus();
+  }
+
+  findUpdate(select) {
+    const tab = this.tab, bar = this.bar;
+    if (!tab?.state || bar?.mode !== "find") return;
+    const q = this.inputs.find.value();
+    bar.query = q;
+    bar.matches = [];
+    bar.at = -1;
+    if (!q) return;
+    const text = bar.caseSensitive ? tab.state.value() : tab.state.value().toLowerCase();
+    const needle = bar.caseSensitive ? q : q.toLowerCase();
+    for (let i = text.indexOf(needle); i >= 0 && bar.matches.length < 5000; i = text.indexOf(needle, i + needle.length)) bar.matches.push(i);
+    if (!bar.matches.length) return;
+    const next = bar.matches.findIndex((m) => m >= bar.origin);
+    bar.at = next < 0 ? 0 : next;
+    if (select) this.jumpOffset(tab, bar.matches[bar.at], bar.matches[bar.at] + q.length);
+  }
+
+  findStep(by) {
+    const tab = this.tab, bar = this.bar;
+    if (!tab?.state || bar?.mode !== "find") return;
+    if (bar.query !== this.inputs.find.value()) return this.findUpdate(true);
+    if (!bar.matches.length) return;
+    bar.at = (bar.at + by + bar.matches.length) % bar.matches.length;
+    bar.origin = bar.matches[bar.at];
+    this.jumpOffset(tab, bar.origin, bar.origin + this.inputs.find.value().length);
+  }
+
+  replaceOne() {
+    const tab = this.tab, bar = this.bar;
+    if (!tab?.state || bar?.mode !== "find" || bar.at < 0) return;
+    const q = this.inputs.find.value(), start = bar.matches[bar.at];
+    tab.state.set_selected_range({ start, end: start + q.length });
+    tab.state.replace(this.inputs.replace.value());
+    bar.origin = start + this.inputs.replace.value().length;
+    this.findUpdate(true);
+  }
+
+  replaceAll() {
+    const tab = this.tab, bar = this.bar;
+    if (!tab?.state || bar?.mode !== "find" || !bar.matches.length) return;
+    const q = this.inputs.find.value(), text = tab.state.value(), to = this.inputs.replace.value();
+    let out = "", last = 0;
+    for (const m of bar.matches) { out += text.slice(last, m) + to; last = m + q.length; }
+    out += text.slice(last);
+    const count = bar.matches.length;
+    tab.state.set_selected_range({ start: 0, end: text.length });
+    tab.state.replace(out);
+    this.findUpdate(false);
+    this.say(`Replaced ${count} occurrence${count > 1 ? "s" : ""}`);
+  }
+
+  gotoSubmit(cx) {
+    const tab = this.tab;
+    const m = /^\s*(\d+)(?:\s*[:,]\s*(\d+))?/.exec(this.inputs.goto.value());
+    if (tab?.state && m) { this.record(); this.jump(tab, Number(m[1]), m[2] ? Number(m[2]) : 1); }
+    this.closeBar();
+    cx.notify();
+  }
+
+  // ---- list bar: file structure and completion ------------------------
+
+  outlineOf(tab) {
+    tab.outline ??= L.outline(tab.state.value(), L.langOf(tab.path));
+    return tab.outline;
+  }
+
+  structureOpen() {
+    const tab = this.tab;
+    if (!tab?.state) return;
+    const all = this.outlineOf(tab).map((o) => ({ label: o.name, kind: o.kind, hint: `:${o.line}`, indent: o.indent, offset: o.offset }));
+    const cursor = tab.state.selected_range().start;
+    this.bar = { mode: "list", title: "Structure", all, items: all, at: Math.max(0, findLastIndex(all, (o) => o.offset <= cursor)),
+      pick: (item) => { this.record(); this.jumpOffset(tab, item.offset); } };
+    this.inputs.list.set_value("");
+    this.inputs.list.focus();
+    this.listScroll.scroll_to_item(this.bar.at);
+  }
+
+  completeOpen(cx) {
+    const tab = this.tab;
+    if (!tab?.state) return;
+    const text = tab.state.value(), end = tab.state.selected_range().start;
+    let start = end;
+    while (start > 0 && /[\w$]/.test(text[start - 1])) start--;
+    const prefix = text.slice(start, end);
+    const seen = new Map();
+    for (const m of text.matchAll(/\$?[A-Za-z_]\w{2,}/g)) {
+      if (m.index !== start) seen.set(m[0], (seen.get(m[0]) ?? 0) + 1);
+    }
+    const all = [...seen.entries()].sort((a, b) => b[1] - a[1]).map(([label]) => ({ label, kind: "word", hint: "this file" }));
+    const bar = { mode: "list", title: "Complete", all, items: [], at: 0,
+      pick: (item) => { tab.state.set_selected_range({ start, end }); tab.state.replace(item.label); } };
+    this.bar = bar;
+    this.inputs.list.set_value(prefix);
+    this.listFilter();
+    this.inputs.list.focus();
+    const bare = prefix.replace(/^\$/, "");
+    if (bare.length >= 2) cx.spawn(async (cx) => {
+      const found = await L.searchSymbols(this.root, bare, 40);
+      if (this.bar !== bar || !found) return;
+      const have = new Set(bar.all.map((i) => i.label));
+      for (const s of found) if (!have.has(s.name)) { have.add(s.name); bar.all.push({ label: s.name, kind: s.kind, hint: s.qualified }); }
+      this.listFilter();
+      cx.notify();
+    });
+  }
+
+  listFilter() {
+    const bar = this.bar;
+    if (bar?.mode !== "list") return;
+    const q = this.inputs.list.value().toLowerCase();
+    if (!q) bar.items = bar.all;
+    else if (bar.title === "Complete") {
+      const starts = bar.all.filter((i) => i.label.toLowerCase().startsWith(q) && i.label.toLowerCase() !== q);
+      const inside = bar.all.filter((i) => !i.label.toLowerCase().startsWith(q) && i.label.toLowerCase().includes(q.replace(/^\$/, "")));
+      bar.items = [...starts, ...inside].slice(0, 200);
+    } else {
+      bar.items = bar.all.filter((i) => i.label.toLowerCase().includes(q));
+    }
+    if (q || bar.title === "Complete") bar.at = 0;
+    this.listScroll.scroll_to_item(bar.at);
+  }
+
+  listPick(cx, index) {
+    const bar = this.bar;
+    if (bar?.mode !== "list") return;
+    const item = bar.items[index ?? bar.at];
+    this.bar = null;
+    if (item) bar.pick(item);
+    this.focusEditor();
+    cx.notify();
+  }
+
+  // ---- navigation -----------------------------------------------------
+
+  showPanel(title, items) {
+    this.panel = { title, items, at: 0 };
+    this.focusOn = "panel";
+    this.handle.focus();
+    this.panelScroll.scroll_to_item(0);
+  }
+
+  panelPick(cx, index) {
+    const item = this.panel?.items[index ?? this.panel.at];
+    if (!item) return;
+    this.panel.at = index ?? this.panel.at;
+    const tab = this.tab;
+    if (item.offset !== undefined && tab?.state) {
+      this.record();
+      this.jumpOffset(tab, item.offset, item.offset + (item.length ?? 0));
+      tab.state.focus();
+    } else {
+      this.open(item.file, item.line, item.column, cx);
+    }
+  }
+
+  localHits(tab, at) {
+    const text = tab.state.value();
+    const scope = L.enclosingFunction(text, at.start);
+    return L.occurrences(text, at.word, scope).map((offset) => {
+      const pos = L.positionOf(text, offset);
+      return { offset, length: at.word.length, file: this.rel(tab.path), line: pos.line, column: pos.column, text: L.lineText(text, offset).trim(), kind: "local" };
+    });
+  }
+
+  definition(cx) {
+    const tab = this.tab;
+    if (!tab?.state || !this.root) return;
+    const text = tab.state.value();
+    const at = L.wordAt(text, tab.state.selected_range().start);
+    if (!at) return this.say("Nothing under the cursor");
+    if (at.variable) {
+      const hits = this.localHits(tab, at);
+      if (!hits.length) return this.say(`No declaration of ${at.word}`);
+      if (hits[0].offset === at.start) return this.showPanel(`Usages of ${at.word} in this function`, hits);
+      this.record();
+      return this.jumpOffset(tab, hits[0].offset, hits[0].offset + at.word.length);
+    }
+    const name = at.word.replace(/^\$/, "");
+    this.say(`Looking for ${name}…`);
+    cx.spawn(async (cx) => {
+      const found = (await L.searchSymbols(this.root, name, 80)) ?? [];
+      let hits = found.filter((s) => s.name === name);
+      if (!hits.length) hits = await L.grepDeclarations(this.root, name);
+      const mine = this.rel(tab.path);
+      const self = at.owner && /^(\$this|self|static|this)$/.test(at.owner);
+      const owner = at.owner && !self && !at.owner.startsWith("$") ? at.owner : null;
+      const narrowed = self ? hits.filter((s) => s.file === mine)
+        : owner ? hits.filter((s) => s.qualified.split(/::|\\|\./).includes(owner))
+          : at.isNew ? hits.filter((s) => s.kind === "class") : [];
+      if (narrowed.length) hits = narrowed;
+      hits = hits.filter((s) => !(s.file === mine && s.line === L.positionOf(text, at.start).line));
+      this.message = null;
+      if (!hits.length) this.say(`Cannot find declaration of ${name}`);
+      else if (hits.length === 1) this.open(hits[0].file, hits[0].line, hits[0].column, cx);
+      else this.showPanel(`Declarations of ${name}`, hits.map((s) => ({ file: s.file, line: s.line, column: s.column, text: `${s.kind}  ${s.qualified}`, kind: s.kind })));
+      cx.notify();
+    });
+  }
+
+  usages(cx) {
+    const tab = this.tab;
+    if (!tab?.state || !this.root) return;
+    const text = tab.state.value();
+    const at = L.wordAt(text, tab.state.selected_range().start);
+    if (!at) return this.say("Nothing under the cursor");
+    if (at.variable) return this.showPanel(`Usages of ${at.word} in this function`, this.localHits(tab, at));
+    const name = at.word.replace(/^\$/, "");
+    this.say(`Finding usages of ${name}…`);
+    cx.spawn(async (cx) => {
+      const [calls, texts] = await Promise.all([
+        L.findCallers(this.root, name),
+        L.searchText(this.root, name, { word: true, caseSensitive: true }, 400),
+      ]);
+      const seen = new Set();
+      const items = [];
+      for (const c of calls ?? []) { seen.add(`${c.file}:${c.line}`); items.push(c); }
+      for (const h of texts) {
+        if (seen.has(`${h.file}:${h.line}`)) continue;
+        items.push({ ...h, kind: "text" });
+      }
+      this.message = null;
+      if (!items.length) this.say(`No usages of ${name}`);
+      else this.showPanel(`Usages of ${name}${calls ? ` · ${calls.length} calls from the index` : ""}`, items);
+      cx.notify();
+    });
+  }
+
+  // ---- line operations ------------------------------------------------
+
+  lineOp(name) {
+    const tab = this.tab;
+    if (!tab?.state) return;
+    const text = tab.state.value(), sel = tab.state.selected_range();
+    const ls = text.lastIndexOf("\n", sel.start - 1) + 1;
+    const ref = sel.end > sel.start && text[sel.end - 1] === "\n" ? sel.end - 1 : sel.end;
+    let le = text.indexOf("\n", ref);
+    if (le < 0) le = text.length;
+    const block = text.slice(ls, le);
+    const put = (start, end, value, selection) => {
+      tab.state.set_selected_range({ start, end });
+      tab.state.replace(value);
+      tab.state.set_selected_range(selection);
+    };
+    if (name === "duplicate") return put(le, le, `\n${block}`, { start: sel.start + block.length + 1, end: sel.end + block.length + 1 });
+    if (name === "deleteLine") {
+      if (le < text.length) return put(ls, le + 1, "", { start: ls, end: ls });
+      const from = Math.max(0, ls - 1);
+      return put(from, le, "", { start: from, end: from });
+    }
+    if (name === "moveUp") {
+      if (ls === 0) return;
+      const ps = text.lastIndexOf("\n", ls - 2) + 1, prev = text.slice(ps, ls - 1), by = prev.length + 1;
+      return put(ps, le, `${block}\n${prev}`, { start: sel.start - by, end: sel.end - by });
+    }
+    if (name === "moveDown") {
+      if (le === text.length) return;
+      let ne = text.indexOf("\n", le + 1);
+      if (ne < 0) ne = text.length;
+      const next = text.slice(le + 1, ne), by = next.length + 1;
+      return put(ls, ne, `${next}\n${block}`, { start: sel.start + by, end: sel.end + by });
+    }
+    const lang = L.langOf(tab.path);
+    if (["html", "css", "md", "json", "xml"].includes(lang)) return this.say("No line comment in this language");
+    const mark = L.commentPrefix(lang), rows = block.split("\n"), filled = rows.filter((r) => r.trim());
+    const all = filled.length > 0 && filled.every((r) => r.trimStart().startsWith(mark));
+    const indent = Math.min(...filled.map((r) => r.length - r.trimStart().length), Infinity);
+    const next = rows.map((r) => {
+      if (!r.trim()) return r;
+      if (all) { const i = r.indexOf(mark); return r.slice(0, i) + r.slice(i + mark.length).replace(/^ /, ""); }
+      return `${r.slice(0, indent)}${mark} ${r.slice(indent)}`;
+    }).join("\n");
+    put(ls, le, next, { start: ls, end: ls + next.length });
+  }
+
+  // ---- project tree ---------------------------------------------------
+
+  toggleTree(cx) {
+    this.tree.open = !this.tree.open;
+    if (this.tree.open && !this.tree.entries.has("")) this.loadDir("", cx);
+    this.persist();
+  }
+
+  loadDir(dir, cx) {
+    if (!this.root || this.tree.loading.has(dir)) return;
+    this.tree.loading.add(dir);
+    cx.spawn(async (cx) => {
+      const r = await exec("ls", ["-1Ap", dir ? `${this.root}/${dir}` : this.root], { timeout: 8000 }).catch(() => null);
+      const rows = (r?.stdout ?? "").split("\n").filter((n) => n && n !== ".git/" && n !== ".DS_Store").slice(0, 800)
+        .map((n) => (n.endsWith("/") ? { name: n.slice(0, -1), dir: true } : { name: n, dir: false }))
+        .sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name));
+      this.tree.entries.set(dir, rows);
+      this.tree.loading.delete(dir);
+      cx.notify();
+    });
+  }
+
+  treeRows(t, dir, depth, out) {
+    for (const entry of this.tree.entries.get(dir) ?? []) {
+      if (out.length > 3000) break;
+      const path = dir ? `${dir}/${entry.name}` : entry.name, open = this.tree.expanded.has(path);
+      const current = !entry.dir && this.tab?.path === `${this.root}/${path}`;
+      out.push(h_flex().id(`ide-tree-${path}`).h(22).flex_none().pl(8 + depth * 14).pr(6).gap(5).items_center().cursor_pointer()
+        .when(current, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
+        .on_click((_e, cx) => {
+          if (!entry.dir) this.open(path, null, null, cx);
+          else if (open) this.tree.expanded.delete(path);
+          else { this.tree.expanded.add(path); if (!this.tree.entries.has(path)) this.loadDir(path, cx); }
+          cx.notify();
+        })
+        .child(div().w(10).flex_none().text_size(9).text_color(t.dim).child(entry.dir ? (open ? "▾" : "▸") : ""))
+        .child(div().flex_1().min_w(0).truncate().text_color(entry.dir ? t.foreground : t.muted).child(entry.name)));
+      if (entry.dir && open) this.treeRows(t, path, depth + 1, out);
+    }
+    return out;
+  }
+
+  // ---- rendering ------------------------------------------------------
+
+  button(t, id, label, onClick, active) {
+    return div().id(id).px(7).h(20).flex_none().rounded(4).text_size(11).cursor_pointer().whitespace_nowrap()
+      .text_color(active ? t.accent : t.muted).when(Boolean(active), (el) => el.bg(t.selected))
+      .hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => { onClick(cx); cx.notify(); })
+      .child(h_flex().h_full().items_center().child(label));
+  }
+
+  renderTabs(t) {
+    const names = this.tabs.map((tab) => L.basename(tab.path));
+    return h_flex().h(32).flex_none().items_center().border_b(1).border_color(t.border).bg(t.chrome)
+      .child(h_flex().id("ide-tabs").flex_1().min_w(0).h_full().overflow_x_scroll().children(this.tabs.map((tab, i) => {
+        const on = i === this.active, twin = names.filter((n) => n === names[i]).length > 1;
+        return h_flex().id(`ide-tab-${i}`).h_full().flex_none().px(10).gap(6).items_center().cursor_pointer().border_r(1).border_color(t.border)
+          .when(on, (el) => el.bg(t.background)).hover((s) => s.bg(on ? t.background : t.hover))
+          .on_click((_e, cx) => { this.active = i; this.cursor = null; this.persist(); this.focusEditor(); cx.notify(); })
+          .on_mouse_down("middle", (_e, cx) => { this.closeTab(i, cx); cx.notify(); })
+          .child(div().text_size(12).text_color(on ? t.foreground : t.muted).whitespace_nowrap()
+            .child(twin ? `${L.basename(L.dirname(tab.path))}/${names[i]}` : names[i]))
+          .child(div().id(`ide-tab-x-${i}`).w(14).text_size(11).text_color(tab.dirty ? t.accent : t.dim)
+            .hover((s) => s.text_color(t.foreground))
+            .on_click((_e, cx) => { cx.stop_propagation(); this.closeTab(i, cx); cx.notify(); })
+            .child(tab.dirty ? "●" : "×"));
+      })))
+      .child(h_flex().flex_none().px(6).gap(2).items_center()
+        .child(this.button(t, "ide-b-tree", "Project", (cx) => this.toggleTree(cx), this.tree.open))
+        .child(this.button(t, "ide-b-files", "Files", () => this.openSearch("files")))
+        .child(this.button(t, "ide-b-symbols", "Symbols", () => this.openSearch("symbols")))
+        .child(this.button(t, "ide-b-text", "Find in Files", () => this.openSearch("text")))
+        .child(this.button(t, "ide-b-structure", "Structure", () => this.structureOpen()))
+        .child(this.button(t, "ide-b-save", "Save", (cx) => this.save(cx))));
+  }
+
+  renderCrumbs(t, tab) {
+    const parts = this.rel(tab.path).split("/");
+    if (tab.state && this.cursor) {
+      const offset = tab.state.selected_range().start, items = this.outlineOf(tab);
+      const type = findLast(items, (o) => o.offset <= offset && !["function", "method", "const"].includes(o.kind));
+      const fn = findLast(items, (o) => o.offset <= offset && (o.kind === "function" || o.kind === "method") && (!type || o.offset >= type.offset));
+      if (type) parts.push(type.name);
+      if (fn) parts.push(`${fn.name}()`);
+    }
+    return h_flex().h(22).flex_none().px(10).gap(5).items_center().text_size(11).text_color(t.dim).border_b(1).border_color(t.border)
+      .child(div().flex_1().min_w(0).truncate().child(parts.join("  ›  ")))
+      .when(Boolean(this.cursor), (el) => el.child(div().flex_none().child(`${this.cursor.line}:${this.cursor.column}`)));
+  }
+
+  renderBar(t, mono) {
+    const bar = this.bar;
+    const field = (state, width) => h_flex().h(24).w(width).flex_none().px(8).items_center().rounded(4).border_1().border_color(t.input ?? t.border).bg(t.background)
+      .child(Input.new(state).flex_1().h_full().text_size(12).text_color(t.foreground));
+    const frame = (el) => el.flex_none().px(10).py(5).gap(8).border_b(1).border_color(t.border).bg(t.surface).text_size(11).text_color(t.muted);
+    if (bar.mode === "goto") {
+      return frame(h_flex().items_center()).child("Go to line").child(field(this.inputs.goto, 140)).child(div().text_color(t.dim).child("Enter to jump · Esc to cancel"));
+    }
+    if (bar.mode === "find") {
+      const count = bar.matches.length ? `${bar.at + 1}/${bar.matches.length}${bar.matches.length >= 5000 ? "+" : ""}` : this.inputs.find.value() ? "no matches" : "";
+      return frame(v_flex())
+        .child(h_flex().items_center().gap(6)
+          .child(field(this.inputs.find, 300))
+          .child(this.button(t, "ide-find-case", "Aa", () => { bar.caseSensitive = !bar.caseSensitive; this.findUpdate(true); }, bar.caseSensitive))
+          .child(this.button(t, "ide-find-prev", "↑", () => this.findStep(-1)))
+          .child(this.button(t, "ide-find-next", "↓", () => this.findStep(1)))
+          .child(div().w(90).text_color(bar.matches.length ? t.muted : t.blocked).child(count))
+          .child(div().flex_1())
+          .child(this.button(t, "ide-find-close", "×", () => this.closeBar())))
+        .when(bar.replace, (el) => el.child(h_flex().items_center().gap(6)
+          .child(field(this.inputs.replace, 300))
+          .child(this.button(t, "ide-rep-one", "Replace", () => this.replaceOne()))
+          .child(this.button(t, "ide-rep-all", "Replace All", () => this.replaceAll()))));
+    }
+    return frame(v_flex())
+      .child(h_flex().items_center().gap(8).child(bar.title).child(field(this.inputs.list, 320))
+        .child(div().text_color(t.dim).child(`${bar.items.length} · ↑↓ Enter · Esc`)))
+      .child(v_flex().id("ide-list").h(Math.min(264, Math.max(1, Math.min(bar.items.length, 400)) * 22)).flex_none().overflow_y_scrollbar().track_scroll(this.listScroll).font_family(mono)
+        .children(bar.items.slice(0, 400).map((item, i) => h_flex().id(`ide-li-${i}`).h(22).flex_none().px(6).gap(8).items_center().rounded(3).cursor_pointer()
+          .when(i === bar.at, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
+          .on_click((_e, cx) => this.listPick(cx, i))
+          .child(div().w(62).flex_none().text_size(10).text_color(KIND_COLOR[item.kind] ?? t.dim).child(item.kind))
+          .child(div().pl(Math.min(40, item.indent ?? 0) * 1.5).text_size(12).text_color(t.foreground).whitespace_nowrap().child(item.label))
+          .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(item.hint ?? "")))));
+  }
+
+  renderPanel(t, mono) {
+    const panel = this.panel;
+    return v_flex().h(230).flex_none().border_t(1).border_color(t.border).bg(t.surface)
+      .child(h_flex().h(24).flex_none().px(10).gap(8).items_center().text_size(11).border_b(1).border_color(t.border)
+        .child(div().font_semibold().text_color(t.foreground).child(panel.title))
+        .child(div().text_color(t.dim).child(`${panel.items.length} result${panel.items.length === 1 ? "" : "s"} · ↑↓ Enter · Esc`))
+        .child(div().flex_1())
+        .child(this.button(t, "ide-panel-close", "×", () => { this.panel = null; this.focusEditor(); })))
+      .child(v_flex().id("ide-panel").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.panelScroll).font_family(mono)
+        .children(panel.items.slice(0, 600).map((item, i) => h_flex().id(`ide-pi-${i}`).h(22).flex_none().px(10).gap(10).items_center().cursor_pointer()
+          .when(i === panel.at, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
+          .on_click((_e, cx) => { this.panelPick(cx, i); cx.notify(); })
+          .child(div().w(34).flex_none().text_size(10).text_color(item.kind === "call" ? "#FFC66D" : t.dim).child(item.kind ?? ""))
+          .child(div().flex_none().max_w(380).truncate().text_size(11.5).text_color(t.accent).child(`${item.file.length > 58 ? `…${item.file.slice(-57)}` : item.file}:${item.line}`))
+          .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(item.text ?? "")))));
+  }
+
+  renderEmpty(t) {
+    return v_flex().flex_1().min_h(0).items_center().justify_center().gap(6).text_size(12).text_color(t.muted)
+      .child(div().mb(8).text_size(13).text_color(t.dim).child(this.root ? this.root.split("/").pop() : "No project folder"))
+      .children(HINTS.map(([key, what]) => h_flex().gap(14)
+        .child(div().w(150).text_right().text_color(t.dim).child(what))
+        .child(div().w(90).text_color(t.accent).child(key))));
+  }
+
+  onKey(e, cx) {
+    const k = e.keystroke;
+    if (k === "escape") {
+      if (!this.bar && !this.panel) return;
+      this.command("escape", cx);
+    } else if (this.bar?.mode === "list" && (k === "down" || k === "up")) {
+      const n = Math.min(this.bar.items.length, 400);
+      if (!n) return;
+      this.bar.at = (this.bar.at + (k === "down" ? 1 : n - 1)) % n;
+      this.listScroll.scroll_to_item(this.bar.at);
+    } else if (this.panel && !this.bar && this.focusOn === "panel" && (k === "down" || k === "up")) {
+      const n = Math.min(this.panel.items.length, 600);
+      this.panel.at = (this.panel.at + (k === "down" ? 1 : n - 1)) % n;
+      this.panelScroll.scroll_to_item(this.panel.at);
+    } else if (this.panel && !this.bar && this.focusOn === "panel" && k === "enter") {
+      this.panelPick(cx);
+    } else return;
+    cx.stop_propagation();
+    cx.notify();
+  }
+
+  render(cx) {
+    const req = shared(L.OPEN_KEY);
+    if (req && req.n !== this.seen && req.root === this.root && Date.now() - req.at < 20000) {
+      this.seen = req.n;
+      this.open(req.file, req.line, req.column, cx);
+    }
+    const t = theme(), s = settings(), tab = this.tab, mono = s.font_family;
+    this.settle(tab, cx);
+    let root = v_flex().id("ide-root").key_context(CTX).track_focus(this.handle).size_full().min_h(0).overflow_hidden()
+      .bg(t.background).text_color(t.foreground).text_size(12)
+      .on_key_down((e, cx) => this.onKey(e, cx));
+    for (const [, name] of KEYS) root = root.on_action(`ide::${name}`, (_e, cx) => { this.command(name, cx); cx.notify(); });
+
+    const body = h_flex().flex_1().min_h(0)
+      .when(this.tree.open, (el) => el.child(v_flex().id("ide-tree").w(230).flex_none().h_full().overflow_y_scrollbar().py(4)
+        .border_r(1).border_color(t.border).bg(t.chrome).text_size(12).children(this.treeRows(t, "", 0, []))))
+      .child(!tab ? this.renderEmpty(t)
+        : tab.state ? div().id("ide-editor").flex_1().min_w(0).h_full()
+          .on_mouse_down("left", () => { this.focusOn = "editor"; })
+          .child(Editor.new(tab.state).font_family(mono).text_size(s.font_size).size_full())
+          : div().flex_1().p(14).text_color(tab.error ? t.blocked : t.dim).child(tab.error ?? "Loading…"));
+
+    const banner = tab?.conflict || tab?.missing;
+    return root
+      .child(this.renderTabs(t))
+      .when(Boolean(tab), (el) => el.child(this.renderCrumbs(t, tab)))
+      .when(Boolean(this.bar), (el) => el.child(this.renderBar(t, mono)))
+      .when(Boolean(banner), (el) => el.child(h_flex().flex_none().px(10).py(4).gap(8).items_center().bg(t.raised).text_size(11).text_color(t.blocked)
+        .child(tab.missing ? "This file was deleted on disk." : "This file changed on disk while you have unsaved edits.")
+        .when(Boolean(tab.conflict), (el) => el
+          .child(this.button(t, "ide-conf-theirs", "Load disk version", () => { if (tab.theirs !== null && tab.theirs !== undefined) this.replaceBuffer(tab, tab.theirs); tab.conflict = false; }))
+          .child(this.button(t, "ide-conf-mine", "Overwrite with mine", (cx) => this.save(cx, true))))))
+      .child(body)
+      .when(Boolean(this.panel), (el) => el.child(this.renderPanel(t, mono)))
+      .child(h_flex().h(20).flex_none().px(10).gap(12).items_center().text_size(10.5).text_color(t.dim).border_t(1).border_color(t.border).bg(t.chrome)
+        .child(div().flex_1().min_w(0).truncate().text_color(this.message ? t.foreground : t.dim)
+          .child(this.message?.text ?? (this.root ? this.root.replace(/^\/Users\/[^/]+/, "~") : "")))
+        .when(Boolean(tab?.state), (el) => el
+          .child(div().flex_none().child(tab.saving ? "saving…" : tab.dirty ? "modified" : "saved"))
+          .child(div().flex_none().child(L.langOf(tab.path)))));
+  }
+}

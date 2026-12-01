@@ -1,0 +1,40 @@
+{
+  "global": {
+    "cmd-shift-o": "mod.open:ide-files",
+    "cmd-o": "mod.open:ide-symbols",
+    "cmd-shift-f": "mod.open:ide-text",
+    "cmd-e": "mod.open:ide-recent",
+    "cmd-shift-e": {
+      "command": "pane.split",
+      "args": {
+        "direction": "right",
+        "mod": "ide"
+      }
+    }
+  },
+  "mod:ide": {
+    "cmd-s": "ide.save",
+    "cmd-w": "ide.close",
+    "cmd-f": "ide.find",
+    "cmd-r": "ide.replace",
+    "cmd-g": "ide.findNext",
+    "cmd-shift-g": "ide.findPrev",
+    "cmd-l": "ide.goto",
+    "cmd-f12": "ide.structure",
+    "cmd-b": "ide.definition",
+    "alt-f7": "ide.usages",
+    "shift-f12": "ide.usages",
+    "cmd-[": "ide.back",
+    "cmd-]": "ide.forward",
+    "cmd-/": "ide.comment",
+    "cmd-d": "ide.duplicate",
+    "cmd-backspace": "ide.deleteLine",
+    "alt-shift-up": "ide.moveUp",
+    "alt-shift-down": "ide.moveDown",
+    "cmd-shift-[": "ide.prevTab",
+    "cmd-shift-]": "ide.nextTab",
+    "cmd-1": "ide.tree",
+    "ctrl-space": "ide.complete",
+    "cmd-shift-c": "ide.copyPath"
+  }
+}
