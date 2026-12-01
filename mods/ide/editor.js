@@ -8,6 +8,7 @@ import * as L from "./lib.js";
 import { PANEL_ID, panelState, nextContext, touch, pickEviction, requestFor } from "./dock.js";
 
 const CTX = "HerdrIde";
+const CODE_CTX = "HerdrIdeCode";
 const KEYS = [
   ["cmd-s", "save"], ["cmd-w", "close"], ["cmd-f", "find"], ["cmd-r", "replace"], ["cmd-g", "findNext"], ["cmd-shift-g", "findPrev"],
   ["cmd-l", "goto"], ["cmd-f12", "structure"], ["cmd-b", "definition"], ["alt-f7", "usages"], ["shift-f12", "usages"],
@@ -63,7 +64,13 @@ export class EditorView {
     this.inputs.list.on("change", (_e, cx) => { this.listFilter(); cx.notify(); });
     this.inputs.list.on("submit", (_e, cx) => this.listPick(cx));
 
-    cx.bind_keys(KEYS.map(([keystroke, name]) => ({ keystroke, action: `ide::${name}`, context: CTX })));
+    // The code editor has bindings of its own (cmd-f among them) in a deeper context, which wins over
+    // CTX. Binding again at that depth, later than the component did, puts ours first. It is scoped
+    // to the code editor so the find and filter inputs keep their normal text-editing keys.
+    cx.bind_keys(KEYS.flatMap(([keystroke, name]) => [
+      { keystroke, action: `ide::${name}`, context: CTX },
+      { keystroke, action: `ide::${name}`, context: `${CODE_CTX} > Input` },
+    ]));
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
@@ -909,7 +916,7 @@ export class EditorView {
       .when(this.tree.open, (el) => el.child(v_flex().id("ide-tree").w(230).flex_none().h_full().overflow_y_scrollbar().py(4)
         .border_r(1).border_color(t.border).bg(t.chrome).text_size(12).children(this.treeRows(t, "", 0, []))))
       .child(!tab ? this.renderEmpty(t)
-        : tab.state ? div().id("ide-editor").flex_1().min_w(0).h_full()
+        : tab.state ? div().id("ide-editor").key_context(CODE_CTX).flex_1().min_w(0).h_full()
           .on_mouse_down("left", () => { this.focusOn = "editor"; })
           .child(Editor.new(tab.state).font_family(mono).text_size(s.font_size).size_full())
           : div().flex_1().p(14).text_color(tab.error ? t.blocked : t.dim).child(tab.error ?? "Loading…"));

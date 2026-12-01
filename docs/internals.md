@@ -83,6 +83,8 @@ mods/ide-files/  mods/ide-symbols/  mods/ide-text/  mods/ide-recent/
 
 同一個鍵可能同時經 1 和 2 到達，所以 `command()` 對 60ms 內重複的同名指令去重。
 
+程式編輯元件（`Editor`）內部有自己的按鍵綁定，位在比 `HerdrIde` 更深的 key context（`Input`），例如 ⌘F。同一個鍵兩邊都綁時，深的那一層贏，所以 `KEYS` 的每個鍵另外以 `HerdrIdeCode > Input` 再綁一次：`HerdrIdeCode` 掛在包住程式編輯區的那個元素上，後綁的同層綁定優先。只限程式編輯區，是為了讓尋找列、過濾欄等輸入框保有正常的文字編輯鍵（例如 ⌘⌫）。
+
 | 指令 | 鍵 | 作用 |
 | --- | --- | --- |
 | `save` | ⌘S | 存檔 |
