@@ -1,0 +1,246 @@
+# IDE mod 內部說明
+
+Herdr 內的 JetBrains 風格程式編輯器。2026-11-27 建立，Kay 自用。
+
+這份文件講實作：結構、踩過的坑、要調整時改哪裡。行為規格在 `docs/spec.md`，維護規則在 `AGENTS.md`。
+
+改動前先讀 `~/.config/herdr-app/AGENTS.md`（Herdr 的 mod 規則）與 `AGENTS.local.md`（這台機器的設定筆記）。
+
+## 1. 檔案結構
+
+以下路徑都相對於本 repo 的根目錄；`scripts/install.sh` 會把它們複製到 Herdr home 的同名位置。
+
+```
+mods/ide/
+  mod.json     manifest：focusable、連結處理規則、命令面板項目
+  main.js      進入點，依 props().view 選擇畫面
+  editor.js    編輯窗格（EditorView）
+  search.js    搜尋彈窗（SearchView）
+  lib.js       共用函式：檔案清單、rg、CodeGraph、大綱解析、文字位置換算
+  link.js      終端機 cmd-click 檔案路徑的處理
+
+mods/ide-files/  mods/ide-symbols/  mods/ide-text/  mods/ide-recent/
+               各只有 mod.json 與 main.js，功能是「開啟搜尋彈窗的某個模式後關掉自己」
+```
+
+為什麼需要四個 `ide-*` 小 mod：`keys.json` 的按鍵只能用 `mod.open:<名稱>` 開一個 mod，不能帶 props，所以無法直接指定搜尋模式。
+
+## 2. 兩個畫面
+
+`main.js` 的 `Ide` 類別在 `init` 讀 `props()`：
+
+| `props().view` | 畫面 | 怎麼開出來 |
+| --- | --- | --- |
+| 未設定 | 編輯窗格 | `tab.new { mod: "ide", props: { root } }` 或 `pane.split { mod: "ide", props: { root } }` |
+| `"search"` | 搜尋彈窗 | `openOverlay({ mod: "ide", kind: "dialog", props: { view: "search", mode, root?, seed? } })` |
+
+注意：`init(props, cx)` 的第一個參數在這個版本的 Herdr 是 `undefined`，一律用 `props()` 取。
+
+## 3. 編輯窗格（editor.js）
+
+### 畫面由上到下
+
+1. 分頁列（32px）：檔案分頁，右側工具列按鈕 Project / Files / Symbols / Find in Files / Structure / Save。
+2. 麵包屑（22px）：相對路徑 › 類別 › 方法，右側行:列。
+3. 指令列（有需要才出現）：尋找取代、跳到行、清單（結構大綱與補全共用）。
+4. 衝突橫幅（有需要才出現）：檔案在磁碟上被改或被刪。
+5. 主體：專案樹（230px，可開關）加編輯器。
+6. 結果面板（230px，有需要才出現）：引用、多個定義候選。
+7. 狀態列（20px）：訊息或專案路徑、存檔狀態、語言。
+
+### 狀態
+
+- `this.root`：專案根目錄，來自 `props().root`；沒給就用焦點窗格的 `cwd` 取 git toplevel。
+- `this.tabs[]`：每個分頁 `{ path, state, disk, dirty, loading, error, conflict, theirs, missing, outline, at, land }`。
+  - `state` 是 `EditorState`，每個分頁一個，關分頁時 `release()`。
+  - `disk` 是上次讀到或寫入的磁碟內容，用來判斷 dirty 與當作 `writeTextFile` 的 `expected`。
+- `this.bar`：指令列，`mode` 為 `find` / `goto` / `list`。
+- `this.panel`：結果面板 `{ title, items, at }`。
+- `this.focusOn`：`editor` / `panel`，決定上下鍵與 Enter 給誰。
+- `this.back` / `this.forward`：跳轉歷史堆疊，各存 `{ path, offset }`。
+- 分頁清單、作用中分頁、專案樹開關存在 `localStorage` 的 `ide.tabs:<root>`，重開後還原（最多 12 個）。
+
+### 指令
+
+所有功能都走 `command(name, cx)`。指令有三個來源：
+
+1. `cx.bind_keys` 綁在 key context `HerdrIde` 上的動作（`ide::<name>`），由根元素的 `on_action` 接收。
+2. `keys.json` 的 `mod:ide` 區段，經 `nextCommand()` 送達。
+3. 從外部執行 `herdr-app do ide.<name>`，同樣經 `nextCommand()`。
+
+同一個鍵可能同時經 1 和 2 到達，所以 `command()` 對 60ms 內重複的同名指令去重。
+
+| 指令 | 鍵 | 作用 |
+| --- | --- | --- |
+| `save` | ⌘S | 存檔 |
+| `close` | ⌘W | 關閉分頁；有未存修改要按兩次 |
+| `find` / `replace` | ⌘F / ⌘R | 開尋找列／含取代 |
+| `findNext` / `findPrev` | ⌘G / ⇧⌘G | 下一個／上一個 |
+| `goto` | ⌘L | 跳到 `行[:列]` |
+| `structure` | ⌘F12 | 檔案結構清單 |
+| `complete` | ⌃Space | 補全清單 |
+| `definition` | ⌘B | 跳到定義 |
+| `usages` | ⌥F7、⇧F12 | 找引用 |
+| `back` / `forward` | ⌘[ / ⌘] | 跳轉歷史 |
+| `comment` | ⌘/ | 切換行註解 |
+| `duplicate` | ⌘D | 複製行 |
+| `deleteLine` | ⌘⌫ | 刪除行 |
+| `moveUp` / `moveDown` | ⌥⇧↑ / ⌥⇧↓ | 上下移行 |
+| `prevTab` / `nextTab` | ⇧⌘[ / ⇧⌘] | 切換分頁 |
+| `tree` | ⌘1 | 開關專案樹 |
+| `copyPath` | ⇧⌘C | 複製 `相對路徑:行號` |
+| `files` / `symbols` / `text` / `recent` | 無（走全域鍵） | 開搜尋彈窗 |
+| `escape` | Esc（`on_key_down`） | 關指令列或結果面板，焦點回編輯器 |
+
+**改快捷鍵要同時改兩處**：`editor.js` 的 `KEYS` 陣列，以及 `keys.json` 的 `mod:ide` 區段。空白頁的提示文字在 `HINTS`。
+
+### 跳到定義（`definition`）
+
+1. `L.wordAt` 取游標下的識別字與它前面的 `->`、`::`、`.` 擁有者。
+2. 若是 `$變數`（`$this` 除外）：用 `L.enclosingFunction` 以大括號計數找出所在函式，`L.occurrences` 找出現處。第一個出現處視為定義；游標已在定義上則改列出引用。
+3. 否則查 `codegraph query <name> --json`，只留名稱完全相同的。沒有索引或查不到時，退回 `L.grepDeclarations`（用 `rg` 找 `function|class|const ... name`）。
+4. 縮小範圍：擁有者是 `$this` / `self` / `static` 則只留同檔；擁有者是類別名則留 qualifiedName 含該名的；前面有 `new` 則只留 class。
+5. 剩一個直接跳，多個列在結果面板。
+
+### 找引用（`usages`）
+
+- `$變數`：函式內的出現處。
+- 其他：`codegraph callers <name> --json` 的 `edges`（有精確行列）加上 `rg -w <name>` 的全文結果，以 `檔案:行` 去重，索引結果排前面。
+
+### 補全（`complete`）
+
+候選為本檔中長度 3 以上的識別字（依出現次數排序），再非同步併入 `codegraph query <前綴>` 的符號名。選定後以 `set_selected_range` 選取前綴再 `replace`。
+
+### 檔案與磁碟
+
+- 讀檔：`readTextFile`，上限 1 MiB；含 `\0` 視為二進位不開。
+- 縮排偵測：行首有 tab 用 hard tab；有 2 空白縮排且沒有 4 空白縮排則用 2；其餘用 4。
+- 存檔：`writeTextFile(path, text, tab.disk)`，磁碟內容與 `disk` 不符會被拒絕並顯示衝突橫幅。
+- 每 2 秒輪詢作用中分頁：磁碟有變且無未存修改則自動重載並保留游標；有未存修改則顯示衝突，可選「載入磁碟版本」或「用我的覆寫」。
+- 每 400ms 輪詢游標位置以更新行列號與麵包屑，並執行 `claim()`。
+
+### 窗格登記
+
+mod 無法得知自己的窗格 id，所以：
+
+- shared `ide.panes`：`{ <root>: <pane id> }`。`claim()` 清掉已不存在的窗格，並把尚未被登記的 ide 窗格登記給自己的 root。
+- shared `ide.open`：開檔請求 `{ root, file, line, column, n, at }`。`L.openFile` 寫入後，若該 root 有存活的窗格就 `tab.select` 加 `pane.focus`，否則 `tab.new`。編輯窗格在 `render` 時看到 `n` 沒處理過、`root` 相符、且未超過 20 秒就開檔。
+- shared `ide.recent`：`{ <root>: [絕對路徑...] }`，最多 40 筆。
+
+同一個 root 有多個 ide 窗格時，最新開的那個接手登記（`this.mine` 記住自己認領的窗格），所以檔案會開在最新的窗格；它關掉後，仍存活的舊窗格會在下一次 `claim()` 重新登記。
+
+已知弱點：背景建立但從未顯示過的分頁不會登記（mod 在第一次顯示時才 `init`）。
+
+## 4. 搜尋彈窗（search.js）
+
+四個模式，Tab 與 Shift-Tab 切換：
+
+| 模式 | 資料來源 | 備註 |
+| --- | --- | --- |
+| `files` | `rg --files --hidden -g '!.git'`，失敗退回 `git ls-files` | 結果快取 30 秒；`L.fuzzy` 子序列比對，檔名命中優先 |
+| `symbols` | `codegraph query`，無索引退回 `rg` | 至少 2 個字元 |
+| `text` | `rg ... \| head -n 400` | Aa／W／.* 三個開關；預設不分大小寫、固定字串 |
+| `recent` | shared `ide.recent` | |
+
+- 根目錄：`props().root`；沒給就看焦點窗格，若是 ide 窗格用它登記的 root，否則用 `cwd` 的 git toplevel。
+- 輸入防抖：檔案與最近 30ms，符號與全文 170ms；以 `this.seq` 丟棄過期結果。
+- 清單是手動虛擬化：列高 24px，只畫可見範圍，`this.top` 為第一列索引。
+- 下方預覽：選中結果所在檔案的 9 行，檔案內容快取最多 40 個。
+- Enter 或點擊：關閉彈窗後呼叫 `L.openFile`。
+
+`rg` 輸出一定要接 `head`，否則搜常見字會吐出整個專案。
+
+## 5. 連結處理（link.js 與 mod.json）
+
+`mod.json` 的 `link_handlers` 用副檔名正則宣告能處理的檔案。`handleLink` 只處理本機、路徑可解析的檔案，root 取該檔所在目錄的 git toplevel，然後 `L.openFile`；其餘回傳 `"pass"`。
+
+Herdr 會在第一次看到時把 `ide` 加進個人 layout 的 `link_handlers`，而且只會加進當時顯示的個人 layout。內建的 `main` layout 不會有。
+
+## 6. keys.json
+
+要改的是本 repo 根目錄的 `keys.json`（只含編輯器的鍵），再用 `scripts/install.sh` 合併進 Herdr 的 `keys.json`。
+
+- `global`：`cmd-shift-e` → `pane.split { direction: "right", mod: "ide" }`（在目前窗格右邊開編輯器，root 取該窗格 `cwd` 的 git toplevel）、`cmd-shift-o` → `mod.open:ide-files`、`cmd-o` → `mod.open:ide-symbols`、`cmd-shift-f` → `mod.open:ide-text`、`cmd-e` → `mod.open:ide-recent`。
+- `mod:ide`：23 個鍵對應 `ide.<指令>`，目的是蓋過全域的 `cmd-w`（關 Herdr 分頁）、`cmd-d`、`cmd-b`、`cmd-[`、`cmd-]`、`cmd-1`、`cmd-/`。
+
+**尚未驗證**：`mod:ide` 區段與 key context 綁定在真實按鍵下是否如預期蓋過全域鍵。建立時無法送按鍵，只驗證了指令本身。
+
+## 7. Herdr 編輯器元件的限制
+
+`EditorState` 只提供：`value` / `set_value`、`selected_range` / `set_selected_range`（UTF-16 位移）、`replace`、`on("change" | ...)`、`set_tab_size`、`set_soft_wrap`、`focus` / `blur`、`release`，以及建立時的 `language`、`syntax` 配色、行號、摺疊。
+
+沒有游標螢幕座標、文字裝飾、滑鼠點擊位置、行號欄標記。因此做不到：
+
+- 跟著游標的補全選單
+- cmd-click 程式碼跳轉
+- 錯誤波浪線
+- 行內參數名提示
+- 多游標的程式控制
+
+實作時踩到的行為：
+
+- `set_selected_range` 會把目標捲進可視範圍，但只捲到剛好看得見（貼在邊緣）。`jumpOffset` 先選目標下方 12 行，再隔 35ms 選上方 6 行，最後選目標，讓目標落在畫面內側。後兩步由 `settle()` 在 `render` 時排程。
+- 對 `InputState` 呼叫 `set_value` 不一定觸發 `change` 事件，所以 `findStep` 會比對 `bar.query` 與輸入框內容，不同就重算。
+- `overflow_y_scrollbar` 的清單需要明確高度，用 `max_h` 會塌成零高。
+- 程式呼叫 `EditorState.set_value` 是否觸發 `change` 沒有確認過，所以 dirty 用「目前內容是否等於 `disk`」判斷，不依賴旗標。
+- QuickJS 是否支援 `findLast` 不確定，檔案內自備 `findLast` / `findLastIndex`。
+
+## 8. 外部相依
+
+| 程式 | 用途 | 缺少時 |
+| --- | --- | --- |
+| `rg` | 檔案清單、全文搜尋、無索引時找定義 | 檔案清單退回 `git ls-files`，全文搜尋無結果 |
+| `codegraph` 加專案內 `.codegraph/` | 符號搜尋、定義、呼叫者 | 退回 `rg` 文字比對，引用只剩全文結果 |
+| `git` | 找專案根目錄 | 用目錄本身當根 |
+| `ls` | 專案樹 | 專案樹為空 |
+
+不連網路。寫入的檔案只有使用者存檔的那個檔，以及 Herdr 的 shared 狀態與 localStorage。
+
+## 9. 測試方法
+
+改完先跑 `scripts/install.sh`，Herdr 載入的是安裝後的那一份。
+
+無法送按鍵，用指令與截圖：
+
+```sh
+# 在某個終端窗格旁開一個測試窗格
+herdr-app do pane.split '{"direction":"right","pane":"<pane id>","mod":"ide","props":{"root":"/path/to/project"}}'
+
+# 觸發指令
+herdr-app do ide.structure
+herdr-app do ide.usages
+
+# 截圖與錯誤
+herdr-app shot /path/to/out.png
+herdr-app status          # 看 errors
+herdr-app check ~/.config/herdr-app/mods/ide
+
+# 測完把焦點還回去並關掉測試窗格
+herdr-app do pane.focus '{"terminal":"<terminal>"}'
+herdr-app do pane.close '{"pane":"<測試窗格 id>"}'
+```
+
+需要指定游標位置、輸入框內容或開檔時，開發期間在 `command()` 暫時加一個 `debug` 指令，讀專案根目錄下的 JSON 檔來操作（`open`、`find` 定位游標、`input` 設輸入框、`search` 開彈窗、`request` 走 `L.openFile`）。做完要刪掉該指令與 JSON 檔。
+
+存檔類測試用專案外的暫存檔，不要動到 repo。
+
+## 10. 已驗證與未驗證
+
+建立時以指令加截圖驗證過：開檔與 PHP 上色、麵包屑與行列號、跳到定義（含依類別名消歧）、找引用（索引呼叫點加全文）、區域變數引用、檔案結構、補全、尋找與計數、複製行／註解／移行、存檔、外部修改自動重載、專案樹、搜尋彈窗四個模式的結果與預覽、`L.openFile` 開到既有窗格、`ide-files` 轉開彈窗。
+
+未驗證：所有真實按鍵、滑鼠點擊、cmd-click 連結、取代與全部取代、衝突橫幅的兩個按鈕、淺色主題配色。
+
+## 11. 之後可能想調的地方
+
+| 想改什麼 | 改哪裡 |
+| --- | --- |
+| 快捷鍵 | `editor.js` 的 `KEYS` 加根目錄 `keys.json` 的 `mod:ide`；搜尋鍵在根目錄 `keys.json` 的 `global` |
+| 配色 | `lib.js` 的 `syntaxColors`（深色為 Darcula）；清單的種類顏色在 `KIND_COLOR`（`editor.js` 與 `search.js` 各一份） |
+| 副檔名對應語言 | `lib.js` 的 `LANG` |
+| 註解符號 | `lib.js` 的 `HASH_COMMENT`、`DASH_COMMENT`、`commentPrefix` |
+| 大綱規則（新語言） | `lib.js` 的 `OUTLINE` |
+| cmd-click 處理哪些檔案 | `mod.json` 的 `link_handlers` 正則 |
+| 搜尋結果上限 | `search.js` 的 `query()`：檔案 300、符號 80、全文 400 |
+| 彈窗大小 | `openOverlay` 的 `width: 860, height: 0.74`，共 5 處（`editor.js` 一處、四個 `ide-*` 各一處） |
+| 面板與專案樹尺寸 | `editor.js` 的 `renderPanel`（230）與 `render` 內的專案樹（230） |
+| 輪詢頻率 | `editor.js` `init` 的兩個 `cx.timer.every` |
