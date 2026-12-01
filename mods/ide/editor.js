@@ -7,6 +7,7 @@ import {
 import * as L from "./lib.js";
 import { PANEL_ID, panelState, nextContext, touch, pickEviction, requestFor } from "./dock.js";
 import { MATCH_LIMIT, PANEL_ROWS, findMatches, matchRows, windowStart, stepIndex, keepsQuery, landingStart, firstFrom } from "./find.js";
+import { clickTarget } from "./click.js";
 
 const CTX = "HerdrIde";
 const CODE_CTX = "HerdrIdeCode";
@@ -49,6 +50,7 @@ export class EditorView {
     this.roots = new Map();
     this.message = null;
     this.lastCommand = { name: null, at: 0 };
+    this.press = null;
     this.handle = cx.focus_handle();
     this.listScroll = ScrollHandle.new();
     this.panelScroll = ScrollHandle.new();
@@ -167,6 +169,7 @@ export class EditorView {
 
   switchTo(root, cx) {
     this.moves++;
+    this.press = null;
     if (this.ws.root === root) return;
     if (!root) { this.ws = this.blank; return; }
     let ws = this.workspaces.get(root);
@@ -197,6 +200,7 @@ export class EditorView {
         this.cursor = L.positionOf(tab.state.value(), r.start);
         dirty = true;
       }
+      this.noteBefore(tab);
     }
     if (dirty) cx.notify();
   }
@@ -310,6 +314,7 @@ export class EditorView {
         if (next && tab.state) tab.state.set_selected_range(next);
       }
       tab.land = null; tab.landing = false;
+      if (tab.state) tab.before = tab.state.selected_range();
       const give = tab.focusOnLand;
       tab.focusOnLand = false;
       // Focus is given back only if nobody moved it elsewhere while the jump was landing.
@@ -345,6 +350,32 @@ export class EditorView {
       this.open(target.path, null, null, cx, { quiet: true });
       this.active = this.tabs.findIndex((t) => t.path === target.path);
     }
+  }
+
+  // A shift-click stretches the selection from the old cursor, and by the time our handler runs the editor has
+  // already done it, so the old cursor has to be on record beforehand. tab.at cannot serve: it lags by a tick
+  // and also drives the breadcrumb. Mid-jump the cursor sits on a helper line, which must not be recorded.
+  noteBefore(tab) {
+    if (tab?.state && !tab.land) tab.before = tab.state.selected_range();
+  }
+
+  clickUp(tab, e, cx) {
+    const press = this.press;
+    this.press = null;
+    if (press && press.state === tab.state) {
+      const up = tab.state.selected_range();
+      const moved = Math.hypot(e.position.x - press.pos.x, e.position.y - press.pos.y);
+      const hit = clickTarget({ mods: press.mods, clicks: press.clicks, moved, before: press.before, down: press.down, up });
+      if (hit && L.wordAt(tab.state.value(), hit.offset)) {
+        if (hit.action === "usages") {
+          tab.state.set_selected_range({ start: hit.offset, end: hit.offset });
+          this.usages(cx);
+        } else this.definition(cx);
+        // Neither call asks for a repaint; without one the panel and the jump wait for the next tick.
+        cx.notify();
+      }
+    }
+    this.noteBefore(tab);
   }
 
   focusEditor() {
@@ -1028,7 +1059,15 @@ export class EditorView {
         .border_r(1).border_color(t.border).bg(t.chrome).text_size(12).children(this.treeRows(t, "", 0, []))))
       .child(!tab ? this.renderEmpty(t)
         : tab.state ? div().id("ide-editor").key_context(CODE_CTX).flex_1().min_w(0).h_full()
-          .on_mouse_down("left", () => { this.focusOn = "editor"; })
+          .on_mouse_down("left", (e) => {
+            this.focusOn = "editor";
+            this.press = { state: tab.state, mods: e.modifiers, clicks: e.click_count, pos: e.position, before: tab.before, down: tab.state.selected_range() };
+          })
+          .on_mouse_up("left", (e, cx) => this.clickUp(tab, e, cx))
+          // A press that ends outside never reaches on_mouse_up here; left behind, it would pair with an unrelated release.
+          .on_mouse_down_out(() => { this.press = null; })
+          .on_mouse_move((e) => { if (!e.pressed_button) this.noteBefore(tab); })
+          .on_modifiers_changed(() => this.noteBefore(tab))
           .child(Editor.new(tab.state).font_family(mono).text_size(s.font_size).size_full())
           : div().flex_1().p(14).text_color(tab.error ? t.blocked : t.dim).child(tab.error ?? "Loading…"));
 
