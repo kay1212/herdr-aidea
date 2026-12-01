@@ -1,7 +1,7 @@
 # ide-panel-toggle Specification
 
 ## Purpose
-TBD - created by archiving change ide-panel-toggle. Update Purpose after archive.
+編輯器的停靠面板形式：分頁列的 `ide` 按鈕、停靠在 layout 右側並跟著目前專案切換的編輯器面板、開檔要求優先送到面板，以及把它們加進 layout 的方式。逐條的行為與驗證狀態另見 `docs/spec.md` 的 DK 章。
 ## Requirements
 ### Requirement: 分頁列的 ide 按鈕
 `ide` mod 以 `props.role` 為 `"toggle"` 開啟時 SHALL 只畫一顆按鈕，內容是 `mods/ide/open-ide.svg` 圖示（16×16）加文字 `ide`。按鈕 SHALL 依目前 layout 中 `id` 為 `ide-panel` 的節點是否顯示，呈現「開著」或「關著」兩種外觀。
