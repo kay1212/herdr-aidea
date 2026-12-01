@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { findMatches, displayWidth, matchRows, windowStart, stepIndex, keepsQuery, landingStart } from "../mods/ide/find.js";
+import { findMatches, displayWidth, matchRows, windowStart, stepIndex, keepsQuery, landingStart, firstFrom } from "../mods/ide/find.js";
 
 test("findMatches: 不重疊、由前往後", () => {
   assert.deepEqual(findMatches("aaaa", "aa", true, 5000), [0, 2]);
@@ -107,4 +107,12 @@ test("landingStart: 跳轉還在定位時用目標位置，否則用游標", () 
   assert.equal(landingStart([], 400), 400);
   assert.equal(landingStart(null, 400), 400);
   assert.equal(landingStart(undefined, 7), 7);
+});
+
+test("firstFrom: 游標之後的第一個符合處，沒有就繞回第一個", () => {
+  assert.equal(firstFrom([10, 50, 90], 0), 0);
+  assert.equal(firstFrom([10, 50, 90], 50), 1);
+  assert.equal(firstFrom([10, 50, 90], 51), 2);
+  assert.equal(firstFrom([10, 50, 90], 91), 0);
+  assert.equal(firstFrom([], 5), -1);
 });

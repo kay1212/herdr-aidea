@@ -120,6 +120,7 @@ mods/ide-files/  mods/ide-symbols/  mods/ide-text/  mods/ide-recent/
 - `findSync` 取游標位置時用 `landingStart(tab.land, 游標)`：換檔常伴隨一次跳轉，這時游標還停在 `jumpOffset` 的輔助行上，要用排隊中的最後一個位置才是使用者會落在的地方。
 - `showPanel`（引用、定義候選）會先關掉尋找列。不關的話，下一次重算會用符合處清單蓋掉剛要來的清單，而且尋找列開著時清單收不到上下鍵。
 - 不分大小寫時用 `foldCase`：整段轉小寫後長度不變就直接用；長度變了（檔案裡有 `İ` 這類字元）就逐字元轉，轉完長度不是 1 的保留原字元，位移才不會偏。
+- `findStep` 先比對游標（`landingStart`）與 `bar.matches[bar.at]`，不同就用 `firstFrom` 重新定出 `bar.at` 並標成 `unvisited`，所以步進永遠從游標現在的位置開始。
 - `bar.unvisited`：重算但沒有選取時為真，表示 `bar.at` 指的符合處還沒走到；`stepIndex` 這時往後走會停在原地。
 - 焦點等落地完成才給：`handFocus(tab)` 先把焦點放到根元素並設 `tab.focusOnLand`；`settle()` 選完最後一個位置後，根元素仍有焦點（`this.handle.is_focused()`）才呼叫 `focusEditor()`。`jumpOffset` 開頭會清掉這個記號，所以 `handFocus` 要在 `jumpOffset` 之後呼叫。
 - 搜尋輸入框 `this.inputs.find` 整個編輯器只有一個，停靠面板的所有工作區共用。`switchTo` 換工作區後把它設回該工作區的 `bar.query`；輸入框的 `change` 處理在內容等於 `bar.query` 時不做事，避免這次設定移動游標。取代輸入框沒有這樣處理。

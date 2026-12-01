@@ -6,7 +6,7 @@ import {
 } from "herdr";
 import * as L from "./lib.js";
 import { PANEL_ID, panelState, nextContext, touch, pickEviction, requestFor } from "./dock.js";
-import { MATCH_LIMIT, PANEL_ROWS, findMatches, matchRows, windowStart, stepIndex, keepsQuery, landingStart } from "./find.js";
+import { MATCH_LIMIT, PANEL_ROWS, findMatches, matchRows, windowStart, stepIndex, keepsQuery, landingStart, firstFrom } from "./find.js";
 
 const CTX = "HerdrIde";
 const CODE_CTX = "HerdrIdeCode";
@@ -502,8 +502,7 @@ export class EditorView {
     bar.at = -1;
     bar.unvisited = false;
     if (bar.matches.length) {
-      const next = bar.matches.findIndex((m) => m >= bar.origin);
-      bar.at = next < 0 ? 0 : next;
+      bar.at = firstFrom(bar.matches, bar.origin);
       if (select) this.jumpOffset(this.tab, bar.matches[bar.at], bar.matches[bar.at] + q.length);
       else bar.unvisited = true;
     }
@@ -515,6 +514,9 @@ export class EditorView {
     if (!tab?.state || bar?.mode !== "find") return;
     if (bar.query !== this.inputs.find.value()) return this.findUpdate(true);
     if (!bar.matches.length) return;
+    // The cursor may have left the current match (a click, a jump to a line): stepping continues from where it is now.
+    const cursor = landingStart(tab.land, tab.state.selected_range().start);
+    if (cursor !== bar.matches[bar.at]) { bar.at = firstFrom(bar.matches, cursor); bar.unvisited = true; }
     bar.at = stepIndex(bar.at, by, bar.matches.length, bar.unvisited);
     bar.unvisited = false;
     bar.origin = bar.matches[bar.at];

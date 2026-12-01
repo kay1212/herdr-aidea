@@ -102,3 +102,9 @@ export function keepsQuery(selection, match) {
 export function landingStart(land, cursor) {
   return land?.length ? land[land.length - 1].start : cursor;
 }
+
+export function firstFrom(matches, from) {
+  if (!matches.length) return -1;
+  const next = matches.findIndex((m) => m >= from);
+  return next < 0 ? 0 : next;
+}
