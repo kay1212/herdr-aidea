@@ -30,8 +30,8 @@
 
 ## 4. 安裝與確認
 
-- [ ] 4.1 問過 Kay 後執行 `scripts/install.sh`；`herdr-app check` 與 `herdr-app status` 無錯誤；用 `herdr-app do ide.find` 加截圖確認尋找列仍會出現，截圖存到 repo 外
-- [ ] 4.2 交給 Kay 一份手動確認的清單，窗格形式與停靠面板形式各試一次：
+- [x] 4.1 問過 Kay 後執行 `scripts/install.sh`；`herdr-app check` 與 `herdr-app status` 無錯誤；用 `herdr-app do ide.find` 加截圖確認尋找列仍會出現，截圖存到 repo 外
+- [x] 4.2 交給 Kay 一份手動確認的清單，窗格形式與停靠面板形式各試一次：
   - 輸入搜尋字後面板出現、文字起點對齊、有標出符合處
   - Enter 與 Shift-Enter 同步，`Aa`
   - 點面板的列；符合處超過 600 個時跳到第 600 個之後再點其中一列；切分頁後點一列再按 ⌘G
