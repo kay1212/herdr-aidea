@@ -30,7 +30,6 @@ Kay 已定案：面板跟著目前的專案走；與 skillshare 面板並排；�
 - 不新增快捷鍵。
 - 不改 Herdr 內建的 layout（Herdr 不允許改它們的結構）。
 - 不順手修 `docs/spec.md` 的其他已知問題，除了下面明列會一併解決的兩個。
-- 圖示由 Kay 另外找人畫，這個 change 先用純文字按鈕，圖檔到了再接上。
 
 ## Decisions
 
@@ -51,9 +50,9 @@ Kay 已定案：面板跟著目前的專案走；與 skillshare 面板並排；�
 
 - 讀 `layout()`，找 `id` 為 `ide-panel` 的節點；節點存在且沒有 `hidden` 就算「開著」。
 - 點擊執行 `layout.toggle { id: "ide-panel" }`。
-- 外觀比照 skillshare 的按鈕：高 26px、圓角 6px、字級 12px，開著時用 `selected` 底色與 `foreground` 文字，否則 `chrome` 底色與 `muted` 文字，滑過用 `hover` 底色。文字為 `ide`。
+- 外觀比照 skillshare 的按鈕：高 26px、圓角 6px、字級 12px，內容是 16×16 的圖示加文字 `ide`，開著時用 `selected` 底色與 `foreground` 文字，否則 `chrome` 底色與 `muted` 文字，滑過用 `hover` 底色。
 - layout 裡找不到 `ide-panel` 節點時，按鈕照畫但呈現停用外觀，點了沒有作用。
-- 圖示：`mods/ide/mark.svg` 到位後，在文字左邊加一個 16×16 的圖。在那之前只有文字。
+- 圖示：Kay 提供的 `mods/ide/open-ide.svg`（16×16、全彩），用全彩方式畫，和 skillshare 的按鈕一致。
 
 ### D3：停靠面板就是編輯窗格，加上「多個專案的工作區」
 
@@ -103,7 +102,7 @@ Kay 已定案：面板跟著目前的專案走；與 skillshare 面板並排；�
 分頁列（該 layout 的 `tabs-row`），放在 `skillshare-toggle` 之前：
 
 ```json
-{ "id": "ide-toggle", "type": "block", "size": { "px": 54 },
+{ "id": "ide-toggle", "type": "block", "size": { "px": 70 },
   "content": { "mod": "ide", "props": { "role": "toggle" } } }
 ```
 
@@ -154,4 +153,3 @@ Kay 已定案：面板跟著目前的專案走；與 skillshare 面板並排；�
 ## Open Questions
 
 - 面板寬度預設 620px 是否合適，裝好後由 Kay 看實際畫面決定，改一個數字即可。
-- 圖示到位後採全彩還是單色，等圖檔來了再定。
