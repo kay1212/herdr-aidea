@@ -1,5 +1,6 @@
 import { exec, run, panes, layout, shared, setShared } from "herdr";
 import { PANEL_ID, panelState } from "./dock.js";
+import { declarationPattern } from "./decl.js";
 
 export const OPEN_KEY = "ide.open";
 export const PANES_KEY = "ide.panes";
@@ -165,9 +166,9 @@ export async function searchSymbols(root, query, limit = 60) {
 
 // Symbol declarations without an index: a textual guess, good enough to land near the right line.
 export async function grepDeclarations(root, name) {
+  const pattern = declarationPattern(name);
+  if (!pattern) return [];
   const safe = name.replace(/[^\w$]/g, "");
-  if (!safe) return [];
-  const pattern = `(function|class|interface|trait|enum|const|def|func|type|struct)\\s+&?${safe}\\b|\\b${safe}\\s*[:=]\\s*(async\\s+)?(function\\b|\\()`;
   const hits = await searchText(root, pattern, { regex: true, caseSensitive: true }, 60);
   return hits.map((h) => ({ name: safe, kind: "match", qualified: h.text, file: h.file, line: h.line, column: h.column, doc: null }));
 }

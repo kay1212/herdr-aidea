@@ -42,10 +42,10 @@ bash tests/install.test.sh
 
 全部在暫存目錄進行，不碰真正的 Herdr。
 
-停靠面板的判斷邏輯（`mods/ide/dock.js`）、檔案內尋找的邏輯（`mods/ide/find.js`）、點擊跳轉的判斷（`mods/ide/click.js`），都不匯入 Herdr 模組：
+停靠面板的判斷邏輯（`mods/ide/dock.js`）、檔案內尋找的邏輯（`mods/ide/find.js`）、點擊跳轉的判斷（`mods/ide/click.js`）、猜宣告位置的搜尋樣式（`mods/ide/decl.js`），都不匯入 Herdr 模組：
 
 ```sh
-node --test tests/dock.test.mjs tests/find.test.mjs tests/click.test.mjs
+node --test tests/dock.test.mjs tests/find.test.mjs tests/click.test.mjs tests/decl.test.mjs
 ```
 
 編輯器行為無法送按鍵，用指令與截圖：

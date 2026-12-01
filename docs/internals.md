@@ -21,6 +21,7 @@ mods/ide/
   lib.js       共用函式：檔案清單、rg、CodeGraph、大綱解析、文字位置換算
   find.js      檔案內尋找的純邏輯，不匯入 Herdr 模組（測試在 tests/find.test.mjs）
   click.js     點擊跳轉的判斷邏輯，不匯入 Herdr 模組（測試在 tests/click.test.mjs）
+  decl.js      沒有索引時猜宣告位置用的搜尋樣式，不匯入 Herdr 模組（測試在 tests/decl.test.mjs）
   link.js      終端機 cmd-click 檔案路徑的處理
 
 mods/ide-files/  mods/ide-symbols/  mods/ide-text/  mods/ide-recent/
@@ -143,7 +144,7 @@ mods/ide-files/  mods/ide-symbols/  mods/ide-text/  mods/ide-recent/
 
 1. `L.wordAt` 取游標下的識別字與它前面的 `->`、`::`、`.` 擁有者。
 2. 若是 `$變數`（`$this` 除外）：用 `L.enclosingFunction` 以大括號計數找出所在函式，`L.occurrences` 找出現處。第一個出現處視為定義；游標已在定義上則改列出引用。
-3. 否則查 `codegraph query <name> --json`，只留名稱完全相同的。沒有索引或查不到時，退回 `L.grepDeclarations`（用 `rg` 找 `function|class|const ... name`）。
+3. 否則查 `codegraph query <name> --json`，只留名稱完全相同的。沒有索引或查不到時，退回 `L.grepDeclarations`（用 `rg` 找 `function|class|const ... name`、指定給名稱的函式，以及沒有關鍵字的類別方法：以名稱開頭、參數列後面接 `{` 的行）。比對用的樣式由 `decl.js` 的 `declarationPattern` 產生，測試在 `tests/decl.test.mjs`。
 4. 縮小範圍：擁有者是 `$this` / `self` / `static` 則只留同檔；擁有者是類別名則留 qualifiedName 含該名的；前面有 `new` 則只留 class。
 5. 剩一個直接跳，多個列在結果面板。
 
