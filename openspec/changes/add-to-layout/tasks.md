@@ -6,14 +6,14 @@
 
 ## 2. 判斷邏輯
 
-- [ ] 2.1 `tests/setup.test.mjs` 先寫失敗的測試：兩個定位點的上一層是 `row`；上一層是 `column`（包一層、搬尺寸欄位、沿用 `gap`、按鈕外層 `resizable: false`、包裝用的 id 已存在時加數字）；上一層是 `stack`（不加，`active` 不變）；定位點是根節點；沒有 `tabs`；沒有工作區（三項都不加）；三項都已存在；只缺其中一項；已有面板與連結、沒有按鈕也沒有 `tabs`（`changed` 假、`complete` 假）；`link_handlers` 不存在、已有別的項目、已有 `aidea`；輸入的樹不被改動；`landed`：三項各自在與不在、`added` 為假的項目不檢查、樹裡完全沒有 aidea 而 `added` 有真值時為假（對應切到別的 layout 的情況）；`pickCloneName` 沒重名、重名一次、重名多次；`SHIPPED` 是 `main`、`terminals`、`win98`
-- [ ] 2.2 `mods/aidea/setup.js` 的 `planSetup(tree)`、`landed(tree, added)`、`pickCloneName(name, existing)`，2.1 全過
+- [x] 2.1 `tests/setup.test.mjs` 先寫失敗的測試：兩個定位點的上一層是 `row`；上一層是 `column`（包一層、搬尺寸欄位、沿用 `gap`、按鈕外層 `resizable: false`、包裝用的 id 已存在時加數字）；上一層是 `stack`（不加，`active` 不變）；定位點是根節點；沒有 `tabs`；沒有工作區（三項都不加）；三項都已存在；只缺其中一項；已有面板與連結、沒有按鈕也沒有 `tabs`（`changed` 假、`complete` 假）；`link_handlers` 不存在、已有別的項目、已有 `aidea`；輸入的樹不被改動；`landed`：三項各自在與不在、`added` 為假的項目不檢查、樹裡完全沒有 aidea 而 `added` 有真值時為假（對應切到別的 layout 的情況）；`pickCloneName` 沒重名、重名一次、重名多次；`SHIPPED` 是 `main`、`terminals`、`win98`
+- [x] 2.2 `mods/aidea/setup.js` 的 `planSetup(tree)`、`landed(tree, added)`、`pickCloneName(name, existing)`，2.1 全過
 
 ## 3. 接上 Herdr
 
-- [ ] 3.1 `mods/aidea/setupview.js` 與 `mods/aidea/main.js` 的分派：`init()` 先看 `checking()`；在 `cx.spawn` 裡依 D4 的流程記下目標 layout、寫入、等待後驗證（還在目標 layout 而且 `landed`）、layout 換了就停止、必要時複製，依 D5 通知，最後關掉自己
-- [ ] 3.2 `mods/aidea-setup/`（`main.js`、`mod.json`；`init()` 先看 `checking()`，overlay 用 `kind: "popup"`、`frame: "none"`、寬高各 1），`mods/aidea/mod.json` 的命令面板加第六條
-- [ ] 3.3 `tests/install.test.sh` 兩處標籤 `all 14 files installed` 改成不寫數字（檢查本身已經是照 git 追蹤的檔案走）；兩組測試全過
+- [x] 3.1 `mods/aidea/setupview.js` 與 `mods/aidea/main.js` 的分派：`init()` 先看 `checking()`；在 `cx.spawn` 裡依 D4 的流程記下目標 layout、寫入、等待後驗證（還在目標 layout 而且 `landed`）、layout 換了就停止、必要時複製，依 D5 通知，最後關掉自己
+- [x] 3.2 `mods/aidea-setup/`（`main.js`、`mod.json`；`init()` 先看 `checking()`，overlay 用 `kind: "popup"`、`frame: "none"`、寬高各 1），`mods/aidea/mod.json` 的命令面板加第六條
+- [x] 3.3 `tests/install.test.sh` 兩處標籤 `all 14 files installed` 改成不寫數字（檢查本身已經是照 git 追蹤的檔案走）；兩組測試全過
 
 ## 4. 文件
 
