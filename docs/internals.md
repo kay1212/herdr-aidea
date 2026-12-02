@@ -23,9 +23,14 @@ mods/aidea/
   click.js     點擊跳轉的判斷邏輯，不匯入 Herdr 模組（測試在 tests/click.test.mjs）
   decl.js      沒有索引時猜宣告位置用的搜尋樣式，不匯入 Herdr 模組（測試在 tests/decl.test.mjs）
   link.js      終端機 cmd-click 檔案路徑的處理
+  setup.js     把按鈕與面板加進 layout 的判斷邏輯，不匯入 Herdr 模組（測試在 tests/setup.test.mjs）
+  setupview.js 命令面板「Add to This Layout」的執行流程：寫入、確認、通知
 
 mods/aidea-files/  mods/aidea-symbols/  mods/aidea-text/  mods/aidea-recent/
                各只有 mod.json 與 main.js，功能是「開啟搜尋彈窗的某個模式後關掉自己」
+
+mods/aidea-setup/
+               同樣只有 mod.json 與 main.js，開 aidea 的 setup 畫面後關掉自己
 ```
 
 為什麼需要四個 `aidea-*` 小 mod：`keys.json` 的按鍵只能用 `mod.open:<名稱>` 開一個 mod，不能帶 props，所以無法直接指定搜尋模式。
@@ -41,7 +46,28 @@ mods/aidea-files/  mods/aidea-symbols/  mods/aidea-text/  mods/aidea-recent/
 - 面板的分頁清單存在 `aidea.dock:<根目錄>`，窗格用 `aidea.tabs:<根目錄>`。
 - 實驗確認過的 Herdr 行為：隱藏的節點在 `layout()` 裡有 `hidden: true`；隱藏的區塊計時器照跑；鍵盤焦點在停靠的 mod 上時 `focused()` 不變；焦點在 mod 窗格上時 `focused().cwd` 是 `null`。
 
-## 2. 兩個畫面
+## 1.6 把 aidea 加進 layout（2026-12-02 新增）
+
+命令面板的 `aidea: Add to This Layout` → `mod.open aidea-setup` → `aidea` 的 `setup` 畫面（`setupview.js`）。
+
+**判斷（`setup.js`）**
+
+- `planSetup(tree)`：輸入 `layout()` 的樹，回傳新的樹與 `added`、`missing`、`changed`、`complete`。不改動輸入。
+- 定位點：按鈕找 id 是 `tabs` 的區塊，面板找 `content.tab === "active"` 的區塊。不用 mod 名稱找，因為每個 layout 的分頁列 mod 都不同。
+- 上一層是 `row` 就插在後面；是 `column` 就包一層 `row`，把定位點的尺寸欄位搬到外層；是 `stack` 或定位點是根節點就不加。`stack` 用 `active` 指著直接子節點的 id，包一層會讓它指到不存在的子節點；根節點被取代會丟掉 `titlebar`、`link_handlers` 這些視窗層級的欄位。
+- 沒有地方放面板時三項都不加：沒有面板，按鈕與連結登記都沒有用。
+- `landed(tree, added)`：寫入後確認用。不能用「再跑一次 `planSetup` 看 `changed`」，沒有地方可加時 `changed` 也是假。
+- 節點內容寫在 `setup.js` 開頭，要與 `RECIPE.md` 的節點一致。
+
+**流程（`setupview.js`）**
+
+- `run()` 回傳 `null`，失敗也不丟例外，指令在呼叫返回後才套用。所以每一步都是「送出，然後每 50ms 重讀，最多 1 秒」。實測 `layout.set` 約 50ms、`layout.clone` 約 100ms。
+- 每次重讀都先看 `shared("layout")` 還是不是目標。使用者在等待時切走就停止，不對切過去的 layout 做任何事。
+- 內建 layout 用名稱判斷（`SHIPPED`：`main`、`terminals`、`win98`），在寫入之前就分流去複製。原因：`layout()` 沒有可以分辨內建 layout 的欄位，而對內建 layout 試寫會讓 Herdr 跳出 `layout.set failed` 的錯誤通知。Herdr 之後新增內建 layout 的話要把名稱加進 `SHIPPED`；沒加的後果是使用者看到 Herdr 的錯誤通知加上我們的寫入失敗通知，不會弄壞東西。
+- 1×1 的 `popup` overlay 會活過 `layout.clone` 造成的 layout 切換（實測），所以複製之後可以接著寫入與通知。
+- `init()` 開頭擋 `checking()`：`herdr-app check` 會載入每個畫面，不擋的話檢查時會真的去改 layout。
+
+## 2. 三個畫面
 
 `main.js` 的 `Aidea` 類別在 `init` 讀 `props()`：
 
@@ -49,6 +75,7 @@ mods/aidea-files/  mods/aidea-symbols/  mods/aidea-text/  mods/aidea-recent/
 | --- | --- | --- |
 | 未設定 | 編輯窗格 | `tab.new { mod: "aidea", props: { root } }` 或 `pane.split { mod: "aidea", props: { root } }` |
 | `"search"` | 搜尋彈窗 | `openOverlay({ mod: "aidea", kind: "dialog", props: { view: "search", mode, root?, seed? } })` |
+| `"setup"` | 沒有畫面，把 aidea 加進目前的 layout（見 1.6） | `openOverlay({ mod: "aidea", kind: "popup", frame: "none", width: 1, height: 1, props: { view: "setup" } })` |
 
 注意：`init(props, cx)` 的第一個參數在這個版本的 Herdr 是 `undefined`，一律用 `props()` 取。
 

@@ -17,9 +17,9 @@
 
 ## 4. 文件
 
-- [ ] 4.1 `RECIPE.md`：加入命令的說明，手動步驟標成備案；指令表與「用什麼做的」補上 `layout.set`、`layout.clone`、`notify`、`layouts`，檔案清單補上 `setup.js`、`setupview.js`、`mods/aidea-setup`，完成的判斷裡「五個 mod」改成六個
-- [ ] 4.2 `docs/spec.md`：新條目標〔未驗證〕；KY-04 的命令面板項目數改成六；SC-01 的 mod 數改成六並列出 `aidea-setup`；SC-02 的 `view` 補上 `"setup"`
-- [ ] 4.3 `docs/internals.md`：定位點的規則、內建 layout 的處理、要調整節點內容時改哪裡；`AGENTS.md`：測試指令加上 `tests/setup.test.mjs`、不匯入 Herdr 的模組清單加上 `setup.js`、「改動時要同步的地方」補一條「節點內容改了，`RECIPE.md` 與 `setup.js` 要一致」
+- [x] 4.1 `RECIPE.md`：加入命令的說明，手動步驟標成備案；指令表與「用什麼做的」補上 `layout.set`、`layout.clone`、`notify`、`layouts`，檔案清單補上 `setup.js`、`setupview.js`、`mods/aidea-setup`，完成的判斷裡「五個 mod」改成六個
+- [x] 4.2 `docs/spec.md`：新條目標〔未驗證〕；KY-04 的命令面板項目數改成六；SC-01 的 mod 數改成六並列出 `aidea-setup`；SC-02 的 `view` 補上 `"setup"`
+- [x] 4.3 `docs/internals.md`：定位點的規則、內建 layout 的處理、要調整節點內容時改哪裡；`AGENTS.md`：測試指令加上 `tests/setup.test.mjs`、不匯入 Herdr 的模組清單加上 `setup.js`、「改動時要同步的地方」補一條「節點內容改了，`RECIPE.md` 與 `setup.js` 要一致」
 
 ## 5. 安裝與確認
 
