@@ -131,6 +131,8 @@ Herdr 之後若新增內建 layout 而這份名單沒跟上：那個 layout 會�
   - 在 mod 裡對內建 layout 送結構修改：沒有生效，Herdr 自己跳出錯誤通知 `layout.set failed`。從指令列送則是回傳錯誤、不跳通知。
   - 複製剛完成後有一小段時間 `layouts()` 不含新的 layout（檔案其實在）。`pickCloneName` 只在複製之前用它，不受影響。
   - 包一層 `row` 的實際樣子沒有在這一組看，留到 5.2 用真正的實作看。
+- 實機確認 2026-12-02：個人 layout（`pixel-hq` 的複製品）、`main`、`terminals`、`win98`、`herdr-skillshare` 各執行一次，結果與預期相同，測試用的 layout 都已刪除，原本五個 layout 檔沒有變動。「等待期間切換 layout」沒有重現出來：從指令列連著送兩個指令時，切換先完成，命令是在切過去的 layout 上從頭判斷。那條路只有 `landed` 的單元測試與程式裡的名稱檢查在保護。
+- `terminals` 的複製品上，按鈕區塊的底色與分頁列略有不同（分頁列的底色是它自己的 mod 畫的，按鈕區塊沒有）。沒有處理。
 - 外部審查第二輪 2026-12-02：1 條（P2），成立，已修：寫入後用「重新規劃沒有變動」當成功的判斷，使用者在等待期間切到沒有工作區的 layout 時會誤報成功 → 記下目標 layout 的名稱與這次要加的項目，驗證改成「還在目標 layout 而且那些項目都在」（`landed`），切走就停止。
 - 外部審查 2026-12-02：審查者甲 3 條（P2），審查者乙 6 條（Critical 3、Important 2、Minor 1），重複的合併後逐條對照 `herdr.d.ts`、Herdr 的 `AGENTS.md` 與五個 layout 檔，都成立，已修：
   - 找不到工作區時 `changed` 也是假，會被誤報成「已經加過」→ D4 先判斷 `missing.panel`；`planSetup` 多回傳 `complete`，「已經加過但沒有按鈕」有自己的通知。
