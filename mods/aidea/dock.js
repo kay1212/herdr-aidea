@@ -1,6 +1,6 @@
 // Decisions for the docked panel, kept free of Herdr imports so they can run under `node --test`.
 
-export const PANEL_ID = "ide-panel";
+export const PANEL_ID = "aidea-panel";
 export const MAX_WORKSPACES = 8;
 export const REQUEST_TTL = 20000;
 
@@ -47,19 +47,4 @@ export function requestFor(req, { role, root, seen, now }) {
   const target = req.target ?? "pane";
   if (role === "dock") return target === "dock";
   return target === "pane" && req.root === root;
-}
-
-export const PANE_NAME = "aidea";
-
-// Which editor panes still need their header name. Each pane is judged once, on first sight, and remembered
-// in `decided` whatever the verdict, so a name the person later changes or clears is never put back.
-export function namingPlan(panes, decided) {
-  const seen = decided ?? [];
-  const live = (panes ?? []).filter((p) => p.mod === "ide");
-  const next = live.map((p) => p.pane);
-  return {
-    rename: live.filter((p) => !seen.includes(p.pane) && !p.name).map((p) => p.pane),
-    decided: next,
-    changed: next.length !== seen.length || next.some((id, i) => id !== seen[i]),
-  };
 }

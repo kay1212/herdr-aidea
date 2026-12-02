@@ -2,10 +2,9 @@ import { exec, run, panes, layout, shared, setShared } from "herdr";
 import { PANEL_ID, panelState } from "./dock.js";
 import { declarationPattern } from "./decl.js";
 
-export const OPEN_KEY = "ide.open";
-export const PANES_KEY = "ide.panes";
-export const NAMED_KEY = "ide.named";
-export const RECENT_KEY = "ide.recent";
+export const OPEN_KEY = "aidea.open";
+export const PANES_KEY = "aidea.panes";
+export const RECENT_KEY = "aidea.recent";
 
 const LANG = {
   ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", cjs: "js", vue: "html", svelte: "html", htm: "html",
@@ -48,7 +47,7 @@ export async function gitRoot(dir) {
 
 export function livePane(root) {
   const id = (shared(PANES_KEY) ?? {})[root];
-  return id ? panes().find((p) => p.pane === id && p.mod === "ide") ?? null : null;
+  return id ? panes().find((p) => p.pane === id && p.mod === "aidea") ?? null : null;
 }
 
 export function rootOfPane(paneId) {
@@ -71,7 +70,7 @@ export function openFile(root, file, line, column) {
     run("tab.select", { id: pane.tab });
     run("pane.focus", { pane: pane.pane });
   } else {
-    run("tab.new", { mod: "ide", name: `aidea · ${basename(root)}`, props: { root } });
+    run("tab.new", { mod: "aidea", name: `aidea · ${basename(root)}`, props: { root } });
   }
 }
 
@@ -83,7 +82,7 @@ export function pushRecent(root, file) {
   setShared(RECENT_KEY, all);
 }
 
-const cache = (globalThis[Symbol.for("herdr.ide.cache.v1")] ??= { files: new Map(), cg: new Map() });
+const cache = (globalThis[Symbol.for("herdr.aidea.cache.v1")] ??= { files: new Map(), cg: new Map() });
 
 export async function listFiles(root) {
   const hit = cache.files.get(root);

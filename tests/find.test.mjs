@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { findMatches, displayWidth, matchRows, windowStart, stepIndex, keepsQuery, landingStart, firstFrom } from "../mods/ide/find.js";
+import { findMatches, displayWidth, matchRows, windowStart, stepIndex, keepsQuery, landingStart, firstFrom } from "../mods/aidea/find.js";
 
 test("findMatches: 不重疊、由前往後", () => {
   assert.deepEqual(findMatches("aaaa", "aa", true, 5000), [0, 2]);

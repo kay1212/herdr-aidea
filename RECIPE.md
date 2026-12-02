@@ -1,4 +1,4 @@
-# IDE
+# aidea
 
 一個 JetBrains 風格的程式編輯器，住在 Herdr 的窗格裡，就在終端機旁邊。檔案以分頁開啟，用 Darcula 配色上色；搜尋彈窗可以找整個專案的檔案、符號與文字；跳到定義與找引用可以用鍵盤，也可以按著 cmd（找引用是 shift-cmd）用滑鼠點名稱。它是給你在 agent 旁邊讀程式、做小修改用的，不是要取代完整的 IDE。
 
@@ -26,7 +26,7 @@
 
 這個 mod 不顯示 agent 狀態。
 
-編輯器的指令，每個都可以用 `ide.<名稱>` 觸發：
+編輯器的指令，每個都可以用 `aidea.<名稱>` 觸發：
 
 | 指令 | 鍵 | 作用 |
 | --- | --- | --- |
@@ -63,7 +63,7 @@ Esc 先關指令列，再關結果面板。
 
 檔案：超過 1 MiB 或含 NUL 位元組的不開。縮排逐檔偵測（tab、2 或 4 個空白）。存檔時若檔案在讀入之後被改過就拒絕寫入。目前分頁的檔案每 2 秒檢查一次：沒有未存修改就原地重新載入，否則橫幅提供 `Load disk version` 與 `Overwrite with mine`。
 
-每個專案根目錄登記一個編輯窗格。從搜尋彈窗或終端機連結開檔時送到那個窗格；沒有就開一個名為 `aidea · <資料夾>` 的新分頁。編輯窗格出現後若還沒有名字，會被命名為 `aidea`，所以窗格標題顯示 `aidea`；每個窗格只命名一次，之後改名或清掉名字都不會被改回去。開著的分頁、目前分頁、專案樹開關依根目錄還原（最多 12 個分頁）。
+每個專案根目錄登記一個編輯窗格。從搜尋彈窗或終端機連結開檔時送到那個窗格；沒有就開一個名為 `aidea · <資料夾>` 的新分頁。編輯窗格的標題是 mod 資料夾的名稱 `aidea`；你替窗格取的名字不會被改掉。開著的分頁、目前分頁、專案樹開關依根目錄還原（最多 12 個分頁）。
 
 搜尋彈窗：Tab 與 Shift-Tab 切換模式。Files 是對 `rg --files` 的模糊比對（300 筆，快取 30 秒）。Symbols 要兩個字元以上，查索引（80 筆）。Find in Files 要兩個字元以上，執行 `rg`（400 筆），有區分大小寫、整字、正規表示式三個開關。Recent 列出這個根目錄開過的檔案。Enter 或點擊開啟結果。
 
@@ -76,40 +76,40 @@ Esc 先關指令列，再關結果面板。
 分頁列所在的 `row` 裡，放在分頁區塊之後：
 
 ```json
-{ "id": "ide-toggle", "type": "block", "size": { "px": 84 },
-  "content": { "mod": "ide", "props": { "role": "toggle" } } }
+{ "id": "aidea-toggle", "type": "block", "size": { "px": 84 },
+  "content": { "mod": "aidea", "props": { "role": "toggle" } } }
 ```
 
 內容區的 `row` 裡，放在終端區塊之後：
 
 ```json
-{ "id": "ide-panel", "type": "column", "hidden": true,
+{ "id": "aidea-panel", "type": "column", "hidden": true,
   "size": { "px": 620 }, "min": 380, "max": 1400,
   "children": [
-    { "id": "ide", "type": "block", "content": { "mod": "ide", "props": { "role": "dock" } } }
+    { "id": "aidea", "type": "block", "content": { "mod": "aidea", "props": { "role": "dock" } } }
   ] }
 ```
 
-面板節點的 `id` 必須是 `ide-panel`，按鈕與開檔都靠它找面板。另外在 layout 的根節點加上 `"link_handlers": ["ide"]`（已有清單就把 `"ide"` 加進去），終端機連結才會送到編輯器。
+面板節點的 `id` 必須是 `aidea-panel`，按鈕與開檔都靠它找面板。另外在 layout 的根節點加上 `"link_handlers": ["aidea"]`（已有清單就把 `"aidea"` 加進去），終端機連結才會送到編輯器。
 
 **用什麼做的：**
 
-- `mods/ide/`：`main.js` 依 `props()` 選畫面（`role: "toggle"` 是分頁列的按鈕，`view: "search"` 是彈窗，其餘是編輯器；`role: "dock"` 讓編輯器以停靠面板的方式運作）；`editor.js`、`search.js`、`lib.js`、`link.js`、`toggle.js`、`dock.js`（不匯入 Herdr 的判斷邏輯，可用 `node --test` 測）；`mod.json` 有 `"place": "none"`、`"focusable": true`、`link_handlers` 與五個 `palette` 項目。
-- `mods/ide-files`、`ide-symbols`、`ide-text`、`ide-recent`：1×1 的 popup，呼叫 `openOverlay({ mod: "ide", kind: "dialog", frame: "none", width: 860, height: 0.74, props: { view: "search", mode } })` 後關掉自己。按鍵可以用名稱開 mod，但不能帶 props。
+- `mods/aidea/`：`main.js` 依 `props()` 選畫面（`role: "toggle"` 是分頁列的按鈕，`view: "search"` 是彈窗，其餘是編輯器；`role: "dock"` 讓編輯器以停靠面板的方式運作）；`editor.js`、`search.js`、`lib.js`、`link.js`、`toggle.js`、`dock.js`（不匯入 Herdr 的判斷邏輯，可用 `node --test` 測）；`mod.json` 有 `"place": "none"`、`"focusable": true`、`link_handlers` 與五個 `palette` 項目。
+- `mods/aidea-files`、`aidea-symbols`、`aidea-text`、`aidea-recent`：1×1 的 popup，呼叫 `openOverlay({ mod: "aidea", kind: "dialog", frame: "none", width: 860, height: 0.74, props: { view: "search", mode } })` 後關掉自己。按鍵可以用名稱開 mod，但不能帶 props。
 - 編輯窗格的 props：`{ root }`。搜尋彈窗的 props：`{ view: "search", mode, root?, seed? }`。
 - 來自 `gpui-kit`：`View`、`div`。
 - 來自 `gpui-base`：`Editor`、`EditorState`、`Input`、`InputState`、`ScrollHandle`、`v_flex`、`h_flex`。
 - 來自 `herdr`：`exec`、`readTextFile`、`writeTextFile`、`nextCommand`、`openOverlay`、`closeOverlay`、`panes`、`focused`、`shared`、`setShared`、`run`、`props`、`theme`、`settings`、`window`、`checking`。
-- 執行的 app 指令：`tab.new`、`tab.select`、`pane.focus`、`layout.toggle`、`layout.show`、`layout.hide`、`pane.rename`。
+- 執行的 app 指令：`tab.new`、`tab.select`、`pane.focus`、`layout.toggle`、`layout.show`、`layout.hide`。
 - 執行的外部程式：`rg`、`codegraph`（`query`、`callers`，帶 `--json`）、`git rev-parse --show-toplevel`、`git ls-files`、`ls -1Ap`、`test -d`、`sh -c`（把 `rg` 接到 `head`）。
-- shared 狀態：`ide.panes`（根目錄 → 窗格 id）、`ide.open`（最近一次開檔要求）、`ide.recent`（根目錄 → 最多 40 個路徑）、`ide.named`（已經判斷過要不要命名的窗格 id）。localStorage：`ide.tabs:<根目錄>`。
-- `keys.json`：`global` 六個鍵，以及與 `editor.js` 的 `KEYS` 陣列一致的 `mod:ide` 區段 24 個鍵。
-- 圖檔：`mods/ide/open-ide-bright.svg`（按鈕圖示，16×16 全彩）。不連網路。
+- shared 狀態：`aidea.panes`（根目錄 → 窗格 id）、`aidea.open`（最近一次開檔要求）、`aidea.recent`（根目錄 → 最多 40 個路徑）。localStorage：`aidea.tabs:<根目錄>`。
+- `keys.json`：`global` 六個鍵，以及與 `editor.js` 的 `KEYS` 陣列一致的 `mod:aidea` 區段 24 個鍵。
+- 圖檔：`mods/aidea/open-aidea.svg`（按鈕圖示，16×16 全彩）。不連網路。
 
 **注意事項：**
 
 - 這個版本的 Herdr，`init(props, cx)` 的第一個參數是 `undefined`。要從 `"herdr"` 匯入 `props()` 來讀。
-- mod 無法得知自己的窗格 id。每個編輯器用 400ms 的計時器，認領還沒被登記的 `ide` 窗格。
+- mod 無法得知自己的窗格 id。每個編輯器用 400ms 的計時器，認領還沒被登記的 `aidea` 窗格。
 - `EditorState` 不提供游標的螢幕座標、文字裝飾、點擊位置、行號欄標記。所以跟著游標的選單、滑鼠移到名稱上的底線、錯誤波浪線、行內提示、程式控制的多游標都做不到。
 - `set_selected_range` 只捲到目標剛好看得見。要讓目標落在畫面內側，先選下方 12 行、再選上方 6 行、最後選目標，各隔 35ms。
 - `InputState.set_value` 不一定觸發 `change`。逐一跳到符合處之前，先比對記下的搜尋字與輸入框內容。
@@ -117,7 +117,7 @@ Esc 先關指令列，再關結果面板。
 - 「有沒有修改」要用目前內容與上次的磁碟內容比較來判斷，不要靠旗標。
 - `rg` 一定要接 `head`：否則搜常見的字會印出整個專案。
 - 同一個鍵可能到達兩次，一次是 key context 的動作，一次經由 `keys.json`。60ms 內重複的同名指令要丟掉。
-- 改快捷鍵要同時改 `editor.js` 的 `KEYS` 與 `keys.json` 的 `mod:ide` 區段。
+- 改快捷鍵要同時改 `editor.js` 的 `KEYS` 與 `keys.json` 的 `mod:aidea` 區段。
 - Herdr 只在第一次看到這個 mod 時，把它加進當時顯示的個人 layout 的 `link_handlers`。其他 layout 要手動加。
 - 原始版本沒有驗證過的：真實按鍵與滑鼠點擊、取代與全部取代、衝突橫幅的兩個按鈕、cmd-click 終端機連結、淺色主題。已知問題列在 `docs/spec.md`。
 
@@ -126,14 +126,14 @@ Esc 先關指令列，再關結果面板。
 每一項都用 `herdr-app do` 與 `herdr-app shot` 檢查；按鍵無法送出。
 
 - 五個 mod 的 `herdr-app check` 都通過，`herdr-app status` 沒有錯誤。
-- 以 `{"direction":"right","mod":"ide","props":{"root":"/path/to/project"}}` 執行 `pane.split` 會出現編輯窗格，裡面的 PHP 檔有上色。
+- 以 `{"direction":"right","mod":"aidea","props":{"root":"/path/to/project"}}` 執行 `pane.split` 會出現編輯窗格，裡面的 PHP 檔有上色。
 - 麵包屑顯示游標所在的路徑、類別與方法，以及「行:列」。
-- `ide.structure` 列出檔案的類別與函式，並選在游標所在的那一項。
-- 在方法呼叫上執行 `ide.definition` 會開到宣告它的檔案與正確的行；名稱有多個候選時，依 `::` 或 `->` 前面的類別縮小後列出。
-- 在函式上執行 `ide.usages` 先顯示索引的呼叫點，再顯示全文結果；在 `$變數` 上只顯示所在函式內的出現處。
-- `ide.complete` 列出檔案裡的字。
-- `ide.find` 顯示符合數；`ide.duplicate`、`ide.comment`、`ide.moveUp`、`ide.moveDown` 會改變內容；`ide.save` 寫入檔案。
+- `aidea.structure` 列出檔案的類別與函式，並選在游標所在的那一項。
+- 在方法呼叫上執行 `aidea.definition` 會開到宣告它的檔案與正確的行；名稱有多個候選時，依 `::` 或 `->` 前面的類別縮小後列出。
+- 在函式上執行 `aidea.usages` 先顯示索引的呼叫點，再顯示全文結果；在 `$變數` 上只顯示所在函式內的出現處。
+- `aidea.complete` 列出檔案裡的字。
+- `aidea.find` 顯示符合數；`aidea.duplicate`、`aidea.comment`、`aidea.moveUp`、`aidea.moveDown` 會改變內容；`aidea.save` 寫入檔案。
 - 在磁碟上改一個開著且沒有修改的檔案，幾秒內編輯器會重新載入。
-- `ide.tree` 顯示專案樹。
-- 以 `{"name":"ide-files"}` 執行 `mod.open` 會出現搜尋彈窗；四個模式都有結果與預覽。
+- `aidea.tree` 顯示專案樹。
+- 以 `{"name":"aidea-files"}` 執行 `mod.open` 會出現搜尋彈窗；四個模式都有結果與預覽。
 - 從彈窗開檔會開在該根目錄既有的編輯窗格。

@@ -4,7 +4,7 @@ import { EditorView } from "./editor.js";
 import { SearchView } from "./search.js";
 import { ToggleView } from "./toggle.js";
 
-export default class Ide extends View {
+export default class Aidea extends View {
   init(_props, cx) {
     const p = props() ?? {};
     this.impl = p.role === "toggle" ? new ToggleView() : p.view === "search" ? new SearchView() : new EditorView();

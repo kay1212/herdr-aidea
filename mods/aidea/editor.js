@@ -5,12 +5,12 @@ import {
   theme, settings, window, checking,
 } from "herdr";
 import * as L from "./lib.js";
-import { PANEL_ID, PANE_NAME, panelState, nextContext, touch, pickEviction, requestFor, namingPlan } from "./dock.js";
+import { PANEL_ID, panelState, nextContext, touch, pickEviction, requestFor } from "./dock.js";
 import { MATCH_LIMIT, PANEL_ROWS, findMatches, matchRows, windowStart, stepIndex, keepsQuery, landingStart, firstFrom } from "./find.js";
 import { clickTarget, pressCollapse, atLineStart } from "./click.js";
 
-const CTX = "HerdrIde";
-const CODE_CTX = "HerdrIdeCode";
+const CTX = "HerdrAidea";
+const CODE_CTX = "HerdrAideaCode";
 const KEYS = [
   ["cmd-s", "save"], ["cmd-w", "close"], ["cmd-f", "find"], ["cmd-r", "replace"], ["cmd-g", "findNext"], ["cmd-shift-g", "findPrev"],
   ["cmd-l", "goto"], ["cmd-f12", "structure"], ["cmd-b", "definition"], ["cmd-shift-b", "usages"], ["alt-f7", "usages"], ["shift-f12", "usages"],
@@ -75,8 +75,8 @@ export class EditorView {
     // CTX. Binding again at that depth, later than the component did, puts ours first. It is scoped
     // to the code editor so the find and filter inputs keep their normal text-editing keys.
     cx.bind_keys(KEYS.flatMap(([keystroke, name]) => [
-      { keystroke, action: `ide::${name}`, context: CTX },
-      { keystroke, action: `ide::${name}`, context: `${CODE_CTX} > Input` },
+      { keystroke, action: `aidea::${name}`, context: CTX },
+      { keystroke, action: `aidea::${name}`, context: `${CODE_CTX} > Input` },
     ]));
     cx.spawn(async (cx) => {
       for (;;) {
@@ -105,7 +105,7 @@ export class EditorView {
   say(text) { this.message = { text, until: Date.now() + NOTICE_MS }; }
 
   // The panel and a pane can show the same project at once; one key would let each overwrite the other's tabs.
-  storeKey() { return `${this.dock ? "ide.dock" : "ide.tabs"}:${this.root}`; }
+  storeKey() { return `${this.dock ? "aidea.dock" : "aidea.tabs"}:${this.root}`; }
   persist() {
     if (!this.root) return;
     localStorage.setItem(this.storeKey(), JSON.stringify({ files: this.tabs.map((t) => t.path), active: this.active, tree: this.tree.open }));
@@ -121,19 +121,10 @@ export class EditorView {
     if (files.length) this.active = Math.max(0, Math.min(saved.active ?? 0, this.tabs.length - 1));
   }
 
-  // Kept apart from claim(): a pane with no project folder is never claimed, yet its header needs the name too.
-  // Every editor pane gets the same name, so it does not matter which copy does the renaming.
-  nameTitles() {
-    const plan = namingPlan(panes(), shared(L.NAMED_KEY));
-    for (const pane of plan.rename) run("pane.rename", { pane, name: PANE_NAME });
-    // setShared repaints every mod; writing an unchanged list on each tick would do that all day.
-    if (plan.changed) setShared(L.NAMED_KEY, plan.decided);
-  }
-
-  // A copy cannot ask which pane it is, so it claims the ide pane nobody else registered.
+  // A copy cannot ask which pane it is, so it claims the aidea pane nobody else registered.
   claim() {
     if (this.dock || !this.root) return;
-    const live = panes().filter((p) => p.mod === "ide");
+    const live = panes().filter((p) => p.mod === "aidea");
     const reg = { ...(shared(L.PANES_KEY) ?? {}) };
     let changed = false;
     for (const [root, id] of Object.entries(reg)) {
@@ -199,7 +190,7 @@ export class EditorView {
 
   tick(cx) {
     if (this.dock) this.follow(cx);
-    else { this.nameTitles(); this.claim(); }
+    else this.claim();
     let dirty = false;
     if (this.message && Date.now() > this.message.until) { this.message = null; dirty = true; }
     const tab = this.tab;
@@ -465,7 +456,7 @@ export class EditorView {
   openSearch(mode, text) {
     if (!this.root) return this.say("No project folder");
     const seed = text ?? (mode === "text" || mode === "symbols" ? this.selectionText() : "");
-    openOverlay({ mod: "ide", kind: "dialog", frame: "none", width: 860, height: 0.74, props: { view: "search", mode, root: this.root, seed } });
+    openOverlay({ mod: "aidea", kind: "dialog", frame: "none", width: 860, height: 0.74, props: { view: "search", mode, root: this.root, seed } });
   }
 
   command(name, cx) {
@@ -885,7 +876,7 @@ export class EditorView {
       if (out.length > 3000) break;
       const path = dir ? `${dir}/${entry.name}` : entry.name, open = this.tree.expanded.has(path);
       const current = !entry.dir && this.tab?.path === `${this.root}/${path}`;
-      out.push(h_flex().id(`ide-tree-${path}`).h(22).flex_none().pl(8 + depth * 14).pr(6).gap(5).items_center().cursor_pointer()
+      out.push(h_flex().id(`aidea-tree-${path}`).h(22).flex_none().pl(8 + depth * 14).pr(6).gap(5).items_center().cursor_pointer()
         .when(current, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
         .on_click((_e, cx) => {
           if (!entry.dir) this.open(path, null, null, cx);
@@ -914,27 +905,27 @@ export class EditorView {
   renderTabs(t) {
     const names = this.tabs.map((tab) => L.basename(tab.path));
     return h_flex().h(32).flex_none().items_center().border_b(1).border_color(t.border).bg(t.chrome)
-      .child(h_flex().id("ide-tabs").flex_1().min_w(0).h_full().overflow_x_scroll().children(this.tabs.map((tab, i) => {
+      .child(h_flex().id("aidea-tabs").flex_1().min_w(0).h_full().overflow_x_scroll().children(this.tabs.map((tab, i) => {
         const on = i === this.active, twin = names.filter((n) => n === names[i]).length > 1;
-        return h_flex().id(`ide-tab-${i}`).h_full().flex_none().px(10).gap(6).items_center().cursor_pointer().border_r(1).border_color(t.border)
+        return h_flex().id(`aidea-tab-${i}`).h_full().flex_none().px(10).gap(6).items_center().cursor_pointer().border_r(1).border_color(t.border)
           .when(on, (el) => el.bg(t.background)).hover((s) => s.bg(on ? t.background : t.hover))
           .on_click((_e, cx) => { this.active = i; this.cursor = null; this.persist(); this.focusEditor(); cx.notify(); })
           .on_mouse_down("middle", (_e, cx) => { this.closeTab(i, cx); cx.notify(); })
           .child(div().text_size(12).text_color(on ? t.foreground : t.muted).whitespace_nowrap()
             .child(twin ? `${L.basename(L.dirname(tab.path))}/${names[i]}` : names[i]))
-          .child(div().id(`ide-tab-x-${i}`).w(14).text_size(11).text_color(tab.dirty ? t.accent : t.dim)
+          .child(div().id(`aidea-tab-x-${i}`).w(14).text_size(11).text_color(tab.dirty ? t.accent : t.dim)
             .hover((s) => s.text_color(t.foreground))
             .on_click((_e, cx) => { cx.stop_propagation(); this.closeTab(i, cx); cx.notify(); })
             .child(tab.dirty ? "●" : "×"));
       })))
       .child(h_flex().flex_none().px(6).gap(2).items_center()
-        .child(this.button(t, "ide-b-tree", "Project", (cx) => this.toggleTree(cx), this.tree.open))
-        .child(this.button(t, "ide-b-files", "Files", () => this.openSearch("files")))
-        .child(this.button(t, "ide-b-symbols", "Symbols", () => this.openSearch("symbols")))
-        .child(this.button(t, "ide-b-text", "Find in Files", () => this.openSearch("text")))
-        .child(this.button(t, "ide-b-structure", "Structure", () => this.structureOpen()))
-        .child(this.button(t, "ide-b-save", "Save", (cx) => this.save(cx)))
-        .when(this.dock, (el) => el.child(this.button(t, "ide-b-hide", "×", () => run("layout.hide", { id: PANEL_ID })))));
+        .child(this.button(t, "aidea-b-tree", "Project", (cx) => this.toggleTree(cx), this.tree.open))
+        .child(this.button(t, "aidea-b-files", "Files", () => this.openSearch("files")))
+        .child(this.button(t, "aidea-b-symbols", "Symbols", () => this.openSearch("symbols")))
+        .child(this.button(t, "aidea-b-text", "Find in Files", () => this.openSearch("text")))
+        .child(this.button(t, "aidea-b-structure", "Structure", () => this.structureOpen()))
+        .child(this.button(t, "aidea-b-save", "Save", (cx) => this.save(cx)))
+        .when(this.dock, (el) => el.child(this.button(t, "aidea-b-hide", "×", () => run("layout.hide", { id: PANEL_ID })))));
   }
 
   renderCrumbs(t, tab) {
@@ -964,22 +955,22 @@ export class EditorView {
       return frame(v_flex())
         .child(h_flex().items_center().gap(6)
           .child(field(this.inputs.find, 300))
-          .child(this.button(t, "ide-find-case", "Aa", () => { bar.caseSensitive = !bar.caseSensitive; this.findUpdate(true); }, bar.caseSensitive))
-          .child(this.button(t, "ide-find-prev", "↑", () => this.findStep(-1)))
-          .child(this.button(t, "ide-find-next", "↓", () => this.findStep(1)))
+          .child(this.button(t, "aidea-find-case", "Aa", () => { bar.caseSensitive = !bar.caseSensitive; this.findUpdate(true); }, bar.caseSensitive))
+          .child(this.button(t, "aidea-find-prev", "↑", () => this.findStep(-1)))
+          .child(this.button(t, "aidea-find-next", "↓", () => this.findStep(1)))
           .child(div().w(90).text_color(bar.matches.length ? t.muted : t.blocked).child(count))
           .child(div().flex_1())
-          .child(this.button(t, "ide-find-close", "×", () => this.closeBar())))
+          .child(this.button(t, "aidea-find-close", "×", () => this.closeBar())))
         .when(bar.replace, (el) => el.child(h_flex().items_center().gap(6)
           .child(field(this.inputs.replace, 300))
-          .child(this.button(t, "ide-rep-one", "Replace", () => this.replaceOne()))
-          .child(this.button(t, "ide-rep-all", "Replace All", () => this.replaceAll()))));
+          .child(this.button(t, "aidea-rep-one", "Replace", () => this.replaceOne()))
+          .child(this.button(t, "aidea-rep-all", "Replace All", () => this.replaceAll()))));
     }
     return frame(v_flex())
       .child(h_flex().items_center().gap(8).child(bar.title).child(field(this.inputs.list, 320))
         .child(div().text_color(t.dim).child(`${bar.items.length} · ↑↓ Enter · Esc`)))
-      .child(v_flex().id("ide-list").h(Math.min(264, Math.max(1, Math.min(bar.items.length, 400)) * 22)).flex_none().overflow_y_scrollbar().track_scroll(this.listScroll).font_family(mono)
-        .children(bar.items.slice(0, 400).map((item, i) => h_flex().id(`ide-li-${i}`).h(22).flex_none().px(6).gap(8).items_center().rounded(3).cursor_pointer()
+      .child(v_flex().id("aidea-list").h(Math.min(264, Math.max(1, Math.min(bar.items.length, 400)) * 22)).flex_none().overflow_y_scrollbar().track_scroll(this.listScroll).font_family(mono)
+        .children(bar.items.slice(0, 400).map((item, i) => h_flex().id(`aidea-li-${i}`).h(22).flex_none().px(6).gap(8).items_center().rounded(3).cursor_pointer()
           .when(i === bar.at, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
           .on_click((_e, cx) => this.listPick(cx, i))
           .child(div().w(62).flex_none().text_size(10).text_color(KIND_COLOR[item.kind] ?? t.dim).child(item.kind))
@@ -992,7 +983,7 @@ export class EditorView {
     const note = matches
       ? `${panel.total}${panel.capped ? "+" : ""} match${panel.total === 1 ? "" : "es"}`
       : `${panel.items.length} result${panel.items.length === 1 ? "" : "s"} · ↑↓ Enter · Esc`;
-    const row = (i, on) => h_flex().id(`ide-pi-${i}`).h(22).flex_none().px(10).gap(10).items_center().cursor_pointer()
+    const row = (i, on) => h_flex().id(`aidea-pi-${i}`).h(22).flex_none().px(10).gap(10).items_center().cursor_pointer()
       .when(on, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover));
     const rows = matches
       ? panel.items.map((item, i) => row(i, panel.start + i === panel.at)
@@ -1012,8 +1003,8 @@ export class EditorView {
         .child(div().font_semibold().text_color(t.foreground).child(panel.title))
         .child(div().text_color(t.dim).child(note))
         .child(div().flex_1())
-        .child(this.button(t, "ide-panel-close", "×", () => { this.panel = null; this.focusEditor(); })))
-      .child(v_flex().id("ide-panel").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.panelScroll).font_family(mono)
+        .child(this.button(t, "aidea-panel-close", "×", () => { this.panel = null; this.focusEditor(); })))
+      .child(v_flex().id("aidea-panel").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.panelScroll).font_family(mono)
         .children(rows));
   }
 
@@ -1061,16 +1052,16 @@ export class EditorView {
     this.findSync();
     const t = theme(), s = settings(), tab = this.tab, mono = s.font_family;
     this.settle(tab, cx);
-    let root = v_flex().id("ide-root").key_context(CTX).track_focus(this.handle).size_full().min_h(0).overflow_hidden()
+    let root = v_flex().id("aidea-root").key_context(CTX).track_focus(this.handle).size_full().min_h(0).overflow_hidden()
       .bg(t.background).text_color(t.foreground).text_size(12)
       .on_key_down((e, cx) => this.onKey(e, cx));
-    for (const [, name] of KEYS) root = root.on_action(`ide::${name}`, (_e, cx) => { this.command(name, cx); cx.notify(); });
+    for (const [, name] of KEYS) root = root.on_action(`aidea::${name}`, (_e, cx) => { this.command(name, cx); cx.notify(); });
 
     const body = h_flex().flex_1().min_h(0)
-      .when(this.tree.open, (el) => el.child(v_flex().id("ide-tree").w(230).flex_none().h_full().overflow_y_scrollbar().py(4)
+      .when(this.tree.open, (el) => el.child(v_flex().id("aidea-tree").w(230).flex_none().h_full().overflow_y_scrollbar().py(4)
         .border_r(1).border_color(t.border).bg(t.chrome).text_size(12).children(this.treeRows(t, "", 0, []))))
       .child(!tab ? this.renderEmpty(t)
-        : tab.state ? div().id("ide-editor").key_context(CODE_CTX).flex_1().min_w(0).h_full()
+        : tab.state ? div().id("aidea-editor").key_context(CODE_CTX).flex_1().min_w(0).h_full()
           .on_mouse_down("left", (e) => {
             this.focusOn = "editor";
             const press = { state: tab.state, mods: e.modifiers, clicks: e.click_count, pos: e.position, before: tab.before, down: tab.state.selected_range() };
@@ -1097,8 +1088,8 @@ export class EditorView {
       .when(Boolean(banner), (el) => el.child(h_flex().flex_none().px(10).py(4).gap(8).items_center().bg(t.raised).text_size(11).text_color(t.blocked)
         .child(tab.missing ? "This file was deleted on disk." : "This file changed on disk while you have unsaved edits.")
         .when(Boolean(tab.conflict), (el) => el
-          .child(this.button(t, "ide-conf-theirs", "Load disk version", () => { if (tab.theirs !== null && tab.theirs !== undefined) this.replaceBuffer(tab, tab.theirs); tab.conflict = false; }))
-          .child(this.button(t, "ide-conf-mine", "Overwrite with mine", (cx) => this.save(cx, true))))))
+          .child(this.button(t, "aidea-conf-theirs", "Load disk version", () => { if (tab.theirs !== null && tab.theirs !== undefined) this.replaceBuffer(tab, tab.theirs); tab.conflict = false; }))
+          .child(this.button(t, "aidea-conf-mine", "Overwrite with mine", (cx) => this.save(cx, true))))))
       .child(body)
       .when(Boolean(this.panel), (el) => el.child(this.renderPanel(t, mono)))
       .child(h_flex().h(20).flex_none().px(10).gap(12).items_center().text_size(10.5).text_color(t.dim).border_t(1).border_color(t.border).bg(t.chrome)

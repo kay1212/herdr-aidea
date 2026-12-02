@@ -10,7 +10,7 @@
 
 ## 改這裡，不要改 Herdr 那邊
 
-不要直接改 `~/.config/herdr-app/mods/ide*` 或 Herdr `keys.json` 裡編輯器的鍵。在這裡改，再安裝：
+不要直接改 `~/.config/herdr-app/mods/aidea*` 或 Herdr `keys.json` 裡編輯器的鍵。在這裡改，再安裝：
 
 ```sh
 scripts/install.sh            # 安裝並檢查
@@ -20,6 +20,12 @@ scripts/install.sh --no-check # 略過 herdr-app check 與 status
 ```
 
 目標是 `${HERDR_APP_HOME:-~/.config/herdr-app}`。只安裝 git 追蹤的檔案，所以新檔案要先 `git add`。
+
+安裝腳本也會清掉不再安裝的東西：
+
+- 上次安裝寫過、這次 repo 已經沒有的檔案，Herdr 那邊沒改過就刪掉。
+- 上次裝過、repo 已經沒有任何檔案的 mod 資料夾：扣掉要刪的檔案後只剩 `gpui-kit.d.ts`、`jsconfig.json`、`.DS_Store` 就整個移除（清單印 `rmdir`）；還有別的東西就保留（清單印 `keep`）。
+- `keys.json` 裡除了 `global` 以外的區段都整段由本 repo 管理。上次裝過、repo 已經沒有的區段，Herdr 那邊沒改過就移除，改過則是結束碼 2。
 
 | 結束碼 | 意思 |
 | --- | --- |
@@ -42,7 +48,7 @@ bash tests/install.test.sh
 
 全部在暫存目錄進行，不碰真正的 Herdr。
 
-停靠面板的判斷邏輯（`mods/ide/dock.js`）、檔案內尋找的邏輯（`mods/ide/find.js`）、點擊跳轉的判斷（`mods/ide/click.js`）、猜宣告位置的搜尋樣式（`mods/ide/decl.js`），都不匯入 Herdr 模組：
+停靠面板的判斷邏輯（`mods/aidea/dock.js`）、檔案內尋找的邏輯（`mods/aidea/find.js`）、點擊跳轉的判斷（`mods/aidea/click.js`）、猜宣告位置的搜尋樣式（`mods/aidea/decl.js`），都不匯入 Herdr 模組：
 
 ```sh
 node --test tests/dock.test.mjs tests/find.test.mjs tests/click.test.mjs tests/decl.test.mjs
@@ -52,11 +58,11 @@ node --test tests/dock.test.mjs tests/find.test.mjs tests/click.test.mjs tests/d
 
 ```sh
 herdr-app status                       # 先記下 focused_pane
-herdr-app do pane.split '{"direction":"right","mod":"ide","props":{"root":"/path/to/project"}}'
-herdr-app do ide.structure
+herdr-app do pane.split '{"direction":"right","mod":"aidea","props":{"root":"/path/to/project"}}'
+herdr-app do aidea.structure
 herdr-app shot /path/outside/this/repo/shot.png
 herdr-app status                       # errors 要是空的
-herdr-app check ~/.config/herdr-app/mods/ide
+herdr-app check ~/.config/herdr-app/mods/aidea
 ```
 
 - 截圖存到 repo 外。
@@ -67,10 +73,10 @@ herdr-app check ~/.config/herdr-app/mods/ide
 ## 改動時要同步的地方
 
 - 改了行為：更新 `docs/spec.md` 的對應條目。新行為寫成新條目並標〔未驗證〕；實際驗證過才改成〔已驗證〕。修掉「已知問題」就把那一條移除。
-- 改快捷鍵：同時改 `mods/ide/editor.js` 的 `KEYS` 與根目錄 `keys.json` 的 `mod:ide`。兩者要一致。
-- 改搜尋彈窗的尺寸：`mods/ide/editor.js` 一處與四個 `ide-*` 各一處，共五處。
+- 改快捷鍵：同時改 `mods/aidea/editor.js` 的 `KEYS` 與根目錄 `keys.json` 的 `mod:aidea`。兩者要一致。
+- 改搜尋彈窗的尺寸：`mods/aidea/editor.js` 一處與四個 `aidea-*` 各一處，共五處。
 - 內部做法變了：更新 `docs/internals.md`。
-- 新的判斷邏輯盡量放進 `mods/ide/dock.js`、`mods/ide/find.js`、`mods/ide/click.js` 這類不匯入 Herdr 的模組，先寫測試再實作。
+- 新的判斷邏輯盡量放進 `mods/aidea/dock.js`、`mods/aidea/find.js`、`mods/aidea/click.js` 這類不匯入 Herdr 的模組，先寫測試再實作。
 
 ## layout 檔
 

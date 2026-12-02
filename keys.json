@@ -1,42 +1,42 @@
 {
   "global": {
-    "cmd-shift-o": "mod.open:ide-files",
-    "cmd-o": "mod.open:ide-symbols",
-    "cmd-shift-f": "mod.open:ide-text",
-    "cmd-e": "mod.open:ide-recent",
+    "cmd-shift-o": "mod.open:aidea-files",
+    "cmd-o": "mod.open:aidea-symbols",
+    "cmd-shift-f": "mod.open:aidea-text",
+    "cmd-e": "mod.open:aidea-recent",
     "cmd-shift-e": {
       "command": "pane.split",
       "args": {
         "direction": "right",
-        "mod": "ide"
+        "mod": "aidea"
       }
     },
-    "cmd-alt-e": "layout.toggle:ide-panel"
+    "cmd-alt-e": "layout.toggle:aidea-panel"
   },
-  "mod:ide": {
-    "cmd-s": "ide.save",
-    "cmd-w": "ide.close",
-    "cmd-f": "ide.find",
-    "cmd-r": "ide.replace",
-    "cmd-g": "ide.findNext",
-    "cmd-shift-g": "ide.findPrev",
-    "cmd-l": "ide.goto",
-    "cmd-f12": "ide.structure",
-    "cmd-b": "ide.definition",
-    "cmd-shift-b": "ide.usages",
-    "alt-f7": "ide.usages",
-    "shift-f12": "ide.usages",
-    "cmd-[": "ide.back",
-    "cmd-]": "ide.forward",
-    "cmd-/": "ide.comment",
-    "cmd-d": "ide.duplicate",
-    "cmd-backspace": "ide.deleteLine",
-    "alt-shift-up": "ide.moveUp",
-    "alt-shift-down": "ide.moveDown",
-    "cmd-shift-[": "ide.prevTab",
-    "cmd-shift-]": "ide.nextTab",
-    "cmd-1": "ide.tree",
-    "ctrl-space": "ide.complete",
-    "cmd-shift-c": "ide.copyPath"
+  "mod:aidea": {
+    "cmd-s": "aidea.save",
+    "cmd-w": "aidea.close",
+    "cmd-f": "aidea.find",
+    "cmd-r": "aidea.replace",
+    "cmd-g": "aidea.findNext",
+    "cmd-shift-g": "aidea.findPrev",
+    "cmd-l": "aidea.goto",
+    "cmd-f12": "aidea.structure",
+    "cmd-b": "aidea.definition",
+    "cmd-shift-b": "aidea.usages",
+    "alt-f7": "aidea.usages",
+    "shift-f12": "aidea.usages",
+    "cmd-[": "aidea.back",
+    "cmd-]": "aidea.forward",
+    "cmd-/": "aidea.comment",
+    "cmd-d": "aidea.duplicate",
+    "cmd-backspace": "aidea.deleteLine",
+    "alt-shift-up": "aidea.moveUp",
+    "alt-shift-down": "aidea.moveDown",
+    "cmd-shift-[": "aidea.prevTab",
+    "cmd-shift-]": "aidea.nextTab",
+    "cmd-1": "aidea.tree",
+    "ctrl-space": "aidea.complete",
+    "cmd-shift-c": "aidea.copyPath"
   }
 }

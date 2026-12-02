@@ -1,4 +1,4 @@
-# IDE mod 內部說明
+# aidea mod 內部說明
 
 Herdr 內的 JetBrains 風格程式編輯器。2026-11-27 建立，Kay 自用。
 
@@ -13,7 +13,7 @@ Herdr 內的 JetBrains 風格程式編輯器。2026-11-27 建立，Kay 自用。
 以下路徑都相對於本 repo 的根目錄；`scripts/install.sh` 會把它們複製到 Herdr home 的同名位置。
 
 ```
-mods/ide/
+mods/aidea/
   mod.json     manifest：focusable、連結處理規則、命令面板項目
   main.js      進入點，依 props().view 選擇畫面
   editor.js    編輯窗格（EditorView）
@@ -24,11 +24,11 @@ mods/ide/
   decl.js      沒有索引時猜宣告位置用的搜尋樣式，不匯入 Herdr 模組（測試在 tests/decl.test.mjs）
   link.js      終端機 cmd-click 檔案路徑的處理
 
-mods/ide-files/  mods/ide-symbols/  mods/ide-text/  mods/ide-recent/
+mods/aidea-files/  mods/aidea-symbols/  mods/aidea-text/  mods/aidea-recent/
                各只有 mod.json 與 main.js，功能是「開啟搜尋彈窗的某個模式後關掉自己」
 ```
 
-為什麼需要四個 `ide-*` 小 mod：`keys.json` 的按鍵只能用 `mod.open:<名稱>` 開一個 mod，不能帶 props，所以無法直接指定搜尋模式。
+為什麼需要四個 `aidea-*` 小 mod：`keys.json` 的按鍵只能用 `mod.open:<名稱>` 開一個 mod，不能帶 props，所以無法直接指定搜尋模式。
 
 ## 1.5 停靠面板（2026-12-01 新增）
 
@@ -37,18 +37,18 @@ mods/ide-files/  mods/ide-symbols/  mods/ide-text/  mods/ide-recent/
 - 非同步工作跨過 `await` 之後不能再讀 `this.root` 或 `this.tree`（可能已經換了工作區）：先把 `this.ws`、`root`、`tree` 存進區域變數，回來後比對 `this.ws` 是否還是同一個。`loadDir`、`definition`、`usages` 都這樣做。
 - 面板模式：`this.workspaces`（根目錄 → 工作區）、`this.order`（最近使用順序）、`this.blank`（沒有專案時的空工作區）。`follow()` 在 400ms 的 `tick` 裡算情境，變了才 `switchTo()`；`this.moves` 用來丟掉過期的非同步切換。
 - `dock.js` 不匯入任何 Herdr 模組，放可以單獨測的判斷：找 layout 節點、情境、最近使用與釋放、開檔要求該由誰處理。測試在 `tests/dock.test.mjs`。
-- 開檔要求多一個 `target` 欄位（`"dock"` 或 `"pane"`）。`lib.js` 的 `openFile` 看 layout 有沒有 `ide-panel` 節點來決定；`editor.js` 的 `render` 用 `requestFor()` 判斷要不要處理。
-- 面板的分頁清單存在 `ide.dock:<根目錄>`，窗格用 `ide.tabs:<根目錄>`。
+- 開檔要求多一個 `target` 欄位（`"dock"` 或 `"pane"`）。`lib.js` 的 `openFile` 看 layout 有沒有 `aidea-panel` 節點來決定；`editor.js` 的 `render` 用 `requestFor()` 判斷要不要處理。
+- 面板的分頁清單存在 `aidea.dock:<根目錄>`，窗格用 `aidea.tabs:<根目錄>`。
 - 實驗確認過的 Herdr 行為：隱藏的節點在 `layout()` 裡有 `hidden: true`；隱藏的區塊計時器照跑；鍵盤焦點在停靠的 mod 上時 `focused()` 不變；焦點在 mod 窗格上時 `focused().cwd` 是 `null`。
 
 ## 2. 兩個畫面
 
-`main.js` 的 `Ide` 類別在 `init` 讀 `props()`：
+`main.js` 的 `Aidea` 類別在 `init` 讀 `props()`：
 
 | `props().view` | 畫面 | 怎麼開出來 |
 | --- | --- | --- |
-| 未設定 | 編輯窗格 | `tab.new { mod: "ide", props: { root } }` 或 `pane.split { mod: "ide", props: { root } }` |
-| `"search"` | 搜尋彈窗 | `openOverlay({ mod: "ide", kind: "dialog", props: { view: "search", mode, root?, seed? } })` |
+| 未設定 | 編輯窗格 | `tab.new { mod: "aidea", props: { root } }` 或 `pane.split { mod: "aidea", props: { root } }` |
+| `"search"` | 搜尋彈窗 | `openOverlay({ mod: "aidea", kind: "dialog", props: { view: "search", mode, root?, seed? } })` |
 
 注意：`init(props, cx)` 的第一個參數在這個版本的 Herdr 是 `undefined`，一律用 `props()` 取。
 
@@ -74,15 +74,15 @@ mods/ide-files/  mods/ide-symbols/  mods/ide-text/  mods/ide-recent/
 - `this.panel`：結果面板 `{ title, items, at }`。尋找時是符合處面板 `{ kind: "matches", title, items, start, total, capped, at }`，見下面「尋找與符合處面板」。
 - `this.focusOn`：`editor` / `panel`，決定上下鍵與 Enter 給誰。
 - `this.back` / `this.forward`：跳轉歷史堆疊，各存 `{ path, offset }`。
-- 分頁清單、作用中分頁、專案樹開關存在 `localStorage` 的 `ide.tabs:<root>`，重開後還原（最多 12 個）。
+- 分頁清單、作用中分頁、專案樹開關存在 `localStorage` 的 `aidea.tabs:<root>`，重開後還原（最多 12 個）。
 
 ### 指令
 
 所有功能都走 `command(name, cx)`。指令有三個來源：
 
-1. `cx.bind_keys` 綁在 key context `HerdrIde` 上的動作（`ide::<name>`），由根元素的 `on_action` 接收。
-2. `keys.json` 的 `mod:ide` 區段，經 `nextCommand()` 送達。
-3. 從外部執行 `herdr-app do ide.<name>`，同樣經 `nextCommand()`。
+1. `cx.bind_keys` 綁在 key context `HerdrIde` 上的動作（`aidea::<name>`），由根元素的 `on_action` 接收。
+2. `keys.json` 的 `mod:aidea` 區段，經 `nextCommand()` 送達。
+3. 從外部執行 `herdr-app do aidea.<name>`，同樣經 `nextCommand()`。
 
 同一個鍵可能同時經 1 和 2 到達，所以 `command()` 對 60ms 內重複的同名指令去重。
 
@@ -112,7 +112,7 @@ mods/ide-files/  mods/ide-symbols/  mods/ide-text/  mods/ide-recent/
 
 ### 點擊跳轉（⌘ 點擊、⇧⌘ 點擊）
 
-編輯元件不回報滑鼠點在哪個字上，但點擊會移動游標，而外層 `div#ide-editor` 的事件處理執行時元件已經改完選取了。所以做法是：按下時記錄，放開時用游標位置呼叫現有的 `definition` 或 `usages`。
+編輯元件不回報滑鼠點在哪個字上，但點擊會移動游標，而外層 `div#aidea-editor` 的事件處理執行時元件已經改完選取了。所以做法是：按下時記錄，放開時用游標位置呼叫現有的 `definition` 或 `usages`。
 
 - `this.press`：按下時記的 `{ state, mods, clicks, pos, before, down }`。它不是工作區欄位。三個作廢條件：放開時 `press.state` 不是目前分頁的編輯元件；在編輯區外按下任何滑鼠鍵（`on_mouse_down_out`）；`switchTo`。不作廢的話，在編輯區按下、拖到外面才放開留下的記錄，會跟之後不相干的一次放開配成對。
 - `clickTarget`（`click.js`）決定要不要觸發：要按著 ⌘、不能有 ⌥ 或 ⌃、`click_count` 是 1、按下與放開的距離不超過 `DRAG_PX`、按下與放開的選取範圍相同。只比選取範圍不夠，因為拖捲軸或在行尾空白拖曳不會改選取。雙擊的第一下會照單擊觸發；擋第二下是因為第一下可能已經跳走，第二下會落在新位置上。
@@ -141,7 +141,7 @@ mods/ide-files/  mods/ide-symbols/  mods/ide-text/  mods/ide-recent/
 - 焦點等落地完成才給：`handFocus(tab)` 先把焦點放到根元素並設 `tab.focusOnLand`；`settle()` 選完最後一個位置後，根元素仍有焦點（`this.handle.is_focused()`）才呼叫 `focusEditor()`。`jumpOffset` 開頭會清掉這個記號，所以 `handFocus` 要在 `jumpOffset` 之後呼叫。
 - 搜尋輸入框 `this.inputs.find` 整個編輯器只有一個，停靠面板的所有工作區共用。`switchTo` 換工作區後把它設回該工作區的 `bar.query`；輸入框的 `change` 處理在內容等於 `bar.query` 時不做事，避免這次設定移動游標。取代輸入框沒有這樣處理。
 
-**改快捷鍵要同時改兩處**：`editor.js` 的 `KEYS` 陣列，以及 `keys.json` 的 `mod:ide` 區段。空白頁的提示文字在 `HINTS`。
+**改快捷鍵要同時改兩處**：`editor.js` 的 `KEYS` 陣列，以及 `keys.json` 的 `mod:aidea` 區段。空白頁的提示文字在 `HINTS`。
 
 ### 跳到定義（`definition`）
 
@@ -172,25 +172,17 @@ mods/ide-files/  mods/ide-symbols/  mods/ide-text/  mods/ide-recent/
 
 mod 無法得知自己的窗格 id，所以：
 
-- shared `ide.panes`：`{ <root>: <pane id> }`。`claim()` 清掉已不存在的窗格，並把尚未被登記的 ide 窗格登記給自己的 root。
-- shared `ide.open`：開檔請求 `{ root, file, line, column, n, at }`。`L.openFile` 寫入後，若該 root 有存活的窗格就 `tab.select` 加 `pane.focus`，否則 `tab.new`。編輯窗格在 `render` 時看到 `n` 沒處理過、`root` 相符、且未超過 20 秒就開檔。
-- shared `ide.recent`：`{ <root>: [絕對路徑...] }`，最多 40 筆。
+- shared `aidea.panes`：`{ <root>: <pane id> }`。`claim()` 清掉已不存在的窗格，並把尚未被登記的 aidea 窗格登記給自己的 root。
+- shared `aidea.open`：開檔請求 `{ root, file, line, column, n, at }`。`L.openFile` 寫入後，若該 root 有存活的窗格就 `tab.select` 加 `pane.focus`，否則 `tab.new`。編輯窗格在 `render` 時看到 `n` 沒處理過、`root` 相符、且未超過 20 秒就開檔。
+- shared `aidea.recent`：`{ <root>: [絕對路徑...] }`，最多 40 筆。
 
-同一個 root 有多個 ide 窗格時，最新開的那個接手登記（`this.mine` 記住自己認領的窗格），所以檔案會開在最新的窗格；它關掉後，仍存活的舊窗格會在下一次 `claim()` 重新登記。
+同一個 root 有多個 aidea 窗格時，最新開的那個接手登記（`this.mine` 記住自己認領的窗格），所以檔案會開在最新的窗格；它關掉後，仍存活的舊窗格會在下一次 `claim()` 重新登記。
 
 已知弱點：背景建立但從未顯示過的分頁不會登記（mod 在第一次顯示時才 `init`）。
 
 ### 窗格標題
 
-Herdr 的窗格標題取 `pane.name`，沒有名字時取 `pane.title`；mod 窗格的 `title` 是 mod 資料夾名稱，所以編輯窗格原本顯示 `ide`。要顯示 `aidea`，編輯窗格在每次 `tick()` 呼叫 `nameTitles()`，對還沒有名字的編輯窗格執行 `pane.rename { pane, name: "aidea" }`。
-
-- 判斷在 `dock.js` 的 `namingPlan(panes, decided)`：只看 `mod` 是 `ide` 的窗格；不在 `decided` 裡而且沒有名字的才命名；回傳的 `decided` 是目前所有活著的編輯窗格，新出現的不論有沒有名字都記進去。
-- shared `ide.named`：已經判斷過的窗格 id 陣列。每個窗格只判斷一次，所以使用者之後改名或清掉名字都不會被改回去。
-- 不靠 `claim()` 的 `this.mine`：沒有專案根目錄的編輯窗格不會被認領（`claim()` 開頭就返回），靠它的話那種窗格的標題永遠是 `ide`。命名也不需要知道哪個窗格是自己，所有編輯窗格的名字都一樣，由哪個編輯器動手都可以。
-- 記在 shared 而不是每個編輯器自己的旗標：旗標在 mod 重載後會歸零，重載後遇到已經有名字的窗格又不會設旗標，之後使用者清掉名字就會被改回去。
-- `changed` 為真才 `setShared`：它會讓所有 mod 重畫，每 400ms 寫一次會拖慢整個視窗。
-- 停靠面板形式不執行。只有停靠面板、沒有編輯窗格時本來就沒有窗格要命名。
-- 沒有驗證過 `ide.named` 會不會保留到 Herdr 重新啟動之後。不保留的話，名字被清掉的編輯窗格會再被命名一次。
+Herdr 的窗格標題取 `pane.name`，沒有名字時取 `pane.title`；mod 窗格的 `title` 是 mod 資料夾名稱。資料夾叫 `aidea`，所以編輯窗格一出現標題就是 `aidea`，編輯器不需要也不會替窗格命名（`pane.rename`）。要換顯示的名稱就得改資料夾名稱，連帶所有識別碼都要跟著改。
 
 從別處開檔時新開分頁的名稱（`aidea · <資料夾>`）是 `lib.js` 傳給 `tab.new` 的 `name`，那是分頁名稱，與窗格標題無關。
 
@@ -203,9 +195,9 @@ Herdr 的窗格標題取 `pane.name`，沒有名字時取 `pane.title`；mod 窗
 | `files` | `rg --files --hidden -g '!.git'`，失敗退回 `git ls-files` | 結果快取 30 秒；`L.fuzzy` 子序列比對，檔名命中優先 |
 | `symbols` | `codegraph query`，無索引退回 `rg` | 至少 2 個字元 |
 | `text` | `rg ... \| head -n 400` | Aa／W／.* 三個開關；預設不分大小寫、固定字串 |
-| `recent` | shared `ide.recent` | |
+| `recent` | shared `aidea.recent` | |
 
-- 根目錄：`props().root`；沒給就看焦點窗格，若是 ide 窗格用它登記的 root，否則用 `cwd` 的 git toplevel。
+- 根目錄：`props().root`；沒給就看焦點窗格，若是 aidea 窗格用它登記的 root，否則用 `cwd` 的 git toplevel。
 - 輸入防抖：檔案與最近 30ms，符號與全文 170ms；以 `this.seq` 丟棄過期結果。
 - 清單是手動虛擬化：列高 24px，只畫可見範圍，`this.top` 為第一列索引。
 - 下方預覽：選中結果所在檔案的 9 行，檔案內容快取最多 40 個。
@@ -217,16 +209,20 @@ Herdr 的窗格標題取 `pane.name`，沒有名字時取 `pane.title`；mod 窗
 
 `mod.json` 的 `link_handlers` 用副檔名正則宣告能處理的檔案。`handleLink` 只處理本機、路徑可解析的檔案，root 取該檔所在目錄的 git toplevel，然後 `L.openFile`；其餘回傳 `"pass"`。
 
-Herdr 會在第一次看到時把 `ide` 加進個人 layout 的 `link_handlers`，而且只會加進當時顯示的個人 layout。內建的 `main` layout 不會有。
+Herdr 會在第一次看到時把 `aidea` 加進個人 layout 的 `link_handlers`，而且只會加進當時顯示的個人 layout。內建的 `main` layout 不會有。
 
 ## 6. keys.json
 
 要改的是本 repo 根目錄的 `keys.json`（只含編輯器的鍵），再用 `scripts/install.sh` 合併進 Herdr 的 `keys.json`。
 
-- `global`：`cmd-shift-e` → `pane.split { direction: "right", mod: "ide" }`（在目前窗格右邊開編輯器，root 取該窗格 `cwd` 的 git toplevel）、`cmd-shift-o` → `mod.open:ide-files`、`cmd-o` → `mod.open:ide-symbols`、`cmd-shift-f` → `mod.open:ide-text`、`cmd-e` → `mod.open:ide-recent`、`cmd-alt-e` → `layout.toggle:ide-panel`（顯示或隱藏停靠面板）。分頁列按鈕在 layout 沒有面板節點時不呼叫指令；按鍵沒有這層檢查，會照樣執行並由 Herdr 回報找不到節點。
-- `mod:ide`：24 個鍵對應 `ide.<指令>`，目的是蓋過全域的 `cmd-w`（關 Herdr 分頁）、`cmd-d`、`cmd-b`、`cmd-[`、`cmd-]`、`cmd-1`、`cmd-/`。
+- `global`：`cmd-shift-e` → `pane.split { direction: "right", mod: "aidea" }`（在目前窗格右邊開編輯器，root 取該窗格 `cwd` 的 git toplevel）、`cmd-shift-o` → `mod.open:aidea-files`、`cmd-o` → `mod.open:aidea-symbols`、`cmd-shift-f` → `mod.open:aidea-text`、`cmd-e` → `mod.open:aidea-recent`、`cmd-alt-e` → `layout.toggle:aidea-panel`（顯示或隱藏停靠面板）。分頁列按鈕在 layout 沒有面板節點時不呼叫指令；按鍵沒有這層檢查，會照樣執行並由 Herdr 回報找不到節點。
+- `mod:aidea`：24 個鍵對應 `aidea.<指令>`，目的是蓋過全域的 `cmd-w`（關 Herdr 分頁）、`cmd-d`、`cmd-b`、`cmd-[`、`cmd-]`、`cmd-1`、`cmd-/`。
 
-**尚未驗證**：`mod:ide` 區段與 key context 綁定在真實按鍵下是否如預期蓋過全域鍵。建立時無法送按鍵，只驗證了指令本身。
+安裝腳本不寫死區段名稱：repo 的 `keys.json` 裡除了 `global` 以外的每個區段都整段比對、整段寫入，安裝紀錄（`.install-state/<hash>/keys.json`）記下 `global` 與所有這些區段。紀錄裡有、repo 已經沒有的區段會從 Herdr 的 `keys.json` 移除（Herdr 那邊改過就回報 drift，結束碼 2）。
+
+mod 資料夾也一樣跟著安裝紀錄走：`files.sha256` 裡出現過、repo 已經沒有任何追蹤檔案的 `mods/<名稱>/` 是移除的候選。候選從紀錄來而不是從「這次刪了哪些檔案」來，所以上次安裝刪完檔案就中斷，重跑仍然找得到。判斷在印清單之前做（`--dry-run` 才看得到 `rmdir`）；資料夾裡扣掉要刪的檔案後只剩 Herdr 寫入的 `gpui-kit.d.ts`、`jsconfig.json` 與 `.DS_Store` 才移除，而且只刪這三個檔名再 `rmdir`，不遞迴刪除。改識別碼（例如 2026-12 從 `ide` 改成 `aidea`）就是靠這兩件事清掉舊的區段與資料夾。
+
+**尚未驗證**：`mod:aidea` 區段與 key context 綁定在真實按鍵下是否如預期蓋過全域鍵。建立時無法送按鍵，只驗證了指令本身。
 
 ## 7. Herdr 編輯器元件的限制
 
@@ -267,16 +263,16 @@ Herdr 會在第一次看到時把 `ide` 加進個人 layout 的 `link_handlers`�
 
 ```sh
 # 在某個終端窗格旁開一個測試窗格
-herdr-app do pane.split '{"direction":"right","pane":"<pane id>","mod":"ide","props":{"root":"/path/to/project"}}'
+herdr-app do pane.split '{"direction":"right","pane":"<pane id>","mod":"aidea","props":{"root":"/path/to/project"}}'
 
 # 觸發指令
-herdr-app do ide.structure
-herdr-app do ide.usages
+herdr-app do aidea.structure
+herdr-app do aidea.usages
 
 # 截圖與錯誤
 herdr-app shot /path/to/out.png
 herdr-app status          # 看 errors
-herdr-app check ~/.config/herdr-app/mods/ide
+herdr-app check ~/.config/herdr-app/mods/aidea
 
 # 測完把焦點還回去並關掉測試窗格
 herdr-app do pane.focus '{"terminal":"<terminal>"}'
@@ -289,7 +285,7 @@ herdr-app do pane.close '{"pane":"<測試窗格 id>"}'
 
 ## 10. 已驗證與未驗證
 
-建立時以指令加截圖驗證過：開檔與 PHP 上色、麵包屑與行列號、跳到定義（含依類別名消歧）、找引用（索引呼叫點加全文）、區域變數引用、檔案結構、補全、尋找與計數、複製行／註解／移行、存檔、外部修改自動重載、專案樹、搜尋彈窗四個模式的結果與預覽、`L.openFile` 開到既有窗格、`ide-files` 轉開彈窗。
+建立時以指令加截圖驗證過：開檔與 PHP 上色、麵包屑與行列號、跳到定義（含依類別名消歧）、找引用（索引呼叫點加全文）、區域變數引用、檔案結構、補全、尋找與計數、複製行／註解／移行、存檔、外部修改自動重載、專案樹、搜尋彈窗四個模式的結果與預覽、`L.openFile` 開到既有窗格、`aidea-files` 轉開彈窗。
 
 未驗證：所有真實按鍵、滑鼠點擊、cmd-click 連結、取代與全部取代、衝突橫幅的兩個按鈕、淺色主題配色。
 
@@ -297,13 +293,13 @@ herdr-app do pane.close '{"pane":"<測試窗格 id>"}'
 
 | 想改什麼 | 改哪裡 |
 | --- | --- |
-| 快捷鍵 | `editor.js` 的 `KEYS` 加根目錄 `keys.json` 的 `mod:ide`；搜尋鍵在根目錄 `keys.json` 的 `global` |
+| 快捷鍵 | `editor.js` 的 `KEYS` 加根目錄 `keys.json` 的 `mod:aidea`；搜尋鍵在根目錄 `keys.json` 的 `global` |
 | 配色 | `lib.js` 的 `syntaxColors`（深色為 Darcula）；清單的種類顏色在 `KIND_COLOR`（`editor.js` 與 `search.js` 各一份） |
 | 副檔名對應語言 | `lib.js` 的 `LANG` |
 | 註解符號 | `lib.js` 的 `HASH_COMMENT`、`DASH_COMMENT`、`commentPrefix` |
 | 大綱規則（新語言） | `lib.js` 的 `OUTLINE` |
 | cmd-click 處理哪些檔案 | `mod.json` 的 `link_handlers` 正則 |
 | 搜尋結果上限 | `search.js` 的 `query()`：檔案 300、符號 80、全文 400 |
-| 彈窗大小 | `openOverlay` 的 `width: 860, height: 0.74`，共 5 處（`editor.js` 一處、四個 `ide-*` 各一處） |
+| 彈窗大小 | `openOverlay` 的 `width: 860, height: 0.74`，共 5 處（`editor.js` 一處、四個 `aidea-*` 各一處） |
 | 面板與專案樹尺寸 | `editor.js` 的 `renderPanel`（230）與 `render` 內的專案樹（230） |
 | 輪詢頻率 | `editor.js` `init` 的兩個 `cx.timer.every` |
