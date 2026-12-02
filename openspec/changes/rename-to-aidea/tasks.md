@@ -24,16 +24,16 @@
 
 ## 4. Herdr 那邊切換
 
-- [ ] 4.1 查 `herdr-app commands` 有沒有辦法列出 mod 是 `ide` 的窗格；請 Kay 存檔並關掉所有編輯窗格與編輯器開的分頁
-- [ ] 4.2 把 Herdr 的 `keys.json`、`layouts/herdr-skillshare.json`、`layouts/pixel-hq.json` 備份到 repo 外
+- [x] 4.1 查 `herdr-app commands` 有沒有辦法列出 mod 是 `ide` 的窗格；請 Kay 存檔並關掉所有編輯窗格與編輯器開的分頁
+- [x] 4.2 把 Herdr 的 `keys.json`、`layouts/herdr-skillshare.json`、`layouts/pixel-hq.json` 備份到 repo 外
 - [x] 4.3 `scripts/install.sh --dry-run`：清單是五個新資料夾的寫入、舊檔案的移除、五行 `rmdir`、`keys`，結束碼 0
-- [ ] 4.4 問過 Kay 後執行 `scripts/install.sh --no-check`，緊接著改兩個 layout 檔（只做 design D5 列的替換；`link_handlers` 先重新讀檔，改成沒有 `"ide"`、有而且只有一個 `"aidea"`），等 2 秒再讀一次確認沒有重複也沒有被 Herdr 蓋回去，再對五個新 mod 跑 `herdr-app check`，`herdr-app status` 沒有錯誤
-- [ ] 4.5 確認 Herdr 那邊沒有 `mods/ide*` 資料夾、`keys.json` 沒有 `mod:ide`、兩個 layout 檔與備份的差異只有預期的那幾行
-- [ ] 4.6 更新 Herdr 的 `AGENTS.local.md`：編輯器的描述改用新名稱，記下這次改動與備份位置
+- [x] 4.4 問過 Kay 後執行 `scripts/install.sh --no-check`，緊接著改兩個 layout 檔（只做 design D5 列的替換；`link_handlers` 先重新讀檔，改成沒有 `"ide"`、有而且只有一個 `"aidea"`），等 2 秒再讀一次確認沒有重複也沒有被 Herdr 蓋回去，再對五個新 mod 跑 `herdr-app check`，`herdr-app status` 沒有錯誤
+- [x] 4.5 確認 Herdr 那邊沒有 `mods/ide*` 資料夾、`keys.json` 沒有 `mod:ide`、兩個 layout 檔與備份的差異只有預期的那幾行
+- [x] 4.6 更新 Herdr 的 `AGENTS.local.md`：編輯器的描述改用新名稱，記下這次改動與備份位置
 
 ## 5. 確認
 
-- [ ] 5.1 `herdr-app do aidea.structure` 等指令有反應；截圖確認分頁列按鈕（圖示與 `aidea`）、停靠面板開關、編輯窗格標題是 `aidea`；把臨時窗格改成別的名字再清成空字串，確認標題回到 `aidea`。臨時窗格測完關掉，焦點還給 Kay，截圖刪掉
+- [x] 5.1 `herdr-app do aidea.structure` 等指令有反應；截圖確認分頁列按鈕（圖示與 `aidea`）、停靠面板開關、編輯窗格標題是 `aidea`；把臨時窗格改成別的名字再清成空字串，確認標題回到 `aidea`。臨時窗格測完關掉，焦點還給 Kay，截圖刪掉
 - [ ] 5.2 交給 Kay 手動確認：⇧⌘E 分割出的窗格標題從一開始就是 `aidea`、沒有閃；⌥⌘E 與按鈕開關面板；⇧⌘O、⌘O、⇧⌘F、⌘E 四個搜尋彈窗；編輯器裡 ⌘S、⌘B、⌘F、⌘W 各一次；終端機裡 ⌘ 點檔案路徑會開在編輯器；命令面板找得到 `aidea:` 開頭的五條；各專案的分頁清單是空的
 - [ ] 5.3 依 Kay 回報的結果修正，把 `docs/spec.md` 裡確認過的條目改成〔已驗證〕
 
