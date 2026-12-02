@@ -1,4 +1,4 @@
-# ide-panel-toggle Specification
+# aidea-panel-toggle Specification
 
 ## Purpose
 編輯器的停靠面板形式：分頁列的 `aidea` 按鈕與切換面板的全域鍵、停靠在 layout 右側並跟著目前專案切換的編輯器面板、開檔要求優先送到面板，以及把它們加進 layout 的方式。逐條的行為與驗證狀態另見 `docs/spec.md` 的 DK 章。

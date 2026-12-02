@@ -1,7 +1,7 @@
 # aidea-identity Specification
 
 ## Purpose
-TBD - created by archiving change rename-to-aidea. Update Purpose after archive.
+編輯器 mod 的識別碼：資料夾、指令、按鍵區段、layout 節點與狀態的鍵一律用 `aidea`；從舊名稱 `ide` 升級時，安裝腳本清掉舊的資料夾與按鍵區段，已存的狀態不搬移。
 ## Requirements
 ### Requirement: 識別碼一律是 aidea
 編輯器的主 mod SHALL 位於 `mods/aidea/`，四個搜尋小 mod SHALL 位於 `mods/aidea-files/`、`mods/aidea-symbols/`、`mods/aidea-text/`、`mods/aidea-recent/`。編輯器的指令 SHALL 以 `aidea.` 開頭，按鍵區段 SHALL 是 `mod:aidea`，shared 狀態與 localStorage 的鍵 SHALL 以 `aidea.` 開頭，命令面板的項目 SHALL 以 `aidea:` 開頭。本 repo 的 `mods/`、`keys.json`、`scripts/`、`tests/` 裡 SHALL NOT 留有以 `ide` 為名的 mod、指令、按鍵區段或狀態鍵。

@@ -1,7 +1,7 @@
 # editor-naming Specification
 
 ## Purpose
-編輯器在畫面上顯示的名稱：編輯窗格的標題，以及開檔時新開分頁的名稱。逐條的行為與驗證狀態另見 `docs/spec.md` 的 PN-09、PN-12 到 PN-14。
+編輯器在畫面上顯示的名稱：編輯窗格的標題，以及開檔時新開分頁的名稱。逐條的行為與驗證狀態另見 `docs/spec.md` 的 PN-09、PN-12。
 ## Requirements
 ### Requirement: 編輯窗格的標題
 沒有 `role` 的編輯窗格還沒有名字時，窗格標題 SHALL 從它出現的那一刻起就顯示 `aidea`，中間不出現別的名稱；有沒有專案根目錄都一樣。這個標題來自 mod 的資料夾名稱，編輯器 SHALL NOT 為了標題去替任何窗格命名，也 SHALL NOT 改動使用者替窗格取的名字。
