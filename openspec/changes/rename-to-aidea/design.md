@@ -145,8 +145,10 @@
 
 ## Open Questions
 
-- 改名當下 Herdr 對「layout 指向不存在的 mod」的反應沒有實測過（預期是該區塊顯示錯誤、`status` 列出錯誤）。若反應比預期嚴重（例如整個 layout 載入失敗），改成先改 layout 再安裝。
-- `herdr-app` 有沒有辦法列出所有 mod 是 `ide` 的窗格，實作時查 `herdr-app commands`；有的話就由程式先列給 Kay，而不是請 Kay 自己找。
+- 切換時先安裝再改 layout，兩步連著做，過程中 `herdr-app status` 沒有回報錯誤。Herdr 對「layout 指向不存在的 mod」停留較久時的反應仍然沒有實測過。
+- `herdr-app` 沒有找到能列出其他分頁裡編輯窗格的指令（`status` 只有目前的畫面），切換前是請 Kay 自己關。
+- 切換時 Herdr 自己重寫了 `herdr-skillshare.json`，欄位順序與備份不同；排序後比對，內容只差 D5 列的那幾行。
+- 執行計畫把 `tests/install.test.sh` 分在兩個 Task 修改（安裝腳本的新行為、改名的字串替換），因為 Migration Plan 要求安裝腳本能單獨提交。
 - 外部審查 2026-12-02：審查者甲 1 條（P2），審查者乙 6 條（Important 4、Minor 2），其中 1 條兩邊重複。逐條對照程式與 Herdr 的說明後都成立，已修：
   - 清理資料夾的候選原本是「這次有刪到檔案的資料夾」，中斷後重跑會漏掉 → 改成從安裝紀錄推出來。
   - 原本寫「刪完檔案之後再判斷」，但 `--dry-run` 在動手之前就結束 → 改成印清單之前判斷；檢查含隱藏檔；不遞迴刪除。
