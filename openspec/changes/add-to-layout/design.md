@@ -84,14 +84,13 @@ Herdr 的規則（`~/.config/herdr-app/AGENTS.md`）：
 3. `!plan.changed`：通知「已經加過」；`!plan.complete`（缺按鈕又沒地方放）時用另一段文字說明沒有按鈕。結束。
 4. 寫入 `plan.tree`，用短間隔重讀，最多約 1 秒。每次重讀都要兩件事同時成立才算成功：`shared("layout")` 仍然是 `target`，而且 `landed(layout(), plan.added)` 為真。不能只看 `aidea-panel` 在不在（只補按鈕或連結時面板本來就在），也不能重新跑 `planSetup` 看 `changed`（見 D1）。
    任何一次重讀發現 `shared("layout")` 不是 `target`：使用者在等待期間切走了。立刻停止，不再寫入、不複製，通知「layout 換了」。
-5. 驗證不過而且目前的 layout 是內建的：`copy = pickCloneName(target, layouts())`，複製成 `copy`。等到 `shared("layout")` 變成 `copy` 之後，把 `target` 換成 `copy`，對 `copy` 的樹重新 `planSetup`，再做第 4 步。等不到（變成別的名稱，或逾時仍是原本的）就停止並通知失敗。
-6. 仍然不過，或個人 layout 驗證不過：通知寫入失敗。個人 layout 寫入失敗不複製，免得每次失敗都多出一個 layout。
+5. 個人 layout 驗證不過：通知寫入失敗，不複製，免得每次失敗都多出一個 layout。
 
-第 5 步有三件事要靠任務第 1 組的實測決定做法：
+**內建 layout 在第 4 步之前就分流。** 實測（見 Open Questions）：`layout()` 沒有能分辨內建 layout 的欄位，而對內建 layout 試寫會跳出 Herdr 自己的錯誤通知（`layout.set failed`），所以不能用試寫當訊號。改用名稱：Herdr 的說明文件列出它內建的是 `main`、`terminals`、`win98`，`setup.js` 匯出 `SHIPPED = ["main", "terminals", "win98"]`。
 
-- **怎麼知道是內建 layout**。先找明確的訊號（`layout()` 或其他函式回傳的欄位），找得到就在第 4 步之前判斷，內建的直接走複製，不先試寫。找不到才用「試寫不生效」當訊號，這時要確認試寫不會跳錯誤通知。
-- **`layout.clone` 切換 layout 之後，這個 overlay 還在不在**。說明文件只寫了切換 layout 會關掉 `window` 類的 overlay，`popup` 沒有寫。
-- overlay 活不過切換的話改用這個做法：不用 `layout.clone`，直接把 `plan.tree` 寫成新的 layout 檔，通知之後再 `layout.switch` 過去，所有工作都在切換之前做完。代價是複製出來的 layout 不帶原本的點擊狀態（面板寬度之類）。
+`target` 在 `SHIPPED` 裡時，第 2、3 步照做（沒有地方放面板就不複製），然後：`copy = pickCloneName(target, layouts())`，`layout.clone { name: target, as: copy }`，等到 `shared("layout")` 變成 `copy`（實測約 0.1 秒，最多等 1 秒），把 `target` 換成 `copy`，對 `layout()` 重新 `planSetup`，再做第 4 步。等不到就停止並通知失敗。實測確認 `popup` overlay 的非同步工作會跨過這次切換繼續執行，所以不需要「直接寫新 layout 檔」的備案。
+
+Herdr 之後若新增內建 layout 而這份名單沒跟上：那個 layout 會走個人 layout 的路，寫入被拒，使用者看到 Herdr 的錯誤通知（內容就是「請先複製」）加上我們的寫入失敗通知。不會弄壞東西。
 
 ### D5：通知的內容
 
@@ -124,10 +123,14 @@ Herdr 的規則（`~/.config/herdr-app/AGENTS.md`）：
 
 ## Open Questions
 
-- `layout()` 回傳的是不是可以直接送回 `layout.set` 的整棵樹（含根節點的欄位）。
-- 有沒有明確的訊號能分辨內建 layout；沒有的話，對內建 layout 試寫會不會跳錯誤通知。
-- `popup` overlay 的非同步工作能不能跨過 `layout.clone` 的 layout 切換繼續執行。
-- `layout.set` 套用要等多久。
+- 實測 2026-12-02（臨時 mod，測完已刪，Kay 的 layout 檔沒有變動）：
+  - `layout()` 回傳整個根節點，含視窗層級的欄位，改過之後可以原樣送給 `layout.set { layout }`。
+  - `run()` 回傳 `null`，失敗也不丟例外；同一拍讀不到結果。`layout.set` 約 50ms 後讀得到，`layout.clone` 約 100ms 後 `shared("layout")` 變成新名稱。
+  - `popup` overlay 的 `cx.spawn` 跨過 `layout.clone` 的 layout 切換後繼續執行，之後的 `layout.set`、`notify`、`layout.switch` 都有作用。
+  - 複製出來的 layout 根節點有 `cloned_from`；內建的 `main` 沒有任何可分辨的欄位，第三方的 `pixel-hq` 也沒有 `cloned_from`，所以沒有明確的訊號。
+  - 在 mod 裡對內建 layout 送結構修改：沒有生效，Herdr 自己跳出錯誤通知 `layout.set failed`。從指令列送則是回傳錯誤、不跳通知。
+  - 複製剛完成後有一小段時間 `layouts()` 不含新的 layout（檔案其實在）。`pickCloneName` 只在複製之前用它，不受影響。
+  - 包一層 `row` 的實際樣子沒有在這一組看，留到 5.2 用真正的實作看。
 - 外部審查第二輪 2026-12-02：1 條（P2），成立，已修：寫入後用「重新規劃沒有變動」當成功的判斷，使用者在等待期間切到沒有工作區的 layout 時會誤報成功 → 記下目標 layout 的名稱與這次要加的項目，驗證改成「還在目標 layout 而且那些項目都在」（`landed`），切走就停止。
 - 外部審查 2026-12-02：審查者甲 3 條（P2），審查者乙 6 條（Critical 3、Important 2、Minor 1），重複的合併後逐條對照 `herdr.d.ts`、Herdr 的 `AGENTS.md` 與五個 layout 檔，都成立，已修：
   - 找不到工作區時 `changed` 也是假，會被誤報成「已經加過」→ D4 先判斷 `missing.panel`；`planSetup` 多回傳 `complete`，「已經加過但沒有按鈕」有自己的通知。

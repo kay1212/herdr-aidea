@@ -1,12 +1,12 @@
 ## 1. 實測 Herdr 的行為（要先問 Kay，會暫時切換 layout）
 
-- [ ] 1.1 用一個臨時 mod 或 `herdr-app` 指令確認：`layout()` 回傳的形狀與能不能原樣送回 `layout.set`；在複製出來的個人 layout 上加一個節點是否生效、要等多久才讀得到；有沒有明確的訊號能分辨內建 layout；對內建 layout 送結構修改時的表現，會不會跳錯誤通知；`layout.clone` 的 `as` 與重名時的表現；`popup` overlay 在 `cx.spawn` 裡跨過 `layout.clone` 之後還能不能繼續執行 `layout.set` 與 `notify`；把包一層 `row` 的結果在 `main` 與 `terminals` 的複製品上實際看一次
-- [ ] 1.2 測完切回 Kay 原本的 layout，刪掉複製出來的 layout 檔與臨時 mod，確認 `herdr-app status` 沒有錯誤
-- [ ] 1.3 把結果寫進 design 的 Open Questions，並依結果定下 D4 第 5 步的做法；D2 到 D5 與實測不符就修改並給 Kay 看過再往下
+- [x] 1.1 用一個臨時 mod 或 `herdr-app` 指令確認：`layout()` 回傳的形狀與能不能原樣送回 `layout.set`；在複製出來的個人 layout 上加一個節點是否生效、要等多久才讀得到；有沒有明確的訊號能分辨內建 layout；對內建 layout 送結構修改時的表現，會不會跳錯誤通知；`layout.clone` 的 `as` 與重名時的表現；`popup` overlay 在 `cx.spawn` 裡跨過 `layout.clone` 之後還能不能繼續執行 `layout.set` 與 `notify`；把包一層 `row` 的結果在 `main` 與 `terminals` 的複製品上實際看一次
+- [x] 1.2 測完切回 Kay 原本的 layout，刪掉複製出來的 layout 檔與臨時 mod，確認 `herdr-app status` 沒有錯誤
+- [x] 1.3 把結果寫進 design 的 Open Questions，並依結果定下 D4 第 5 步的做法；D2 到 D5 與實測不符就修改並給 Kay 看過再往下
 
 ## 2. 判斷邏輯
 
-- [ ] 2.1 `tests/setup.test.mjs` 先寫失敗的測試：兩個定位點的上一層是 `row`；上一層是 `column`（包一層、搬尺寸欄位、沿用 `gap`、按鈕外層 `resizable: false`、包裝用的 id 已存在時加數字）；上一層是 `stack`（不加，`active` 不變）；定位點是根節點；沒有 `tabs`；沒有工作區（三項都不加）；三項都已存在；只缺其中一項；已有面板與連結、沒有按鈕也沒有 `tabs`（`changed` 假、`complete` 假）；`link_handlers` 不存在、已有別的項目、已有 `aidea`；輸入的樹不被改動；`landed`：三項各自在與不在、`added` 為假的項目不檢查、樹裡完全沒有 aidea 而 `added` 有真值時為假（對應切到別的 layout 的情況）；`pickCloneName` 沒重名、重名一次、重名多次
+- [ ] 2.1 `tests/setup.test.mjs` 先寫失敗的測試：兩個定位點的上一層是 `row`；上一層是 `column`（包一層、搬尺寸欄位、沿用 `gap`、按鈕外層 `resizable: false`、包裝用的 id 已存在時加數字）；上一層是 `stack`（不加，`active` 不變）；定位點是根節點；沒有 `tabs`；沒有工作區（三項都不加）；三項都已存在；只缺其中一項；已有面板與連結、沒有按鈕也沒有 `tabs`（`changed` 假、`complete` 假）；`link_handlers` 不存在、已有別的項目、已有 `aidea`；輸入的樹不被改動；`landed`：三項各自在與不在、`added` 為假的項目不檢查、樹裡完全沒有 aidea 而 `added` 有真值時為假（對應切到別的 layout 的情況）；`pickCloneName` 沒重名、重名一次、重名多次；`SHIPPED` 是 `main`、`terminals`、`win98`
 - [ ] 2.2 `mods/aidea/setup.js` 的 `planSetup(tree)`、`landed(tree, added)`、`pickCloneName(name, existing)`，2.1 全過
 
 ## 3. 接上 Herdr
@@ -24,6 +24,6 @@
 ## 5. 安裝與確認
 
 - [ ] 5.1 新檔案先 `git add`，`scripts/install.sh --dry-run` 確認清單；問過 Kay 後安裝；`herdr-app check` 六個 mod、`status` 沒有錯誤
-- [ ] 5.2 在複製出來的 layout 上實測：個人 layout（複製 `pixel-hq`）、內建 layout（`main`、`terminals`）、沒有分頁列的 `win98`、已經加過的 `herdr-skillshare`；另外做一次「執行後立刻切換 layout」，確認沒有誤報成功、切過去的 layout 沒被改。每個都截圖確認，測完切回原本的 layout 並刪掉測試用的 layout 檔
+- [ ] 5.2 在複製出來的 layout 上實測：個人 layout（複製 `pixel-hq`）、內建 layout（`main`、`terminals`，同時看包一層 `row` 之後的版面）、沒有分頁列的 `win98`、已經加過的 `herdr-skillshare`；另外做一次「執行後立刻切換 layout」，確認沒有誤報成功、切過去的 layout 沒被改。每個都截圖確認，測完切回原本的 layout 並刪掉測試用的 layout 檔
 - [ ] 5.3 交給 Kay 手動確認：命令面板找得到這一條；在一個沒加過的 layout 執行後按鈕與 ⌥⌘E 可用
 - [ ] 5.4 依結果把 `docs/spec.md` 的條目改成〔已驗證〕
