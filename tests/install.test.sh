@@ -200,7 +200,7 @@ no_sections() {
   new_home home '{}'
   run
   check "exit 0" code_is 0
-  check "5 global keys" key_is '.global | length' 5
+  check "6 global keys" key_is '.global | length' 6
   check "24 mod:ide keys" key_is '."mod:ide" | length' 24
 }
 

@@ -12,8 +12,8 @@
 
 ## 3. 按鍵
 
-- [ ] 3.1 根目錄 `keys.json` 的 `global` 加上 `"cmd-alt-e": "layout.toggle:ide-panel"`
-- [ ] 3.2 `tests/install.test.sh` 裡數 `global` 鍵數的檢查由 5 改成 6，`bash tests/install.test.sh` 通過
+- [x] 3.1 根目錄 `keys.json` 的 `global` 加上 `"cmd-alt-e": "layout.toggle:ide-panel"`
+- [x] 3.2 `tests/install.test.sh` 裡數 `global` 鍵數的檢查由 5 改成 6，`bash tests/install.test.sh` 通過
 
 ## 4. 文件
 

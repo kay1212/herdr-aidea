@@ -10,7 +10,8 @@
         "direction": "right",
         "mod": "ide"
       }
-    }
+    },
+    "cmd-alt-e": "layout.toggle:ide-panel"
   },
   "mod:ide": {
     "cmd-s": "ide.save",
