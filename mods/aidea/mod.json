@@ -1,6 +1,6 @@
 {
   "place": "none",
-  "title": "IDE",
+  "title": "aidea",
   "focusable": true,
   "link_handlers": [
     {
@@ -10,43 +10,43 @@
   ],
   "palette": [
     {
-      "title": "IDE: Open Editor Beside (split right)",
+      "title": "aidea: Open Editor Beside (split right)",
       "command": "pane.split",
       "args": {
         "direction": "right",
-        "mod": "ide"
+        "mod": "aidea"
       },
       "words": "editor split right side"
     },
     {
-      "title": "IDE: Go to File…",
+      "title": "aidea: Go to File…",
       "command": "mod.open",
       "args": {
-        "name": "ide-files"
+        "name": "aidea-files"
       },
       "words": "open file search editor"
     },
     {
-      "title": "IDE: Go to Symbol…",
+      "title": "aidea: Go to Symbol…",
       "command": "mod.open",
       "args": {
-        "name": "ide-symbols"
+        "name": "aidea-symbols"
       },
       "words": "class function method search editor"
     },
     {
-      "title": "IDE: Find in Files…",
+      "title": "aidea: Find in Files…",
       "command": "mod.open",
       "args": {
-        "name": "ide-text"
+        "name": "aidea-text"
       },
       "words": "grep search text editor"
     },
     {
-      "title": "IDE: Recent Files…",
+      "title": "aidea: Recent Files…",
       "command": "mod.open",
       "args": {
-        "name": "ide-recent"
+        "name": "aidea-recent"
       },
       "words": "recent editor"
     }

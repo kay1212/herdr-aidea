@@ -7,12 +7,12 @@
 
 ## 2. 改名
 
-- [ ] 2.1 `git mv` 五個 mod 資料夾與圖檔（`mods/ide` → `mods/aidea`，四個 `ide-*` → `aidea-*`，`open-ide-bright.svg` → `open-aidea.svg`）
-- [ ] 2.2 依 design D1 的對照表替換 `mods/**` 裡的識別碼：`mod.json`（標題、命令面板、`link_handlers` 不含識別碼的部分不動）、指令前綴、`mod: "ide"` 與 `mod === "ide"`、shared 與 localStorage 的鍵、`PANEL_ID`、圖檔路徑、元件 id、按鍵情境、類別名稱、按鍵動作的命名空間（`ide::`）、快取的全域鍵（`herdr.ide.cache.v1`）、註解裡的 `ide` 與 `IDE`
-- [ ] 2.3 移除窗格命名：`dock.js` 的 `PANE_NAME` 與 `namingPlan`、`lib.js` 的 `NAMED_KEY`、`editor.js` 的 `nameTitles()` 與 `tick()` 裡的呼叫、`tests/dock.test.mjs` 對應的測試
-- [ ] 2.4 `keys.json`：區段改成 `mod:aidea`、24 個值改成 `aidea.<指令>`、六個全域鍵的值依對照表改
-- [ ] 2.5 `tests/` 五個檔：匯入路徑、`PANEL_ID` 相關的字串、安裝測試裡的路徑、區段名稱與測試函式名稱（`drift_in_mod_ide_keys`）
-- [ ] 2.6 `node --test tests/dock.test.mjs tests/find.test.mjs tests/click.test.mjs tests/decl.test.mjs` 與 `bash tests/install.test.sh` 全過；design D1 的 grep 在 `mods/`、`keys.json`、`scripts/`、`tests/` 沒有結果；五個新 mod 複製到 repo 外之後 `herdr-app check` 通過
+- [x] 2.1 `git mv` 五個 mod 資料夾與圖檔（`mods/ide` → `mods/aidea`，四個 `ide-*` → `aidea-*`，`open-ide-bright.svg` → `open-aidea.svg`）
+- [x] 2.2 依 design D1 的對照表替換 `mods/**` 裡的識別碼：`mod.json`（標題、命令面板、`link_handlers` 不含識別碼的部分不動）、指令前綴、`mod: "ide"` 與 `mod === "ide"`、shared 與 localStorage 的鍵、`PANEL_ID`、圖檔路徑、元件 id、按鍵情境、類別名稱、按鍵動作的命名空間（`ide::`）、快取的全域鍵（`herdr.ide.cache.v1`）、註解裡的 `ide` 與 `IDE`
+- [x] 2.3 移除窗格命名：`dock.js` 的 `PANE_NAME` 與 `namingPlan`、`lib.js` 的 `NAMED_KEY`、`editor.js` 的 `nameTitles()` 與 `tick()` 裡的呼叫、`tests/dock.test.mjs` 對應的測試
+- [x] 2.4 `keys.json`：區段改成 `mod:aidea`、24 個值改成 `aidea.<指令>`、六個全域鍵的值依對照表改
+- [x] 2.5 `tests/` 五個檔：匯入路徑、`PANEL_ID` 相關的字串、安裝測試裡的路徑、區段名稱與測試函式名稱（`drift_in_mod_ide_keys`）
+- [x] 2.6 `node --test tests/dock.test.mjs tests/find.test.mjs tests/click.test.mjs tests/decl.test.mjs` 與 `bash tests/install.test.sh` 全過；design D1 的 grep 在 `mods/`、`keys.json`、`scripts/`、`tests/` 沒有結果；五個新 mod 複製到 repo 外之後 `herdr-app check` 通過
 
 ## 3. 文件
 

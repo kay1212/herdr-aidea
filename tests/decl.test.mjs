@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { declarationPattern } from "../mods/ide/decl.js";
+import { declarationPattern } from "../mods/aidea/decl.js";
 
 const finds = (name, line) => new RegExp(declarationPattern(name), "m").test(line);
 

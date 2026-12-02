@@ -2,24 +2,23 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   PANEL_ID, MAX_WORKSPACES, REQUEST_TTL, findNode, panelState, nextContext, touch, pickEviction, requestFor,
-  PANE_NAME, namingPlan,
-} from "../mods/ide/dock.js";
+} from "../mods/aidea/dock.js";
 
 const tree = {
   id: "root", children: [
-    { id: "tabs-row", children: [{ id: "tabs" }, { id: "ide-toggle" }] },
-    { id: "work-body", children: [{ id: "main" }, { id: PANEL_ID, hidden: true, children: [{ id: "ide" }] }] },
+    { id: "tabs-row", children: [{ id: "tabs" }, { id: "aidea-toggle" }] },
+    { id: "work-body", children: [{ id: "main" }, { id: PANEL_ID, hidden: true, children: [{ id: "aidea" }] }] },
   ],
 };
 
 test("findNode finds a nested node by id", () => {
-  assert.equal(findNode(tree, "ide").id, "ide");
+  assert.equal(findNode(tree, "aidea").id, "aidea");
 });
 
 test("findNode returns null for a missing id or a non-tree", () => {
   assert.equal(findNode(tree, "nope"), null);
-  assert.equal(findNode(null, "ide"), null);
-  assert.equal(findNode("text", "ide"), null);
+  assert.equal(findNode(null, "aidea"), null);
+  assert.equal(findNode("text", "aidea"), null);
 });
 
 test("panelState reads hidden, shown and missing", () => {
@@ -118,42 +117,4 @@ test("requestFor: handled, expired and missing requests are ignored", () => {
   assert.equal(requestFor(req, { role: "dock", root: null, seen: null, now: 1000 + REQUEST_TTL }), false);
   assert.equal(requestFor(null, { role: "dock", root: null, seen: null, now: 1500 }), false);
   assert.equal(REQUEST_TTL, 20000);
-});
-
-const ide = (pane, name = null) => ({ pane, mod: "ide", name });
-
-test("PANE_NAME 是 aidea", () => assert.equal(PANE_NAME, "aidea"));
-
-test("namingPlan: 沒有名字的新編輯窗格要命名", () => {
-  assert.deepEqual(namingPlan([ide("p1")], []), { rename: ["p1"], decided: ["p1"], changed: true });
-});
-
-test("namingPlan: 出現時已經有名字的不命名，但記成判斷過", () => {
-  assert.deepEqual(namingPlan([ide("p1", "custom"), ide("p2", "aidea")], []), { rename: [], decided: ["p1", "p2"], changed: true });
-});
-
-test("namingPlan: 判斷過的窗格名字被清掉也不再命名", () => {
-  assert.deepEqual(namingPlan([ide("p1"), ide("p2")], ["p1", "p2"]), { rename: [], decided: ["p1", "p2"], changed: false });
-});
-
-test("namingPlan: 空字串與 undefined 當成沒有名字", () => {
-  assert.deepEqual(namingPlan([ide("p1", ""), { pane: "p2", mod: "ide" }], []).rename, ["p1", "p2"]);
-});
-
-test("namingPlan: 只看 ide 窗格", () => {
-  const panes = [{ pane: "t1", terminal: "t1", name: null }, { pane: "m1", mod: "files", name: null }, ide("p1")];
-  assert.deepEqual(namingPlan(panes, []), { rename: ["p1"], decided: ["p1"], changed: true });
-});
-
-test("namingPlan: 關掉的窗格從 decided 去掉", () => {
-  assert.deepEqual(namingPlan([ide("p2", "aidea")], ["p1", "p2"]), { rename: [], decided: ["p2"], changed: true });
-});
-
-test("namingPlan: 沒有任何 ide 窗格、紀錄也是空的時不算改變", () => {
-  assert.deepEqual(namingPlan([], []), { rename: [], decided: [], changed: false });
-});
-
-test("namingPlan: 參數缺漏時當成空的", () => {
-  assert.deepEqual(namingPlan(undefined, undefined), { rename: [], decided: [], changed: false });
-  assert.deepEqual(namingPlan([ide("p1")], null), { rename: ["p1"], decided: ["p1"], changed: true });
 });

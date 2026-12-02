@@ -11,13 +11,13 @@ export class ToggleView {
     const t = theme(), state = panelState(layout());
     const on = state === "shown", missing = state === "missing";
     return h_flex().size_full().pr(6).items_center().justify_end().bg(t.chrome).border_b(1).border_color(t.border)
-      .child(h_flex().id("ide-toggle-button").h(26).px(8).gap(5).flex_none().items_center().rounded(6).text_size(12)
+      .child(h_flex().id("aidea-toggle-button").h(26).px(8).gap(5).flex_none().items_center().rounded(6).text_size(12)
         .bg(on ? t.selected : t.chrome).text_color(on ? t.foreground : missing ? t.dim : t.muted)
         .when(missing, (el) => el.opacity(0.5))
         .when(!missing, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)))
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click(() => { if (!missing) run("layout.toggle", { id: PANEL_ID }); })
-        .child(image("mods/ide/open-ide-bright.svg").w(16).h(16).flex_none())
+        .child(image("mods/aidea/open-aidea.svg").w(16).h(16).flex_none())
         .child("aidea"));
   }
 }

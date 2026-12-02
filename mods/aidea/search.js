@@ -36,7 +36,7 @@ export class SearchView {
         const f = focused();
         const pane = f?.pane ? panes().find((x) => x.pane === f.pane) : null;
         const cwd = pane?.cwd ?? f?.cwd ?? null;
-        this.root = (pane?.mod === "ide" ? L.rootOfPane(pane.pane) : null) ?? (cwd && (await L.gitRoot(cwd))) ?? cwd;
+        this.root = (pane?.mod === "aidea" ? L.rootOfPane(pane.pane) : null) ?? (cwd && (await L.gitRoot(cwd))) ?? cwd;
       }
       await this.query(this.seq);
       cx.notify();
@@ -171,7 +171,7 @@ export class SearchView {
         : (this.mode === "text" || this.mode === "symbols") && q.length < 2 ? `${mode.hint} · at least 2 characters`
           : "Nothing found";
 
-    return v_flex().id("ide-search").track_focus(this.handle).size_full().min_h(0).overflow_hidden().rounded(10).border_1().border_color(t.border)
+    return v_flex().id("aidea-search").track_focus(this.handle).size_full().min_h(0).overflow_hidden().rounded(10).border_1().border_color(t.border)
       .bg(t.popover).text_color(t.foreground).text_size(12)
       .on_key_down((e, cx) => {
         const k = e.keystroke;
@@ -188,7 +188,7 @@ export class SearchView {
         cx.notify();
       })
       .child(h_flex().h(34).flex_none().px(8).gap(2).items_center().border_b(1).border_color(t.border).bg(t.chrome)
-        .children(MODES.map((m) => div().id(`ide-mode-${m.id}`).px(10).h(24).rounded(5).cursor_pointer().text_size(12)
+        .children(MODES.map((m) => div().id(`aidea-mode-${m.id}`).px(10).h(24).rounded(5).cursor_pointer().text_size(12)
           .text_color(m.id === this.mode ? t.foreground : t.muted).when(m.id === this.mode, (el) => el.bg(t.selected).font_semibold())
           .hover((s) => s.bg(t.hover))
           .on_click((_e, cx) => { this.setMode(m.id, cx); cx.notify(); })
@@ -198,11 +198,11 @@ export class SearchView {
       .child(h_flex().h(38).flex_none().px(12).gap(8).items_center().border_b(1).border_color(t.border)
         .child(Input.new(this.input).flex_1().h_full().text_size(13.5).text_color(t.foreground))
         .when(this.mode === "text", (el) => el
-          .child(this.toggle(t, "ide-opt-case", "Aa", "caseSensitive"))
-          .child(this.toggle(t, "ide-opt-word", "W", "word"))
-          .child(this.toggle(t, "ide-opt-regex", ".*", "regex")))
+          .child(this.toggle(t, "aidea-opt-case", "Aa", "caseSensitive"))
+          .child(this.toggle(t, "aidea-opt-word", "W", "word"))
+          .child(this.toggle(t, "aidea-opt-regex", ".*", "regex")))
         .child(div().flex_none().text_size(11).text_color(t.dim).child(this.results.length ? `${this.at + 1}/${this.results.length}${this.results.length >= 300 ? "+" : ""}` : "")))
-      .child(v_flex().id("ide-results").flex_1().min_h(0).overflow_hidden().font_family(mono)
+      .child(v_flex().id("aidea-results").flex_1().min_h(0).overflow_hidden().font_family(mono)
         .on_size_change((size, cx) => { this.listHeight = size.height / (settings().zoom ?? 1); cx.notify(); })
         .on_scroll_wheel((e, cx) => {
           this.wheel -= e.delta.y;
@@ -216,7 +216,7 @@ export class SearchView {
         .when(!shown.length, (el) => el.child(div().p(14).text_color(t.dim).child(empty)))
         .children(shown.map((r, i) => {
           const index = this.top + i;
-          return h_flex().id(`ide-r-${index}`).h(ROW).flex_none().px(12).gap(10).items_center().cursor_pointer()
+          return h_flex().id(`aidea-r-${index}`).h(ROW).flex_none().px(12).gap(10).items_center().cursor_pointer()
             .when(index === this.at, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
             .on_click((_e, cx) => this.pick(cx, index))
             .when(Boolean(r.kind), (el) => el.child(div().w(64).flex_none().text_size(10.5).text_color(KIND_COLOR[r.kind] ?? t.dim).child(r.kind)))

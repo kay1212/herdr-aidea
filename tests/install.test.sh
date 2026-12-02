@@ -56,7 +56,7 @@ all_files_installed() {
   for f in "${FILES[@]}"; do cmp -s "$ROOT/$f" "$home/$f" || return 1; done
 }
 repo_keys_merged() {
-  [ "$(jq -S -c '."mod:ide"' "$home/keys.json")" = "$(jq -S -c '."mod:ide"' "$ROOT/keys.json")" ] || return 1
+  [ "$(jq -S -c '."mod:aidea"' "$home/keys.json")" = "$(jq -S -c '."mod:aidea"' "$ROOT/keys.json")" ] || return 1
   jq -e --slurpfile r "$ROOT/keys.json" '. as $h | $r[0].global | to_entries | all(.value == $h.global[.key])' "$home/keys.json" > /dev/null
 }
 
@@ -82,7 +82,7 @@ fresh_install() {
   check "repo keys merged" repo_keys_merged
   check "cmd-q kept" key_is '.global."cmd-q"' '"app.quit"'
   check "cmd-w kept" key_is '.global."cmd-w"' '"tab.close"'
-  check "24 mod:ide keys" key_is '."mod:ide" | length' 24
+  check "24 mod:aidea keys" key_is '."mod:aidea" | length' 24
   check "terminal section kept" key_is '.terminal' '{"cmd-f":"terminal.search"}'
   check "backup written" exists "$home/keys.json.bak"
 }
@@ -97,15 +97,15 @@ second_run_writes_nothing() {
 
 keeps_app_written_files() {
   new_home
-  mkdir -p "$home/mods/ide"
-  echo "types" > "$home/mods/ide/gpui-kit.d.ts"
-  echo "cfg" > "$home/mods/ide/jsconfig.json"
-  cp "$home/mods/ide/gpui-kit.d.ts" "$TMP/dts"
-  cp "$home/mods/ide/jsconfig.json" "$TMP/jsc"
+  mkdir -p "$home/mods/aidea"
+  echo "types" > "$home/mods/aidea/gpui-kit.d.ts"
+  echo "cfg" > "$home/mods/aidea/jsconfig.json"
+  cp "$home/mods/aidea/gpui-kit.d.ts" "$TMP/dts"
+  cp "$home/mods/aidea/jsconfig.json" "$TMP/jsc"
   run
   check "exit 0" code_is 0
-  check "d.ts untouched" same "$TMP/dts" "$home/mods/ide/gpui-kit.d.ts"
-  check "jsconfig untouched" same "$TMP/jsc" "$home/mods/ide/jsconfig.json"
+  check "d.ts untouched" same "$TMP/dts" "$home/mods/aidea/gpui-kit.d.ts"
+  check "jsconfig untouched" same "$TMP/jsc" "$home/mods/aidea/jsconfig.json"
 }
 
 first_run_identical_home() {
@@ -115,7 +115,7 @@ first_run_identical_home() {
     mkdir -p "$home/$(dirname "$f")"
     cp "$ROOT/$f" "$home/$f"
   done
-  jq --slurpfile r "$ROOT/keys.json" '.global += $r[0].global | ."mod:ide" = $r[0]."mod:ide"' "$home/keys.json" > "$TMP/k" && mv "$TMP/k" "$home/keys.json"
+  jq --slurpfile r "$ROOT/keys.json" '.global += $r[0].global | ."mod:aidea" = $r[0]."mod:aidea"' "$home/keys.json" > "$TMP/k" && mv "$TMP/k" "$home/keys.json"
   run
   check "exit 0" code_is 0
   check "no write lines" no_writes
@@ -124,32 +124,32 @@ first_run_identical_home() {
 drift_in_mod_file() {
   new_home
   run
-  echo "// edited in herdr" >> "$home/mods/ide/lib.js"
-  cp "$home/mods/ide/lib.js" "$TMP/edited"
+  echo "// edited in herdr" >> "$home/mods/aidea/lib.js"
+  cp "$home/mods/aidea/lib.js" "$TMP/edited"
   run
   check "exit 2" code_is 2
-  check "reports drift" err_has '^drift.*mods/ide/lib.js'
-  check "edited file kept" same "$TMP/edited" "$home/mods/ide/lib.js"
+  check "reports drift" err_has '^drift.*mods/aidea/lib.js'
+  check "edited file kept" same "$TMP/edited" "$home/mods/aidea/lib.js"
 }
 
 drift_first_run() {
   new_home
-  mkdir -p "$home/mods/ide"
-  echo "something else" > "$home/mods/ide/lib.js"
+  mkdir -p "$home/mods/aidea"
+  echo "something else" > "$home/mods/aidea/lib.js"
   run
   check "exit 2" code_is 2
-  check "reports drift" err_has '^drift.*mods/ide/lib.js'
-  check "nothing else installed" missing "$home/mods/ide/editor.js"
+  check "reports drift" err_has '^drift.*mods/aidea/lib.js'
+  check "nothing else installed" missing "$home/mods/aidea/editor.js"
 }
 
-drift_in_mod_ide_keys() {
+drift_in_mod_section_keys() {
   new_home
   run
-  jq '."mod:ide"."cmd-s" = "ide.close"' "$home/keys.json" > "$TMP/k" && mv "$TMP/k" "$home/keys.json"
+  jq '."mod:aidea"."cmd-s" = "aidea.close"' "$home/keys.json" > "$TMP/k" && mv "$TMP/k" "$home/keys.json"
   run
   check "exit 2" code_is 2
-  check "reports drift" err_has '^drift.*mod:ide'
-  check "edited key kept" key_is '."mod:ide"."cmd-s"' '"ide.close"'
+  check "reports drift" err_has '^drift.*mod:aidea'
+  check "edited key kept" key_is '."mod:aidea"."cmd-s"' '"aidea.close"'
 }
 
 global_key_conflict() {
@@ -157,17 +157,17 @@ global_key_conflict() {
   run
   check "exit 2" code_is 2
   check "reports conflict" err_has '^conflict.*cmd-o'
-  check "no mod files written" missing "$home/mods/ide"
+  check "no mod files written" missing "$home/mods/aidea"
   check "key kept" key_is '.global."cmd-o"' '"other.thing"'
 }
 
 force_overwrites() {
   new_home
   run
-  echo "// edited in herdr" >> "$home/mods/ide/lib.js"
+  echo "// edited in herdr" >> "$home/mods/aidea/lib.js"
   run --force
   check "exit 0" code_is 0
-  check "file restored" same "$ROOT/mods/ide/lib.js" "$home/mods/ide/lib.js"
+  check "file restored" same "$ROOT/mods/aidea/lib.js" "$home/mods/aidea/lib.js"
 }
 
 dry_run_changes_nothing() {
@@ -175,7 +175,7 @@ dry_run_changes_nothing() {
   cp "$home/keys.json" "$TMP/before"
   run --dry-run
   check "exit 0" code_is 0
-  check "prints write lines" out_has '^write mods/ide/editor.js'
+  check "prints write lines" out_has '^write mods/aidea/editor.js'
   check "prints keys line" out_has '^keys'
   check "no mods dir" missing "$home/mods"
   check "keys.json untouched" same "$TMP/before" "$home/keys.json"
@@ -202,7 +202,7 @@ no_sections() {
   run
   check "exit 0" code_is 0
   check "6 global keys" key_is '.global | length' 6
-  check "24 mod:ide keys" key_is '."mod:ide" | length' 24
+  check "24 mod:aidea keys" key_is '."mod:aidea" | length' 24
 }
 
 missing_home() {
@@ -215,25 +215,25 @@ missing_home() {
 removes_dropped_file() {
   new_home
   run
-  echo "old" > "$home/mods/ide/old.js"
-  echo "$(shasum -a 256 "$home/mods/ide/old.js" | cut -d' ' -f1)  mods/ide/old.js" >> "$(state_dir "$home")/files.sha256"
+  echo "old" > "$home/mods/aidea/old.js"
+  echo "$(shasum -a 256 "$home/mods/aidea/old.js" | cut -d' ' -f1)  mods/aidea/old.js" >> "$(state_dir "$home")/files.sha256"
   run
   check "exit 0" code_is 0
-  check "prints remove" out_has '^remove mods/ide/old.js'
-  check "file removed" missing "$home/mods/ide/old.js"
-  check "dir with tracked files kept" exists "$home/mods/ide/lib.js"
+  check "prints remove" out_has '^remove mods/aidea/old.js'
+  check "file removed" missing "$home/mods/aidea/old.js"
+  check "dir with tracked files kept" exists "$home/mods/aidea/lib.js"
   check "no rmdir line" out_lacks '^rmdir'
 }
 
 keeps_changed_dropped_file() {
   new_home
   run
-  echo "old but edited" > "$home/mods/ide/old.js"
-  echo "0000000000000000000000000000000000000000000000000000000000000000  mods/ide/old.js" >> "$(state_dir "$home")/files.sha256"
+  echo "old but edited" > "$home/mods/aidea/old.js"
+  echo "0000000000000000000000000000000000000000000000000000000000000000  mods/aidea/old.js" >> "$(state_dir "$home")/files.sha256"
   run
   check "exit 2" code_is 2
-  check "reports drift" err_has '^drift.*mods/ide/old.js'
-  check "file kept" exists "$home/mods/ide/old.js"
+  check "reports drift" err_has '^drift.*mods/aidea/old.js'
+  check "file kept" exists "$home/mods/aidea/old.js"
 }
 
 empty_home_var_refused() {
@@ -253,12 +253,12 @@ missing_tracked_file() {
   local clone="$TMP/clone-$RANDOM"
   git clone -q "$ROOT" "$clone"
   cp "$INSTALL" "$clone/scripts/install.sh"
-  rm "$clone/mods/ide/search.js"
+  rm "$clone/mods/aidea/search.js"
   new_home
   HERDR_APP_HOME="$home" bash "$clone/scripts/install.sh" --no-check > "$TMP/out" 2> "$TMP/err"
   code=$?
   check "exit 1" code_is 1
-  check "names the file" err_has 'mods/ide/search.js'
+  check "names the file" err_has 'mods/aidea/search.js'
   check "nothing installed" missing "$home/mods"
 }
 
@@ -415,7 +415,7 @@ stale_record_removes_dir() {
 }
 
 for name in fresh_install second_run_writes_nothing keeps_app_written_files first_run_identical_home \
-  drift_in_mod_file drift_first_run drift_in_mod_ide_keys global_key_conflict force_overwrites \
+  drift_in_mod_file drift_first_run drift_in_mod_section_keys global_key_conflict force_overwrites \
   dry_run_changes_nothing invalid_keys_json home_with_space no_sections missing_home \
   removes_dropped_file keeps_changed_dropped_file empty_home_var_refused missing_tracked_file \
   drops_section_gone_from_repo drift_in_dropped_section force_drops_edited_section any_section_name \

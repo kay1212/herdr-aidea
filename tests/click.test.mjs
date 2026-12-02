@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { clickTarget, clickedEnd, pressCollapse, atLineStart, DRAG_PX } from "../mods/ide/click.js";
+import { clickTarget, clickedEnd, pressCollapse, atLineStart, DRAG_PX } from "../mods/aidea/click.js";
 
 const cmd = { platform: true, shift: false, alt: false, control: false };
 const shiftCmd = { ...cmd, shift: true };
