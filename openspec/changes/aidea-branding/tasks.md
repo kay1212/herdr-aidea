@@ -5,10 +5,10 @@
 
 ## 2. 窗格標題與分頁名稱
 
-- [ ] 2.1 在 `tests/dock.test.mjs` 先寫 `namingPlan` 的測試，確認先失敗：沒有名字的新 `ide` 窗格進 `rename`；有名字的新窗格不進 `rename` 但進 `decided`；已在 `decided` 裡、名字是 null 的窗格不進 `rename`（「原本叫 `aidea`、後來清掉」與「原本是自訂名稱、後來清掉」各一個案例）；名字是空字串或 undefined 當成沒有名字；不是 `ide` 的窗格與終端機窗格完全忽略；關掉的窗格從 `decided` 去掉；`decided` 沒變時 `changed` 為 false；`panes` 或 `decided` 缺漏時不出錯
-- [ ] 2.2 在 `mods/ide/dock.js` 加上 `PANE_NAME` 與 `namingPlan(panes, decided)`，測試通過
-- [ ] 2.3 `mods/ide/lib.js` 加上 shared 鍵 `ide.named` 的常數；`mods/ide/editor.js` 的 `tick()` 在編輯窗格形式下、`claim()` 之前依 `namingPlan` 執行 `pane.rename`，`changed` 為真才寫回 `ide.named`。停靠面板形式不執行
-- [ ] 2.4 `mods/ide/lib.js` 的新分頁名稱改成 `aidea · <資料夾>`
+- [x] 2.1 在 `tests/dock.test.mjs` 先寫 `namingPlan` 的測試，確認先失敗：沒有名字的新 `ide` 窗格進 `rename`；有名字的新窗格不進 `rename` 但進 `decided`；已在 `decided` 裡、名字是 null 的窗格不進 `rename`（「原本叫 `aidea`、後來清掉」與「原本是自訂名稱、後來清掉」各一個案例）；名字是空字串或 undefined 當成沒有名字；不是 `ide` 的窗格與終端機窗格完全忽略；關掉的窗格從 `decided` 去掉；`decided` 沒變時 `changed` 為 false；`panes` 或 `decided` 缺漏時不出錯
+- [x] 2.2 在 `mods/ide/dock.js` 加上 `PANE_NAME` 與 `namingPlan(panes, decided)`，測試通過
+- [x] 2.3 `mods/ide/lib.js` 加上 shared 鍵 `ide.named` 的常數；`mods/ide/editor.js` 的 `tick()` 在編輯窗格形式下、`claim()` 之前依 `namingPlan` 執行 `pane.rename`，`changed` 為真才寫回 `ide.named`。停靠面板形式不執行
+- [x] 2.4 `mods/ide/lib.js` 的新分頁名稱改成 `aidea · <資料夾>`
 
 ## 3. 按鍵
 

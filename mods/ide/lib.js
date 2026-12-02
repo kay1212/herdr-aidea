@@ -4,6 +4,7 @@ import { declarationPattern } from "./decl.js";
 
 export const OPEN_KEY = "ide.open";
 export const PANES_KEY = "ide.panes";
+export const NAMED_KEY = "ide.named";
 export const RECENT_KEY = "ide.recent";
 
 const LANG = {
@@ -70,7 +71,7 @@ export function openFile(root, file, line, column) {
     run("tab.select", { id: pane.tab });
     run("pane.focus", { pane: pane.pane });
   } else {
-    run("tab.new", { mod: "ide", name: `IDE · ${basename(root)}`, props: { root } });
+    run("tab.new", { mod: "ide", name: `aidea · ${basename(root)}`, props: { root } });
   }
 }
 

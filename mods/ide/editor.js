@@ -5,7 +5,7 @@ import {
   theme, settings, window, checking,
 } from "herdr";
 import * as L from "./lib.js";
-import { PANEL_ID, panelState, nextContext, touch, pickEviction, requestFor } from "./dock.js";
+import { PANEL_ID, PANE_NAME, panelState, nextContext, touch, pickEviction, requestFor, namingPlan } from "./dock.js";
 import { MATCH_LIMIT, PANEL_ROWS, findMatches, matchRows, windowStart, stepIndex, keepsQuery, landingStart, firstFrom } from "./find.js";
 import { clickTarget, pressCollapse, atLineStart } from "./click.js";
 
@@ -121,6 +121,15 @@ export class EditorView {
     if (files.length) this.active = Math.max(0, Math.min(saved.active ?? 0, this.tabs.length - 1));
   }
 
+  // Kept apart from claim(): a pane with no project folder is never claimed, yet its header needs the name too.
+  // Every editor pane gets the same name, so it does not matter which copy does the renaming.
+  nameTitles() {
+    const plan = namingPlan(panes(), shared(L.NAMED_KEY));
+    for (const pane of plan.rename) run("pane.rename", { pane, name: PANE_NAME });
+    // setShared repaints every mod; writing an unchanged list on each tick would do that all day.
+    if (plan.changed) setShared(L.NAMED_KEY, plan.decided);
+  }
+
   // A copy cannot ask which pane it is, so it claims the ide pane nobody else registered.
   claim() {
     if (this.dock || !this.root) return;
@@ -189,7 +198,8 @@ export class EditorView {
   }
 
   tick(cx) {
-    if (this.dock) this.follow(cx); else this.claim();
+    if (this.dock) this.follow(cx);
+    else { this.nameTitles(); this.claim(); }
     let dirty = false;
     if (this.message && Date.now() > this.message.until) { this.message = null; dirty = true; }
     const tab = this.tab;
