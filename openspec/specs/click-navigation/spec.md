@@ -1,7 +1,7 @@
 # click-navigation Specification
 
 ## Purpose
-TBD - created by archiving change click-to-navigate. Update Purpose after archive.
+用滑鼠在程式編輯區觸發跳轉：按著 ⌘ 點擊跳到定義、按著 ⇧⌘ 點擊找引用、哪些點擊不觸發，以及鍵盤的 `definition`、`usages` 指令維持原樣。逐條的行為與驗證狀態另見 `docs/spec.md` 的 DF-14、US-08、CM-49。
 ## Requirements
 ### Requirement: ⌘ 點擊跳到定義
 在程式編輯區按著 ⌘ 用滑鼠左鍵點一下某個識別字，編輯器 SHALL 對那個識別字執行跳到定義，結果與把游標放在該處後執行 `definition` 指令相同。

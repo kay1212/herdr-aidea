@@ -1,7 +1,7 @@
 # find-in-file Specification
 
 ## Purpose
-TBD - created by archiving change find-match-visibility. Update Purpose after archive.
+檔案內尋找時看得到符合處：尋找列下方的符合處面板、它與尋找動作及檔案內容的同步、點擊面板的列、隨尋找列關閉，以及 `findNext`、`findPrev` 把焦點移到程式編輯區。逐條的行為與驗證狀態另見 `docs/spec.md` CM 章的「尋找與取代」與「符合處面板」。
 ## Requirements
 ### Requirement: 符合處面板
 尋找列開著而且搜尋字有符合處時，編輯器下方的結果面板 SHALL 列出目前檔案的符合處，每個符合處一列。每列 SHALL 顯示該符合處所在的行號與該行文字（去掉符合處之前的行首空白），並把符合的那段文字用底色標出。不同列的文字起點 SHALL 對齊，不因行號位數不同而錯開。目前這一個符合處的那一列 SHALL 呈現選取狀態。面板標題 SHALL 包含搜尋字與符合處總數。
