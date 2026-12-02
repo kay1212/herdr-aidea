@@ -41,9 +41,9 @@
 
 ### D2：按鈕文字與區塊寬度
 
-文字改成 `aidea`。按鈕本身是 `flex_none`，寬度跟著內容；外面的區塊固定 70px。算起來放不下：區塊右邊距 6、按鈕左右內距各 8、圖示 16、間距 5，共 43px，12px 的 `aidea` 約 30px 出頭，合計超過 70px。所以預期要放寬，實際數字安裝後截圖決定（取剛好放得下、左邊還留一點空的整數，預期 84px 左右）。
+文字改成 `aidea`。按鈕本身是 `flex_none`，寬度跟著內容；外面的區塊固定 70px。算起來放不下：區塊右邊距 6、按鈕左右內距各 8、圖示 16、間距 5，共 43px，12px 的 `aidea` 約 30px 出頭，合計超過 70px。所以要放寬，定為 84px：`RECIPE.md` 在寫文件時就先改成 84，安裝後再截圖確認。
 
-放寬要改兩處：`RECIPE.md` 的節點，以及 `herdr-skillshare` layout 的 `ide-toggle` 節點。layout 那邊照 `AGENTS.md` 的規矩：先備份到 repo 外、只改這一個數字、改完在 Herdr 的 `AGENTS.local.md` 記一筆。截圖若顯示 70px 其實放得下，就不動。
+放寬要改兩處：`RECIPE.md` 的節點，以及 `herdr-skillshare` layout 的 `ide-toggle` 節點。layout 那邊照 `AGENTS.md` 的規矩：先備份到 repo 外、只改這一個數字、改完在 Herdr 的 `AGENTS.local.md` 記一筆。2026-12-02 安裝後的結果：70px 時圖示與文字看得到；改成 84px 後放大截圖確認圖示、文字與選取底色兩側的圓角都完整。備份在 `~/herdr-layout-backups/`。
 
 ### D3：窗格標題用 `pane.rename`，每個窗格只判斷一次
 
@@ -97,7 +97,7 @@ namingPlan(panes, decided) → { rename: [窗格 id], decided: [窗格 id], chan
 
 這是全域鍵，不經過編輯器的指令系統，所以不動 `editor.js` 的 `KEYS` 與 `keys.json` 的 `mod:ide`。
 
-**與按鈕不同的地方**：目前的 layout 沒有 `ide-panel` 節點時，按鈕根本不呼叫指令；按鍵則會照樣執行 `layout.toggle`，Herdr 回報找不到節點。面板不會出現、也不會開任何窗格，但 Herdr 很可能跳出一則錯誤通知。規格只承諾前半（不改變 layout、不開窗格），通知的有無由 Kay 實測後記在 `docs/spec.md`。要完全沒有通知，得改成由一個小 mod 先檢查節點再決定要不要呼叫，這次不做（見 Open Questions）。
+**與按鈕不同的地方**：目前的 layout 沒有 `ide-panel` 節點時，按鈕根本不呼叫指令；按鍵則會照樣執行 `layout.toggle`，Herdr 回報找不到節點。面板不會出現、也不會開任何窗格，Herdr 在視窗右下角跳出一則失敗通知（Kay 2026-12-02 實測）。規格只承諾前半（不改變 layout、不開窗格）；通知的事記在 `docs/spec.md` 的 DK-24。Kay 決定維持現狀。要完全沒有通知，得改成由一個小 mod 先檢查節點再決定要不要呼叫，這次不做（見 Open Questions）。
 
 選 ⌥⌘E 的理由：沒被占用；與 ⌘E（最近檔案）、⇧⌘E（分割出編輯窗格）成一組。Kay 問過 ⌥E：它在 macOS 是打重音符號的死鍵，綁了會讓 Herdr 裡打不出那組字，而且死鍵由系統的文字輸入處理，Herdr 不一定收得到，所以沒有採用。
 
@@ -113,9 +113,9 @@ namingPlan(panes, decided) → { rename: [窗格 id], decided: [窗格 id], chan
 
 ## Risks / Trade-offs
 
-- **窗格標題在第一次 `tick` 之前（最多約 400ms）仍顯示 `ide`** → 接受。
+- **窗格標題在第一次 `tick` 之前（最多約 400ms）仍顯示 `ide`** → Kay 實測看得到閃一下，不滿意。`pane.split` 不能帶名字，所以這個做法消不掉它。Kay 決定下一個 change 把 mod 資料夾改名成 `aidea`，屆時標題天生就是 `aidea`，這裡的窗格命名與 `ide.named` 會整個移除。
 - **Herdr 重啟後，名字被清掉的編輯窗格可能再被命名一次** → 見 D3，接受。
-- **沒有面板的 layout 按 ⌥⌘E 可能跳錯誤通知** → 見 D5。Kay 覺得礙事的話再做檢查用的小 mod。
+- **沒有面板的 layout 按 ⌥⌘E 會跳失敗通知** → 見 D5，維持現狀。
 - **⌥⌘E 可能被輸入法或系統先攔走** → 由 Kay 實際按過才算數；不行的話備案是 ⌥⌘B。
 - **按鈕區塊放寬會動到 Kay 的 layout 檔** → 照既有的備份與記錄規矩，只改一個數字。
 - **`setShared` 會讓所有 mod 重畫** → 只在編輯窗格出現或關閉的那一拍寫一次。
@@ -123,7 +123,7 @@ namingPlan(panes, decided) → { rename: [窗格 id], decided: [窗格 id], chan
 
 ## Open Questions
 
-- 沒有面板的 layout 按 ⌥⌘E 時 Herdr 實際顯示什麼，等 Kay 實測。若要完全無聲，做法是把鍵改綁到一個小 mod（與 `ide-files` 同樣的形式），由它先看 layout 有沒有 `ide-panel` 節點。
+- 沒有面板的 layout 按 ⌥⌘E 要完全無聲的話，做法是把鍵改綁到一個小 mod（與 `ide-files` 同樣的形式），由它先看 layout 有沒有 `ide-panel` 節點。這次沒做。
 - `ide.named` 是否保留到 Herdr 重啟之後，沒有驗證。
 - 外部審查 2026-12-02：審查者甲 2 條（P2），審查者乙 6 條（Critical 2、Important 3、Minor 1），其中 2 條兩邊重複。逐條對照程式後都成立，已修進本文件、規格與任務：
   - 旗標只在真的命名時才設，重載後清掉名字會被改回去 → D3 改成每個窗格判斷一次、記在 shared。
@@ -133,3 +133,7 @@ namingPlan(panes, decided) → { rename: [窗格 id], decided: [窗格 id], chan
   - 「開窗格後立刻取名」的檢查可能假通過 → D6 換成不會假通過的檢查。
   - 舊圖檔安裝時會被移除、目前工作目錄讓安裝測試失敗 → 寫進 Context 與 D1，任務順序調整。
   - 70px 放不下、手動清單少了編輯窗格、`RECIPE.md` 與 KI-15 的漏改、沒有名字的判斷要含空字串 → 已補。
+- 沒有現場測到的：出現時已經有名字的編輯窗格不被改動（只有自動測試）；mod 重載之後、Herdr 重啟之後的命名行為。
+- 為了縮短標題閃 `ide` 的時間，寫過一版「啟動 20ms 後先命名一次」，沒有安裝就捨棄了，因為改名之後整段不需要。
+- 沒有做最終的整分支審查：設計已經由兩位外部審查者看過，唯一不單純的程式（窗格命名）下一個 change 就會移除。
+- 後續：另開 change 把 mod 資料夾與所有識別碼由 `ide` 改成 `aidea`（Kay 2026-12-02 決定）。已存的分頁清單與最近檔案紀錄歸零，不搬。
