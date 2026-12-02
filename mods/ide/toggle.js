@@ -17,7 +17,7 @@ export class ToggleView {
         .when(!missing, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)))
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click(() => { if (!missing) run("layout.toggle", { id: PANEL_ID }); })
-        .child(image("mods/ide/open-ide.svg").w(16).h(16).flex_none())
-        .child("ide"));
+        .child(image("mods/ide/open-ide-bright.svg").w(16).h(16).flex_none())
+        .child("aidea"));
   }
 }

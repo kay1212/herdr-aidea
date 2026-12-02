@@ -1,7 +1,7 @@
 ## 1. 圖檔與按鈕
 
-- [ ] 1.1 `git add mods/ide/open-ide-bright.svg`、`git rm --cached mods/ide/open-ide.svg`（工作目錄裡已經刪掉了）。做完後 `bash tests/install.test.sh` 要回到全過；在這一步之前它會因為被追蹤的檔案不在工作目錄而失敗
-- [ ] 1.2 `mods/ide/toggle.js` 改讀 `mods/ide/open-ide-bright.svg`，文字改成 `aidea`
+- [x] 1.1 `git add mods/ide/open-ide-bright.svg`、`git rm --cached mods/ide/open-ide.svg`（工作目錄裡已經刪掉了）。做完後 `bash tests/install.test.sh` 要回到全過；在這一步之前它會因為被追蹤的檔案不在工作目錄而失敗
+- [x] 1.2 `mods/ide/toggle.js` 改讀 `mods/ide/open-ide-bright.svg`，文字改成 `aidea`
 
 ## 2. 窗格標題與分頁名稱
 
