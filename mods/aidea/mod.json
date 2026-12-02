@@ -49,6 +49,14 @@
         "name": "aidea-recent"
       },
       "words": "recent editor"
+    },
+    {
+      "title": "aidea: Add to This Layout",
+      "command": "mod.open",
+      "args": {
+        "name": "aidea-setup"
+      },
+      "words": "install setup button panel dock layout"
     }
   ]
 }

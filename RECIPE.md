@@ -71,7 +71,14 @@ Esc 先關指令列，再關結果面板。
 
 除了窗格，編輯器也可以停靠在 layout 右側，用分頁列的 `aidea` 按鈕或 cmd-alt-e 顯示或隱藏。面板跟著焦點終端所在的專案切換，每個專案保留自己的分頁與未存檔的修改；面板存在時，從搜尋彈窗或終端機連結開的檔案會開在面板裡。
 
-要讓某個個人 layout 有它，在該 layout 檔（`layouts/<名稱>.json`）加兩個節點。改之前先備份；Herdr 存檔即時生效。
+要讓目前的 layout 有它，打開命令面板執行 `aidea: Add to This Layout`：
+
+- 按鈕加在分頁列區塊（id 是 `tabs`）的右邊，面板加在顯示目前分頁的區塊右邊，並登記終端機連結。
+- 目前是 Herdr 內建的 layout（`main`、`terminals`、`win98`）時，會先複製成 `<名稱>-aidea` 再加，因為內建的 layout 不能改結構。
+- 找不到分頁列區塊時只加面板，用 cmd-alt-e 開關。找不到放面板的位置時什麼都不改，並用通知說明。
+- 已經加過的不會重複加。
+
+命令做不到的 layout（例如分頁列或工作區放在 `stack` 裡），手動在該 layout 檔（`layouts/<名稱>.json`）加兩個節點。改之前先備份；Herdr 存檔即時生效。
 
 分頁列所在的 `row` 裡，放在分頁區塊之後：
 
@@ -94,13 +101,14 @@ Esc 先關指令列，再關結果面板。
 
 **用什麼做的：**
 
-- `mods/aidea/`：`main.js` 依 `props()` 選畫面（`role: "toggle"` 是分頁列的按鈕，`view: "search"` 是彈窗，其餘是編輯器；`role: "dock"` 讓編輯器以停靠面板的方式運作）；`editor.js`、`search.js`、`lib.js`、`link.js`、`toggle.js`、`dock.js`（不匯入 Herdr 的判斷邏輯，可用 `node --test` 測）；`mod.json` 有 `"place": "none"`、`"focusable": true`、`link_handlers` 與五個 `palette` 項目。
+- `mods/aidea/`：`main.js` 依 `props()` 選畫面（`role: "toggle"` 是分頁列的按鈕，`view: "search"` 是彈窗，其餘是編輯器；`role: "dock"` 讓編輯器以停靠面板的方式運作）；`editor.js`、`search.js`、`lib.js`、`link.js`、`toggle.js`、`setupview.js`（`view: "setup"`，把按鈕與面板加進目前的 layout）、`dock.js` 與 `setup.js`（不匯入 Herdr 的判斷邏輯，可用 `node --test` 測）；`mod.json` 有 `"place": "none"`、`"focusable": true`、`link_handlers` 與六個 `palette` 項目。
 - `mods/aidea-files`、`aidea-symbols`、`aidea-text`、`aidea-recent`：1×1 的 popup，呼叫 `openOverlay({ mod: "aidea", kind: "dialog", frame: "none", width: 860, height: 0.74, props: { view: "search", mode } })` 後關掉自己。按鍵可以用名稱開 mod，但不能帶 props。
+- `mods/aidea-setup`：同樣是 1×1 的 popup，開 `{ mod: "aidea", kind: "popup", frame: "none", width: 1, height: 1, props: { view: "setup" } }` 後關掉自己。
 - 編輯窗格的 props：`{ root }`。搜尋彈窗的 props：`{ view: "search", mode, root?, seed? }`。
 - 來自 `gpui-kit`：`View`、`div`。
 - 來自 `gpui-base`：`Editor`、`EditorState`、`Input`、`InputState`、`ScrollHandle`、`v_flex`、`h_flex`。
-- 來自 `herdr`：`exec`、`readTextFile`、`writeTextFile`、`nextCommand`、`openOverlay`、`closeOverlay`、`panes`、`focused`、`shared`、`setShared`、`run`、`props`、`theme`、`settings`、`window`、`checking`。
-- 執行的 app 指令：`tab.new`、`tab.select`、`pane.focus`、`layout.toggle`、`layout.show`、`layout.hide`。
+- 來自 `herdr`：`exec`、`readTextFile`、`writeTextFile`、`nextCommand`、`openOverlay`、`closeOverlay`、`panes`、`focused`、`shared`、`setShared`、`run`、`props`、`theme`、`settings`、`window`、`checking`、`layout`、`layouts`、`notify`。
+- 執行的 app 指令：`tab.new`、`tab.select`、`pane.focus`、`layout.toggle`、`layout.show`、`layout.hide`、`layout.set`、`layout.clone`。
 - 執行的外部程式：`rg`、`codegraph`（`query`、`callers`，帶 `--json`）、`git rev-parse --show-toplevel`、`git ls-files`、`ls -1Ap`、`test -d`、`sh -c`（把 `rg` 接到 `head`）。
 - shared 狀態：`aidea.panes`（根目錄 → 窗格 id）、`aidea.open`（最近一次開檔要求）、`aidea.recent`（根目錄 → 最多 40 個路徑）。localStorage：`aidea.tabs:<根目錄>`。
 - `keys.json`：`global` 六個鍵，以及與 `editor.js` 的 `KEYS` 陣列一致的 `mod:aidea` 區段 24 個鍵。
@@ -125,7 +133,7 @@ Esc 先關指令列，再關結果面板。
 
 每一項都用 `herdr-app do` 與 `herdr-app shot` 檢查；按鍵無法送出。
 
-- 五個 mod 的 `herdr-app check` 都通過，`herdr-app status` 沒有錯誤。
+- 六個 mod 的 `herdr-app check` 都通過，`herdr-app status` 沒有錯誤。
 - 以 `{"direction":"right","mod":"aidea","props":{"root":"/path/to/project"}}` 執行 `pane.split` 會出現編輯窗格，裡面的 PHP 檔有上色。
 - 麵包屑顯示游標所在的路徑、類別與方法，以及「行:列」。
 - `aidea.structure` 列出檔案的類別與函式，並選在游標所在的那一項。

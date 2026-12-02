@@ -78,7 +78,7 @@ fresh_install() {
   new_home
   run
   check "exit 0" code_is 0
-  check "all 14 files installed" all_files_installed
+  check "all tracked files installed" all_files_installed
   check "repo keys merged" repo_keys_merged
   check "cmd-q kept" key_is '.global."cmd-q"' '"app.quit"'
   check "cmd-w kept" key_is '.global."cmd-w"' '"tab.close"'
@@ -193,7 +193,7 @@ home_with_space() {
   new_home "my home"
   run
   check "exit 0" code_is 0
-  check "all 14 files installed" all_files_installed
+  check "all tracked files installed" all_files_installed
   check "repo keys merged" repo_keys_merged
 }
 

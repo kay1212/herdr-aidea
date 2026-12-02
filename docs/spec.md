@@ -17,8 +17,8 @@
 
 ## SC 範圍與相依
 
-- **SC-01** 編輯器由五個 mod 組成：`aidea`（編輯窗格與搜尋彈窗）與 `aidea-files`、`aidea-symbols`、`aidea-text`、`aidea-recent`（各自只負責開搜尋彈窗的一個模式）。〔已驗證〕
-- **SC-02** `aidea` 的畫面由開啟時的 `props()` 決定：`view` 為 `"search"` 是搜尋彈窗，都沒設定是編輯窗格。〔已驗證〕
+- **SC-01** 編輯器由六個 mod 組成：`aidea`（編輯窗格、搜尋彈窗、把自己加進 layout 的程式）、`aidea-files`、`aidea-symbols`、`aidea-text`、`aidea-recent`（各自只負責開搜尋彈窗的一個模式）與 `aidea-setup`（開 `aidea` 的 `setup` 畫面）。〔已驗證〕
+- **SC-02** `aidea` 的畫面由開啟時的 `props()` 決定：`view` 為 `"search"` 是搜尋彈窗，`"setup"` 是沒有畫面、只負責把 aidea 加進 layout 的程式（見 LS 章），都沒設定是編輯窗格。〔已驗證〕
 - **SC-08** 另外兩種畫面：`role` 為 `"toggle"` 是分頁列的按鈕，`role` 為 `"dock"` 是停靠面板（見 DK）。〔已驗證〕
 - **SC-03** 編輯窗格以分頁或分割窗格的形式開啟（`tab.new` 或 `pane.split`，帶 `mod: "aidea"`），可用 `props.root` 指定專案根目錄。〔已驗證〕
 - **SC-04** 沒給 `root` 時，編輯窗格取焦點窗格的工作目錄所在的 git 根目錄；不在 git 專案內就用該工作目錄；都取不到則沒有專案，空白頁顯示 `No project folder`。〔未驗證〕
@@ -233,6 +233,20 @@
 - **DK-23** ⌥⌘E 切換面板的顯示與隱藏，效果與點分頁列按鈕相同。鍵盤焦點在終端機、編輯窗格或停靠面板裡都有效。〔已驗證〕
 - **DK-24** 目前的 layout 沒有 `id` 為 `aidea-panel` 的節點時，按 ⌥⌘E 不改變 layout、不開任何窗格。這時按鍵仍會執行 `layout.toggle`，Herdr 回報找不到節點，在視窗右下角顯示一則失敗通知。〔已驗證〕
 
+## LS 把 aidea 加進 layout
+
+命令面板的 `aidea: Add to This Layout`。節點內容與 DK 章、`RECIPE.md` 相同。
+
+- **LS-01** 在使用者自己的 layout 執行：分頁列區塊（id 是 `tabs`）右邊出現 `aidea` 按鈕，工作區（顯示目前分頁的區塊）右邊加上隱藏的停靠面板，根節點的 `link_handlers` 加上 `aidea`。通知 `aidea added to "<layout>"`。〔已驗證〕（在 `pixel-hq` 的複製品上；通知文字沒有看到這一則）
+- **LS-02** 定位點的上一層是 `row` 時新節點插在它正後面；是 `column` 時把定位點包進新的 `row`（按鈕用 `aidea-tabs-row`，不可拖曳邊界；面板用 `aidea-work`），定位點的 `size`、`min`、`max` 搬到新的 `row`，沿用上一層的 `gap`。〔已驗證〕（`main`、`terminals` 的複製品，按鈕與面板都正常顯示）
+- **LS-03** 既有節點不被移除，id 與內容不變，例外只有 LS-02 搬走的尺寸欄位。〔未驗證〕
+- **LS-04** 在 Herdr 內建的 layout（`main`、`terminals`、`win98`）執行：先複製成 `<名稱>-aidea`（已存在就加數字）並切過去，在複製品上加入；原本的 layout 不變。通知後面加上 `(a copy of "<原名>")`。〔已驗證〕（`main`、`terminals`、`win98`；重名加數字沒有試）
+- **LS-05** 沒有 id 是 `tabs` 的區塊，或它的上一層是 `stack`：只加面板與連結登記，通知說明沒有按鈕、可以用 ⌥⌘E。〔已驗證〕（`win98`；上一層是 `stack` 的情況沒有試）
+- **LS-06** 沒有工作區區塊，或它的上一層是 `stack`，或它就是根節點：什麼都不寫，通知 `This layout has no place to dock aidea`。〔未驗證〕
+- **LS-07** 已經有的項目不重複加，只補缺的；三項都有時不寫入，通知 `aidea is already in "<layout>"`。有面板與連結但沒有按鈕、也沒有地方放時，通知多一句 `No button: use ⌥⌘E.`。〔已驗證〕（三項都有的情況；只補缺項與沒有按鈕的那一句沒有試）
+- **LS-08** 寫入後最多等 1 秒，確認畫面上仍是同一個 layout 而且這次要加的每一項都在，才通知成功。等待期間 layout 被切換就停止，不寫入也不複製切過去的 layout，通知請使用者在那邊重新執行。確認不到則通知 `Could not change "<layout>"`。〔未驗證〕（實機試過一次「執行後立刻切換」：切換先完成，命令在切過去的 layout 上判斷，沒有誤報、原本的 layout 沒被改；等待期間才切走的那條路沒有重現出來）
+- **LS-09** 使用者自己的 layout 寫入失敗時不複製。〔未驗證〕
+
 ## SR 搜尋彈窗
 
 - **SR-01** 彈窗寬 860px、高為視窗的 0.74。由上到下：模式列（四個模式與專案路徑）、輸入列、結果清單、預覽、按鍵提示。〔已驗證〕
@@ -284,7 +298,7 @@
 - **KY-02** `aidea-files` 這個小 mod 會開搜尋彈窗的 `files` 模式，然後關掉自己。〔已驗證〕
 - **KY-05** 另外三個小 mod 以同樣方式開各自的模式。這條路徑不帶根目錄與初始搜尋字，根目錄依 SR-02 決定。〔未驗證〕
 - **KY-03** `mod:aidea` 區段有 24 個鍵，對應 CM 章的指令，與 `mods/aidea/editor.js` 的 `KEYS` 一致。目的是在編輯窗格有焦點時蓋過同鍵的全域功能：⌘W（關分頁）、⌘D（分割窗格）、⌘B（開關側欄）、⌘[ 與 ⌘]（切換 agent）、⌘1（選第一個分頁）、⌘/（說明）、⇧⌘[ 與 ⇧⌘]（切換分頁）。〔未驗證〕
-- **KY-04** 命令面板有五個項目：`aidea: Open Editor Beside (split right)`、`aidea: Go to File…`、`aidea: Go to Symbol…`、`aidea: Find in Files…`、`aidea: Recent Files…`。〔已驗證〕
+- **KY-04** 命令面板有六個項目：`aidea: Add to This Layout`（見 LS 章），以及：`aidea: Open Editor Beside (split right)`、`aidea: Go to File…`、`aidea: Go to Symbol…`、`aidea: Find in Files…`、`aidea: Recent Files…`。〔已驗證〕
 
 四個小 mod 存在的原因：`keys.json` 的鍵只能用名稱開一個 mod，不能帶參數，所以沒辦法直接指定搜尋模式。
 
