@@ -51,7 +51,7 @@
 
 Esc 先關指令列，再關結果面板。
 
-全域鍵：cmd-shift-e 在目前窗格右邊分割出編輯器；cmd-shift-o、cmd-o、cmd-shift-f、cmd-e 分別開搜尋彈窗的檔案、符號、全文、最近檔案模式。
+全域鍵：cmd-shift-e 在目前窗格右邊分割出編輯器；cmd-alt-e 顯示或隱藏停靠面板（layout 裡要有面板節點，見下方）；cmd-shift-o、cmd-o、cmd-shift-f、cmd-e 分別開搜尋彈窗的檔案、符號、全文、最近檔案模式。
 
 跳到定義（cmd-b，或按著 cmd 點名稱）：`$變數` 跳到它在所在函式內第一次出現的地方（游標已經在那裡就改列出所有出現處）。其他識別字以完全相同的名稱查專案的 CodeGraph 索引，查不到就用 `rg` 猜宣告的那一行。候選依識別字前面的東西縮小：`$this` / `self` / `static` 只留本檔，類別名只留完整名稱含它的，`new` 只留類別。一個候選直接開，多個列在結果面板。
 
@@ -63,20 +63,20 @@ Esc 先關指令列，再關結果面板。
 
 檔案：超過 1 MiB 或含 NUL 位元組的不開。縮排逐檔偵測（tab、2 或 4 個空白）。存檔時若檔案在讀入之後被改過就拒絕寫入。目前分頁的檔案每 2 秒檢查一次：沒有未存修改就原地重新載入，否則橫幅提供 `Load disk version` 與 `Overwrite with mine`。
 
-每個專案根目錄登記一個編輯窗格。從搜尋彈窗或終端機連結開檔時送到那個窗格；沒有就開一個名為 `IDE · <資料夾>` 的新分頁。開著的分頁、目前分頁、專案樹開關依根目錄還原（最多 12 個分頁）。
+每個專案根目錄登記一個編輯窗格。從搜尋彈窗或終端機連結開檔時送到那個窗格；沒有就開一個名為 `aidea · <資料夾>` 的新分頁。編輯窗格出現後若還沒有名字，會被命名為 `aidea`，所以窗格標題顯示 `aidea`；每個窗格只命名一次，之後改名或清掉名字都不會被改回去。開著的分頁、目前分頁、專案樹開關依根目錄還原（最多 12 個分頁）。
 
 搜尋彈窗：Tab 與 Shift-Tab 切換模式。Files 是對 `rg --files` 的模糊比對（300 筆，快取 30 秒）。Symbols 要兩個字元以上，查索引（80 筆）。Find in Files 要兩個字元以上，執行 `rg`（400 筆），有區分大小寫、整字、正規表示式三個開關。Recent 列出這個根目錄開過的檔案。Enter 或點擊開啟結果。
 
 **停靠面板（選用）：**
 
-除了窗格，編輯器也可以停靠在 layout 右側，用分頁列的按鈕顯示或隱藏。面板跟著焦點終端所在的專案切換，每個專案保留自己的分頁與未存檔的修改；面板存在時，從搜尋彈窗或終端機連結開的檔案會開在面板裡。
+除了窗格，編輯器也可以停靠在 layout 右側，用分頁列的 `aidea` 按鈕或 cmd-alt-e 顯示或隱藏。面板跟著焦點終端所在的專案切換，每個專案保留自己的分頁與未存檔的修改；面板存在時，從搜尋彈窗或終端機連結開的檔案會開在面板裡。
 
 要讓某個個人 layout 有它，在該 layout 檔（`layouts/<名稱>.json`）加兩個節點。改之前先備份；Herdr 存檔即時生效。
 
 分頁列所在的 `row` 裡，放在分頁區塊之後：
 
 ```json
-{ "id": "ide-toggle", "type": "block", "size": { "px": 70 },
+{ "id": "ide-toggle", "type": "block", "size": { "px": 84 },
   "content": { "mod": "ide", "props": { "role": "toggle" } } }
 ```
 
@@ -100,11 +100,11 @@ Esc 先關指令列，再關結果面板。
 - 來自 `gpui-kit`：`View`、`div`。
 - 來自 `gpui-base`：`Editor`、`EditorState`、`Input`、`InputState`、`ScrollHandle`、`v_flex`、`h_flex`。
 - 來自 `herdr`：`exec`、`readTextFile`、`writeTextFile`、`nextCommand`、`openOverlay`、`closeOverlay`、`panes`、`focused`、`shared`、`setShared`、`run`、`props`、`theme`、`settings`、`window`、`checking`。
-- 執行的 app 指令：`tab.new`、`tab.select`、`pane.focus`、`layout.toggle`、`layout.show`、`layout.hide`。
+- 執行的 app 指令：`tab.new`、`tab.select`、`pane.focus`、`layout.toggle`、`layout.show`、`layout.hide`、`pane.rename`。
 - 執行的外部程式：`rg`、`codegraph`（`query`、`callers`，帶 `--json`）、`git rev-parse --show-toplevel`、`git ls-files`、`ls -1Ap`、`test -d`、`sh -c`（把 `rg` 接到 `head`）。
-- shared 狀態：`ide.panes`（根目錄 → 窗格 id）、`ide.open`（最近一次開檔要求）、`ide.recent`（根目錄 → 最多 40 個路徑）。localStorage：`ide.tabs:<根目錄>`。
-- `keys.json`：`global` 五個鍵，以及與 `editor.js` 的 `KEYS` 陣列一致的 `mod:ide` 區段 24 個鍵。
-- 圖檔：`mods/ide/open-ide.svg`（按鈕圖示，16×16 全彩）。不連網路。
+- shared 狀態：`ide.panes`（根目錄 → 窗格 id）、`ide.open`（最近一次開檔要求）、`ide.recent`（根目錄 → 最多 40 個路徑）、`ide.named`（已經判斷過要不要命名的窗格 id）。localStorage：`ide.tabs:<根目錄>`。
+- `keys.json`：`global` 六個鍵，以及與 `editor.js` 的 `KEYS` 陣列一致的 `mod:ide` 區段 24 個鍵。
+- 圖檔：`mods/ide/open-ide-bright.svg`（按鈕圖示，16×16 全彩）。不連網路。
 
 **注意事項：**
 

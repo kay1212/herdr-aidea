@@ -17,9 +17,9 @@
 
 ## 4. 文件
 
-- [ ] 4.1 `docs/spec.md`：DK-01 改成新圖檔與 `aidea`，PN-09 改成 `aidea · <根目錄名稱>`，KY-01 改成 6 個鍵並加上 ⌥⌘E，KI-15 裡的按鈕名稱改成 `aidea`；新增窗格標題的條目（含沒有專案根目錄的窗格、只命名一次）與 ⌥⌘E 的條目（含沒有面板節點時的行為）。行為改了的條目與新條目都標〔未驗證〕
-- [ ] 4.2 `docs/internals.md`：keys.json 一節加上 `cmd-alt-e`；補上窗格命名的做法、為什麼不靠 `claim()`、為什麼記在 shared
-- [ ] 4.3 `RECIPE.md`：按鈕文字、圖檔名稱、全域鍵、新分頁名稱、`global` 的鍵數、「執行的 app 指令」加上 `pane.rename`、shared 狀態加上 `ide.named`；確認沒有工作專案的名稱或路徑
+- [x] 4.1 `docs/spec.md`：DK-01 改成新圖檔與 `aidea`，PN-09 改成 `aidea · <根目錄名稱>`，KY-01 改成 6 個鍵並加上 ⌥⌘E，KI-15 裡的按鈕名稱改成 `aidea`；新增窗格標題的條目（含沒有專案根目錄的窗格、只命名一次）與 ⌥⌘E 的條目（含沒有面板節點時的行為）。行為改了的條目與新條目都標〔未驗證〕
+- [x] 4.2 `docs/internals.md`：keys.json 一節加上 `cmd-alt-e`；補上窗格命名的做法、為什麼不靠 `claim()`、為什麼記在 shared
+- [x] 4.3 `RECIPE.md`：按鈕文字、圖檔名稱、全域鍵、新分頁名稱、`global` 的鍵數、「執行的 app 指令」加上 `pane.rename`、shared 狀態加上 `ide.named`；確認沒有工作專案的名稱或路徑
 
 ## 5. 安裝與確認
 

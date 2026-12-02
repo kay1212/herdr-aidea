@@ -180,6 +180,20 @@ mod 無法得知自己的窗格 id，所以：
 
 已知弱點：背景建立但從未顯示過的分頁不會登記（mod 在第一次顯示時才 `init`）。
 
+### 窗格標題
+
+Herdr 的窗格標題取 `pane.name`，沒有名字時取 `pane.title`；mod 窗格的 `title` 是 mod 資料夾名稱，所以編輯窗格原本顯示 `ide`。要顯示 `aidea`，編輯窗格在每次 `tick()` 呼叫 `nameTitles()`，對還沒有名字的編輯窗格執行 `pane.rename { pane, name: "aidea" }`。
+
+- 判斷在 `dock.js` 的 `namingPlan(panes, decided)`：只看 `mod` 是 `ide` 的窗格；不在 `decided` 裡而且沒有名字的才命名；回傳的 `decided` 是目前所有活著的編輯窗格，新出現的不論有沒有名字都記進去。
+- shared `ide.named`：已經判斷過的窗格 id 陣列。每個窗格只判斷一次，所以使用者之後改名或清掉名字都不會被改回去。
+- 不靠 `claim()` 的 `this.mine`：沒有專案根目錄的編輯窗格不會被認領（`claim()` 開頭就返回），靠它的話那種窗格的標題永遠是 `ide`。命名也不需要知道哪個窗格是自己，所有編輯窗格的名字都一樣，由哪個編輯器動手都可以。
+- 記在 shared 而不是每個編輯器自己的旗標：旗標在 mod 重載後會歸零，重載後遇到已經有名字的窗格又不會設旗標，之後使用者清掉名字就會被改回去。
+- `changed` 為真才 `setShared`：它會讓所有 mod 重畫，每 400ms 寫一次會拖慢整個視窗。
+- 停靠面板形式不執行。只有停靠面板、沒有編輯窗格時本來就沒有窗格要命名。
+- 沒有驗證過 `ide.named` 會不會保留到 Herdr 重新啟動之後。不保留的話，名字被清掉的編輯窗格會再被命名一次。
+
+從別處開檔時新開分頁的名稱（`aidea · <資料夾>`）是 `lib.js` 傳給 `tab.new` 的 `name`，那是分頁名稱，與窗格標題無關。
+
 ## 4. 搜尋彈窗（search.js）
 
 四個模式，Tab 與 Shift-Tab 切換：
@@ -209,7 +223,7 @@ Herdr 會在第一次看到時把 `ide` 加進個人 layout 的 `link_handlers`�
 
 要改的是本 repo 根目錄的 `keys.json`（只含編輯器的鍵），再用 `scripts/install.sh` 合併進 Herdr 的 `keys.json`。
 
-- `global`：`cmd-shift-e` → `pane.split { direction: "right", mod: "ide" }`（在目前窗格右邊開編輯器，root 取該窗格 `cwd` 的 git toplevel）、`cmd-shift-o` → `mod.open:ide-files`、`cmd-o` → `mod.open:ide-symbols`、`cmd-shift-f` → `mod.open:ide-text`、`cmd-e` → `mod.open:ide-recent`。
+- `global`：`cmd-shift-e` → `pane.split { direction: "right", mod: "ide" }`（在目前窗格右邊開編輯器，root 取該窗格 `cwd` 的 git toplevel）、`cmd-shift-o` → `mod.open:ide-files`、`cmd-o` → `mod.open:ide-symbols`、`cmd-shift-f` → `mod.open:ide-text`、`cmd-e` → `mod.open:ide-recent`、`cmd-alt-e` → `layout.toggle:ide-panel`（顯示或隱藏停靠面板）。分頁列按鈕在 layout 沒有面板節點時不呼叫指令；按鍵沒有這層檢查，會照樣執行並由 Herdr 回報找不到節點。
 - `mod:ide`：24 個鍵對應 `ide.<指令>`，目的是蓋過全域的 `cmd-w`（關 Herdr 分頁）、`cmd-d`、`cmd-b`、`cmd-[`、`cmd-]`、`cmd-1`、`cmd-/`。
 
 **尚未驗證**：`mod:ide` 區段與 key context 綁定在真實按鍵下是否如預期蓋過全域鍵。建立時無法送按鍵，只驗證了指令本身。
