@@ -33,3 +33,9 @@ export function pressCollapse({ mods, clicks, before, down } = {}) {
   if (down.start === down.end) return null;
   return clickedEnd(down, before);
 }
+
+// A click on a line number parks the cursor at the very start of that line, where it touches the line's first word.
+// The editor gives no way to tell that from a click on the word's first half-letter, so both are let go.
+export function atLineStart(text, offset) {
+  return offset === 0 || text[offset - 1] === "\n";
+}

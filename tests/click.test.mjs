@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { clickTarget, clickedEnd, pressCollapse, DRAG_PX } from "../mods/ide/click.js";
+import { clickTarget, clickedEnd, pressCollapse, atLineStart, DRAG_PX } from "../mods/ide/click.js";
 
 const cmd = { platform: true, shift: false, alt: false, control: false };
 const shiftCmd = { ...cmd, shift: true };
@@ -83,4 +83,14 @@ test("pressCollapse：⇧⌘ 單擊而且分得出端點時，按下就回傳要
 });
 test("按下時收掉之後，放開照樣判定為找引用", () => {
   assert.deepEqual(clickTarget(press({ mods: shiftCmd, before: at(145), down: at(51), up: at(51) })), { action: "usages", offset: 51 });
+});
+
+test("atLineStart：檔案開頭與每一行的最前面", () => {
+  const text = "function a() {\n  return b;\n}\n";
+  assert.equal(atLineStart(text, 0), true);
+  assert.equal(atLineStart(text, 15), true);
+  assert.equal(atLineStart(text, 27), true);
+  assert.equal(atLineStart(text, 1), false);
+  assert.equal(atLineStart(text, 17), false);
+  assert.equal(atLineStart(text, 14), false);
 });

@@ -7,7 +7,7 @@ import {
 import * as L from "./lib.js";
 import { PANEL_ID, panelState, nextContext, touch, pickEviction, requestFor } from "./dock.js";
 import { MATCH_LIMIT, PANEL_ROWS, findMatches, matchRows, windowStart, stepIndex, keepsQuery, landingStart, firstFrom } from "./find.js";
-import { clickTarget, pressCollapse } from "./click.js";
+import { clickTarget, pressCollapse, atLineStart } from "./click.js";
 
 const CTX = "HerdrIde";
 const CODE_CTX = "HerdrIdeCode";
@@ -367,7 +367,8 @@ export class EditorView {
       const up = tab.state.selected_range();
       const moved = Math.hypot(e.position.x - press.pos.x, e.position.y - press.pos.y);
       const hit = clickTarget({ mods: press.mods, clicks: press.clicks, moved, before: press.before, down: press.down, up });
-      if (hit && L.wordAt(tab.state.value(), hit.offset)) {
+      const text = hit ? tab.state.value() : "";
+      if (hit && !atLineStart(text, hit.offset) && L.wordAt(text, hit.offset)) {
         if (hit.action === "usages") {
           tab.state.set_selected_range({ start: hit.offset, end: hit.offset });
           this.usages(cx);
