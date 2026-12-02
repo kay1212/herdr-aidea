@@ -43,7 +43,8 @@ check() {
 }
 
 code_is() { [ "$code" -eq "$1" ]; }
-no_writes() { ! grep -qE '^(write|remove|keys)' "$TMP/out"; }
+no_writes() { ! grep -qE '^(write|remove|rmdir|keys)' "$TMP/out"; }
+out_lacks() { ! grep -q -- "$1" "$TMP/out"; }
 out_has() { grep -q -- "$1" "$TMP/out"; }
 err_has() { grep -q -- "$1" "$TMP/err"; }
 missing() { [ ! -e "$1" ]; }
@@ -220,6 +221,8 @@ removes_dropped_file() {
   check "exit 0" code_is 0
   check "prints remove" out_has '^remove mods/ide/old.js'
   check "file removed" missing "$home/mods/ide/old.js"
+  check "dir with tracked files kept" exists "$home/mods/ide/lib.js"
+  check "no rmdir line" out_lacks '^rmdir'
 }
 
 keeps_changed_dropped_file() {
@@ -259,10 +262,165 @@ missing_tracked_file() {
   check "nothing installed" missing "$home/mods"
 }
 
+record_old_section() {
+  local st
+  st=$(state_dir "$home")
+  jq '."mod:old-mod" = {"cmd-k":"old-mod.go"}' "$st/keys.json" > "$TMP/k" && mv "$TMP/k" "$st/keys.json"
+  jq --arg v "$1" '."mod:old-mod" = {"cmd-k":$v}' "$home/keys.json" > "$TMP/k" && mv "$TMP/k" "$home/keys.json"
+}
+
+drops_section_gone_from_repo() {
+  new_home
+  run
+  record_old_section old-mod.go
+  run
+  check "exit 0" code_is 0
+  check "prints keys line" out_has '^keys'
+  check "old section removed" key_is '."mod:old-mod"' 'null'
+  check "repo keys still merged" repo_keys_merged
+  check "terminal section kept" key_is '.terminal' '{"cmd-f":"terminal.search"}'
+}
+
+drift_in_dropped_section() {
+  new_home
+  run
+  record_old_section edited.by.user
+  run
+  check "exit 2" code_is 2
+  check "reports drift" err_has '^drift.*mod:old-mod'
+  check "edited section kept" key_is '."mod:old-mod"."cmd-k"' '"edited.by.user"'
+}
+
+force_drops_edited_section() {
+  new_home
+  run
+  record_old_section edited.by.user
+  run --force
+  check "exit 0" code_is 0
+  check "old section removed" key_is '."mod:old-mod"' 'null'
+}
+
+any_section_name() {
+  local clone="$TMP/clone-$RANDOM"
+  git clone -q "$ROOT" "$clone"
+  cp "$INSTALL" "$clone/scripts/install.sh"
+  jq 'to_entries | map(if .key == "global" then . else .key = "mod:other-name" end) | from_entries' \
+    "$ROOT/keys.json" > "$clone/keys.json"
+  new_home
+  HERDR_APP_HOME="$home" bash "$clone/scripts/install.sh" --no-check > "$TMP/out" 2> "$TMP/err"
+  code=$?
+  check "exit 0" code_is 0
+  check "24 keys under the other name" key_is '."mod:other-name" | length' 24
+  jq '."mod:other-name"."cmd-s" = "edited.by.user"' "$home/keys.json" > "$TMP/k" && mv "$TMP/k" "$home/keys.json"
+  HERDR_APP_HOME="$home" bash "$clone/scripts/install.sh" --no-check > "$TMP/out" 2> "$TMP/err"
+  code=$?
+  check "exit 2" code_is 2
+  check "reports drift" err_has '^drift.*mod:other-name'
+  check "edited key kept" key_is '."mod:other-name"."cmd-s"' '"edited.by.user"'
+}
+
+record_old_mod() {
+  mkdir -p "$home/mods/old-mod"
+  echo "old" > "$home/mods/old-mod/main.js"
+  echo "$(shasum -a 256 "$home/mods/old-mod/main.js" | cut -d' ' -f1)  mods/old-mod/main.js" >> "$(state_dir "$home")/files.sha256"
+  echo "types" > "$home/mods/old-mod/gpui-kit.d.ts"
+  echo "cfg" > "$home/mods/old-mod/jsconfig.json"
+}
+
+removes_emptied_mod_dir() {
+  new_home
+  run
+  record_old_mod
+  echo "finder" > "$home/mods/old-mod/.DS_Store"
+  run
+  check "exit 0" code_is 0
+  check "prints rmdir" out_has '^rmdir mods/old-mod$'
+  check "dir removed" missing "$home/mods/old-mod"
+  run
+  check "second run exit 0" code_is 0
+  check "second run writes nothing" no_writes
+}
+
+dry_run_lists_rmdir() {
+  new_home
+  run
+  record_old_mod
+  run --dry-run
+  check "exit 0" code_is 0
+  check "prints rmdir" out_has '^rmdir mods/old-mod$'
+  check "old file still there" exists "$home/mods/old-mod/main.js"
+  check "app file still there" exists "$home/mods/old-mod/jsconfig.json"
+}
+
+keeps_dir_with_user_file() {
+  new_home
+  run
+  record_old_mod
+  echo "mine" > "$home/mods/old-mod/notes.txt"
+  run
+  check "exit 0" code_is 0
+  check "prints keep" out_has '^keep mods/old-mod '
+  check "no rmdir line" out_lacks '^rmdir'
+  check "user file kept" exists "$home/mods/old-mod/notes.txt"
+  check "app file kept" exists "$home/mods/old-mod/jsconfig.json"
+  check "old file removed" missing "$home/mods/old-mod/main.js"
+}
+
+keeps_dir_with_hidden_file() {
+  new_home
+  run
+  record_old_mod
+  echo "secret" > "$home/mods/old-mod/.env"
+  run
+  check "exit 0" code_is 0
+  check "prints keep" out_has '^keep mods/old-mod '
+  check "hidden file kept" exists "$home/mods/old-mod/.env"
+}
+
+keeps_dir_with_subdir() {
+  new_home
+  run
+  record_old_mod
+  mkdir "$home/mods/old-mod/sub"
+  run
+  check "exit 0" code_is 0
+  check "prints keep" out_has '^keep mods/old-mod '
+  check "subdir kept" exists "$home/mods/old-mod/sub"
+}
+
+drift_in_dropped_mod_file() {
+  new_home
+  run
+  record_old_mod
+  echo "edited" >> "$home/mods/old-mod/main.js"
+  run
+  check "exit 2" code_is 2
+  check "reports drift" err_has '^drift.*mods/old-mod/main.js'
+  check "no keep line" out_lacks '^keep'
+  check "edited file kept" exists "$home/mods/old-mod/main.js"
+  run --force
+  check "forced exit 0" code_is 0
+  check "dir removed when forced" missing "$home/mods/old-mod"
+}
+
+stale_record_removes_dir() {
+  new_home
+  run
+  record_old_mod
+  rm "$home/mods/old-mod/main.js"
+  run
+  check "exit 0" code_is 0
+  check "prints rmdir" out_has '^rmdir mods/old-mod$'
+  check "dir removed" missing "$home/mods/old-mod"
+}
+
 for name in fresh_install second_run_writes_nothing keeps_app_written_files first_run_identical_home \
   drift_in_mod_file drift_first_run drift_in_mod_ide_keys global_key_conflict force_overwrites \
   dry_run_changes_nothing invalid_keys_json home_with_space no_sections missing_home \
-  removes_dropped_file keeps_changed_dropped_file empty_home_var_refused missing_tracked_file; do
+  removes_dropped_file keeps_changed_dropped_file empty_home_var_refused missing_tracked_file \
+  drops_section_gone_from_repo drift_in_dropped_section force_drops_edited_section any_section_name \
+  removes_emptied_mod_dir dry_run_lists_rmdir keeps_dir_with_user_file keeps_dir_with_hidden_file \
+  keeps_dir_with_subdir drift_in_dropped_mod_file stale_record_removes_dir; do
   t "$name"
 done
 

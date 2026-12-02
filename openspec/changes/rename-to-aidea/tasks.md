@@ -1,9 +1,9 @@
 ## 1. 安裝腳本能清掉舊的識別碼
 
-- [ ] 1.1 在 `tests/install.test.sh` 先寫失敗的案例：上次安裝有某個按鍵區段、這次 repo 沒有、Herdr 那邊沒改過 → 區段被移除；同樣情況但 Herdr 那邊改過 → 結束碼 2、什麼都沒寫；加 `--force` → 移除；repo 的區段名稱不是 `mod:ide` 時照樣寫入與比對
-- [ ] 1.2 `scripts/install.sh`：按鍵區段不寫死名稱，並移除上次裝過而 repo 已經沒有的區段；安裝紀錄記下 repo 的所有區段。1.1 的案例通過，既有案例照過
-- [ ] 1.3 在 `tests/install.test.sh` 先寫失敗的案例（假資料用與真實名稱無關的 mod 名）：某個 mod 資料夾的檔案全部從 repo 移除、Herdr 那邊另有 `gpui-kit.d.ts`、`jsconfig.json`、`.DS_Store` → 資料夾消失；`--dry-run` 印 `rmdir` 而且什麼都沒動；資料夾裡還有使用者的一般檔案、隱藏檔、子資料夾（各一個案例）→ 保留並印 `keep`；舊檔在 Herdr 那邊被改過 → 結束碼 2、印 `drift`、資料夾與檔案都還在（不會印 `keep`），加 `--force` → 資料夾消失；資料夾還有 repo 追蹤的檔案 → 不動；安裝紀錄是舊的、但檔案已經不在、只剩 Herdr 寫入的兩個檔 → 資料夾消失。`no_writes()` 的判斷加上 `rmdir`
-- [ ] 1.4 `scripts/install.sh`：依 design D4，從安裝紀錄推出候選資料夾，在印清單之前判斷 `rmdir` 或 `keep`，動手時只刪指名的三個檔名再 `rmdir`。1.3 的案例通過。第 1 組單獨提交，不與改名混在同一個提交
+- [x] 1.1 在 `tests/install.test.sh` 先寫失敗的案例：上次安裝有某個按鍵區段、這次 repo 沒有、Herdr 那邊沒改過 → 區段被移除；同樣情況但 Herdr 那邊改過 → 結束碼 2、什麼都沒寫；加 `--force` → 移除；repo 的區段名稱不是 `mod:ide` 時照樣寫入與比對
+- [x] 1.2 `scripts/install.sh`：按鍵區段不寫死名稱，並移除上次裝過而 repo 已經沒有的區段；安裝紀錄記下 repo 的所有區段。1.1 的案例通過，既有案例照過
+- [x] 1.3 在 `tests/install.test.sh` 先寫失敗的案例（假資料用與真實名稱無關的 mod 名）：某個 mod 資料夾的檔案全部從 repo 移除、Herdr 那邊另有 `gpui-kit.d.ts`、`jsconfig.json`、`.DS_Store` → 資料夾消失；`--dry-run` 印 `rmdir` 而且什麼都沒動；資料夾裡還有使用者的一般檔案、隱藏檔、子資料夾（各一個案例）→ 保留並印 `keep`；舊檔在 Herdr 那邊被改過 → 結束碼 2、印 `drift`、資料夾與檔案都還在（不會印 `keep`），加 `--force` → 資料夾消失；資料夾還有 repo 追蹤的檔案 → 不動；安裝紀錄是舊的、但檔案已經不在、只剩 Herdr 寫入的兩個檔 → 資料夾消失。`no_writes()` 的判斷加上 `rmdir`
+- [x] 1.4 `scripts/install.sh`：依 design D4，從安裝紀錄推出候選資料夾，在印清單之前判斷 `rmdir` 或 `keep`，動手時只刪指名的三個檔名再 `rmdir`。1.3 的案例通過。第 1 組單獨提交，不與改名混在同一個提交
 
 ## 2. 改名
 

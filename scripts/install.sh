@@ -147,17 +147,25 @@ plan=$(jq -n -c \
     elif $force == 1 then "set"
     else "problem" end;
   ($h.global // {}) as $hg | ($r.global // {}) as $rg | (($s // {}).global // {}) as $sg
+  | ($s // {}) as $so
+  | [$r | keys_unsorted[] | select(. != "global")] as $rsecs
+  # A section the last install wrote and the repo no longer has. A null in the record means it was never written.
+  | [$so | keys_unsorted[] | select(. != "global" and $r[.] == null and $so[.] != null and $h[.] != null)] as $gone
   | {
-      section: decide($h."mod:ide"; $r."mod:ide"; ($s // {})."mod:ide"),
+      sec_set: [$rsecs[] | select(decide($h[.]; $r[.]; $so[.]) == "set")],
+      sec_drift: ([$rsecs[] | select(decide($h[.]; $r[.]; $so[.]) == "problem")]
+        + [$gone[] | select($h[.] != $so[.] and $force != 1)]),
+      sec_drop: [$gone[] | select($h[.] == $so[.] or $force == 1)],
       set: [$rg | keys_unsorted[] | select(decide($hg[.]; $rg[.]; $sg[.]) == "set")],
       conflict: [$rg | keys_unsorted[] | select(decide($hg[.]; $rg[.]; $sg[.]) == "problem")],
       drop: [$sg | keys_unsorted[] | select($rg[.] == null and $hg[.] != null and $hg[.] == $sg[.])],
       kept: [$sg | keys_unsorted[] | select($rg[.] == null and $hg[.] != null and $hg[.] != $sg[.])]
     }')
 
-if [ "$(jq -r '.section' <<< "$plan")" = "problem" ]; then
-  problem "drift mod:ide (changed in $home_keys since the last install)"
-fi
+while IFS= read -r k; do
+  [ -n "$k" ] || continue
+  problem "drift $k (changed in $home_keys since the last install)"
+done < <(jq -r '.sec_drift[]' <<< "$plan")
 while IFS= read -r k; do
   [ -n "$k" ] || continue
   problem "conflict global $k (already bound to something else in $home_keys)"
@@ -175,7 +183,8 @@ fi
 new_keys_json=$(jq \
   --argjson r "$(cat "$repo_keys")" \
   --argjson p "$plan" '
-  (if $p.section == "set" then ."mod:ide" = $r."mod:ide" else . end)
+  reduce $p.sec_set[] as $k (.; .[$k] = $r[$k])
+  | reduce $p.sec_drop[] as $k (.; del(.[$k]))
   | reduce $p.set[] as $k (.; .global[$k] = $r.global[$k])
   | reduce $p.drop[] as $k (.; del(.global[$k]))' <<< "$home_keys_json")
 
@@ -184,9 +193,68 @@ if [ "$(jq -S -c . <<< "$new_keys_json")" != "$(jq -S -c . <<< "$home_keys_json"
   keys_changed=1
 fi
 
+# --- mod folders the repo no longer installs
+# Decided from the install record, not from this run's removals, so a run that was interrupted
+# after deleting the files still finds the folder. Decided before the report so --dry-run shows it.
+app_written=(gpui-kit.d.ts jsconfig.json .DS_Store)
+rmdirs=()
+if [ -f "$state_files" ]; then
+  seen_dirs=" "
+  while IFS= read -r line; do
+    f=${line:66}
+    case "$f" in
+      *..*) continue ;;
+      mods/*/*) ;;
+      *) continue ;;
+    esac
+    name=${f#mods/}
+    name=${name%%/*}
+    [ -n "$name" ] || continue
+    case "$seen_dirs" in
+      *" $name "*) continue ;;
+    esac
+    seen_dirs="$seen_dirs$name "
+    still_installed=0
+    for s in "${sources[@]}"; do
+      case "$s" in
+        "mods/$name/"*)
+          still_installed=1
+          break
+          ;;
+      esac
+    done
+    [ "$still_installed" -eq 0 ] || continue
+    dir="$home/mods/$name"
+    { [ -d "$dir" ] && [ ! -L "$dir" ]; } || continue
+    leftover=0
+    while IFS= read -r -d '' entry; do
+      base=${entry##*/}
+      expected=0
+      if [ -f "$entry" ] && [ ! -L "$entry" ]; then
+        for a in "${app_written[@]}"; do
+          [ "$a" != "$base" ] || expected=1
+        done
+        for r in ${removes[@]+"${removes[@]}"}; do
+          [ "$r" != "mods/$name/$base" ] || expected=1
+        done
+      fi
+      if [ "$expected" -eq 0 ]; then
+        leftover=1
+        break
+      fi
+    done < <(find "$dir" -mindepth 1 -maxdepth 1 -print0)
+    if [ "$leftover" -eq 0 ]; then
+      rmdirs+=("mods/$name")
+    else
+      lines+=("keep mods/$name (has files this install did not put there)")
+    fi
+  done < "$state_files"
+fi
+
 # --- report
 for f in ${writes[@]+"${writes[@]}"}; do echo "write $f"; done
 for f in ${removes[@]+"${removes[@]}"}; do echo "remove $f"; done
+for d in ${rmdirs[@]+"${rmdirs[@]}"}; do echo "rmdir $d"; done
 if [ "$keys_changed" -eq 1 ]; then
   echo "keys $home_keys"
 fi
@@ -201,6 +269,12 @@ for f in ${writes[@]+"${writes[@]}"}; do
 done
 for f in ${removes[@]+"${removes[@]}"}; do
   rm -f "$home/$f"
+done
+for d in ${rmdirs[@]+"${rmdirs[@]}"}; do
+  for a in "${app_written[@]}"; do
+    rm -f "$home/$d/$a"
+  done
+  rmdir "$home/$d" || die "could not remove $home/$d (something was added to it; rerun)"
 done
 if [ "$keys_changed" -eq 1 ]; then
   if [ -f "$home_keys" ]; then
@@ -217,7 +291,7 @@ for f in "${sources[@]}"; do
   echo "$(sha "$root/$f")  $f" >> "$state_files.tmp"
 done
 mv "$state_files.tmp" "$state_files"
-jq '{global: (.global // {}), "mod:ide": ."mod:ide"}' "$repo_keys" > "$state_keys"
+jq '{global: (.global // {})} + del(.global)' "$repo_keys" > "$state_keys"
 
 [ "$run_checks" -eq 1 ] || exit 0
 
