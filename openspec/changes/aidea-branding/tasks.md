@@ -23,11 +23,11 @@
 
 ## 5. 安裝與確認
 
-- [ ] 5.1 `node --test tests/dock.test.mjs tests/find.test.mjs tests/click.test.mjs tests/decl.test.mjs` 與 `bash tests/install.test.sh` 全過；`scripts/install.sh --dry-run` 的清單裡有新圖檔，並列出要移除舊圖檔
-- [ ] 5.2 問過 Kay 後執行 `scripts/install.sh`；`herdr-app status` 沒有錯誤
-- [ ] 5.3 截圖看分頁列按鈕：新圖示與 `aidea` 是否完整顯示。放不下就決定新的寬度，改 `RECIPE.md` 的節點；`herdr-skillshare` layout 的 `ide-toggle` 節點先備份到 repo 外再改寬度，並在 Herdr 的 `AGENTS.local.md` 記一筆。改完再截一次圖確認
-- [ ] 5.4 用 `herdr-app do pane.split` 開臨時編輯窗格，依序確認並各截一張圖：等 1 秒後標題是 `aidea`；用 `pane.rename` 改成別的名字，等 1 秒以上仍是那個名字；用 `pane.rename` 把名字清成空字串，等 1 秒以上標題是 `ide` 而且沒有變回 `aidea`
-- [ ] 5.5 把焦點放在 5.4 的編輯窗格上再分割出一個編輯窗格（沒有專案根目錄，顯示 `No project folder`），確認它的標題也是 `aidea`。測完關掉兩個臨時窗格、把焦點還給 Kay、刪掉截圖
-- [ ] 5.6 `herdr-app do layout.toggle '{"id":"ide-panel"}'` 確認指令能開關面板，測完還原成原本的顯示狀態
+- [x] 5.1 `node --test tests/dock.test.mjs tests/find.test.mjs tests/click.test.mjs tests/decl.test.mjs` 與 `bash tests/install.test.sh` 全過；`scripts/install.sh --dry-run` 的清單裡有新圖檔，並列出要移除舊圖檔
+- [x] 5.2 問過 Kay 後執行 `scripts/install.sh`；`herdr-app status` 沒有錯誤
+- [x] 5.3 截圖看分頁列按鈕：新圖示與 `aidea` 是否完整顯示。放不下就決定新的寬度，改 `RECIPE.md` 的節點；`herdr-skillshare` layout 的 `ide-toggle` 節點先備份到 repo 外再改寬度，並在 Herdr 的 `AGENTS.local.md` 記一筆。改完再截一次圖確認
+- [x] 5.4 用 `herdr-app do pane.split` 開臨時編輯窗格，依序確認並各截一張圖：等 1 秒後標題是 `aidea`；用 `pane.rename` 改成別的名字，等 1 秒以上仍是那個名字；用 `pane.rename` 把名字清成空字串，等 1 秒以上標題是 `ide` 而且沒有變回 `aidea`
+- [x] 5.5 把焦點放在 5.4 的編輯窗格上再分割出一個編輯窗格（沒有專案根目錄，顯示 `No project folder`），確認它的標題也是 `aidea`。測完關掉兩個臨時窗格、把焦點還給 Kay、刪掉截圖
+- [x] 5.6 `herdr-app do layout.toggle '{"id":"ide-panel"}'` 確認指令能開關面板，測完還原成原本的顯示狀態
 - [ ] 5.7 交給 Kay 手動確認：點 aidea 按鈕開關面板；焦點在終端機、在編輯窗格、在停靠面板裡各按一次 ⌥⌘E；⇧⌘E 仍然分割出編輯窗格而且標題是 `aidea`；切到沒有面板的 layout 按 ⌥⌘E，看有沒有跳通知、有沒有開出任何東西；在沒有面板的 layout 從搜尋彈窗開檔，新分頁名稱是 `aidea · <資料夾>`
 - [ ] 5.8 依 Kay 回報的結果修正，把 `docs/spec.md` 裡確認過的條目改成〔已驗證〕，並把沒有面板時按 ⌥⌘E 的實際表現寫進對應條目
