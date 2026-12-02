@@ -25,5 +25,5 @@
 
 - [x] 5.1 新檔案先 `git add`，`scripts/install.sh --dry-run` 確認清單；問過 Kay 後安裝；`herdr-app check` 六個 mod、`status` 沒有錯誤
 - [x] 5.2 在複製出來的 layout 上實測：個人 layout（複製 `pixel-hq`）、內建 layout（`main`、`terminals`，同時看包一層 `row` 之後的版面）、沒有分頁列的 `win98`、已經加過的 `herdr-skillshare`；另外做一次「執行後立刻切換 layout」，確認沒有誤報成功、切過去的 layout 沒被改。每個都截圖確認，測完切回原本的 layout 並刪掉測試用的 layout 檔
-- [ ] 5.3 交給 Kay 手動確認：命令面板找得到這一條；在一個沒加過的 layout 執行後按鈕與 ⌥⌘E 可用
-- [ ] 5.4 依結果把 `docs/spec.md` 的條目改成〔已驗證〕
+- [ ] 5.3 交給 Kay 手動確認：命令面板找得到這一條；在一個沒加過的 layout 執行後按鈕與 ⌥⌘E 可用（Kay 2026-12-02 決定不做這一步就收尾；LS 章沒有實機確認的條目維持〔未驗證〕）
+- [x] 5.4 依結果把 `docs/spec.md` 的條目改成〔已驗證〕
