@@ -36,7 +36,7 @@
 
 - 執行前先用現有的方式看 `path` 是否存在（`[ -e ] || [ -L ]`），不存在回傳 `missing`。
 - 結束碼 0 之後再看一次，`path` 還在就回傳 `failed`（防止指令靜默地什麼都沒做）。
-- 結束碼非 0 回傳 `failed`，訊息取 stderr 第一行。
+- 結束碼非 0 回傳 `failed`。`trash` 的 stderr 第一行很長（時間戳記、行程編號、完整的絕對路徑、一大段 `UserInfo`），不適合直接顯示。訊息取其中第一段 `Code=<數字> "<說明>"` 引號裡的說明（例如「…couldn’t be moved to the trash because you don’t have permission to access it.」）；找不到這種格式就取第一行的前 200 個字元；是空的就用「trash exited <結束碼>」。
 - `exec` 丟出例外（找不到 `trash`）回傳 `failed`，訊息沿用 `run()` 的慣例：例外本身的訊息，沒有就是 `could not run /usr/bin/trash`。與 `movePath`、`copyPath` 一致。
 
 **為什麼不用 `rm`**：永久刪除救不回來，而 Kay 選的是垃圾桶。找不到 `trash` 時也不退回成 `rm`。
@@ -120,11 +120,21 @@
 
 ## Open Questions
 
-實作第一步在暫存資料夾確認，結果寫回這裡：
+`/usr/bin/trash -s` 的行為已在 repo 外的暫存資料夾實測（2026-12-03，macOS 26.6.2）：
 
-- `trash` 遇到符號連結是移走連結本身，還是連結指向的東西。
-- `trash` 遇到壞掉的符號連結的行為（它底層不一定和一般的符號連結走同一條路，可能回報不存在或失敗）。
-- `trash -s` 在失敗時（唯讀的上層資料夾、不存在的路徑）的結束碼與 stderr。
+| 對象 | 結束碼 | 結果 |
+| --- | --- | --- |
+| 一般檔案 | 0 | 原處消失，stderr 是空的 |
+| 含內容的資料夾 | 0 | 原處消失 |
+| 指向檔案的符號連結 | 0 | 連結消失，目標檔案還在且內容不變 |
+| 指向資料夾的符號連結 | 0 | 連結消失，目標資料夾與裡面的檔案都還在 |
+| 壞掉的符號連結 | 0 | 連結消失 |
+| 唯讀資料夾裡的檔案 | 5 | 檔案還在；stderr 一行很長的錯誤，內含 `Code=513 "…couldn’t be moved to the trash because you don’t have permission to access it."` |
+| 不存在的路徑 | 5 | stderr 內含 `Code=4 "The file … doesn’t exist."` |
+
+符號連結只移走連結本身，壞掉的符號連結也刪得掉，設計不用改。失敗時的 stderr 格式促成了 D1 的訊息擷取規則。
+
+沒有確認到的：測試檔是否真的出現在垃圾桶、能不能「放回原處」。垃圾桶資料夾受 macOS 的隱私保護，從終端機列不出來（`Operation not permitted`），要在 Finder 看。列入 tasks 7.2 請 Kay 確認。外接磁碟上的行為沒有測。
 
 無法在實作前用指令確認、留到實機確認（tasks 7.2）再寫回這裡的：
 
