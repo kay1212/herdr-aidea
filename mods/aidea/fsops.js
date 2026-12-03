@@ -117,3 +117,30 @@ const cleanup = async (exec, tmp, result) => {
   }
   return result;
 };
+
+const TRASH_PROGRAM = "/usr/bin/trash";
+const TRASH_MESSAGE_LIMIT = 200;
+
+// trash 失敗時的 stderr 是一整行很長的 Cocoa 錯誤，只有引號裡的句子是給人看的。
+const trashFailureMessage = (r) => {
+  const stderr = String(r.stderr ?? "");
+  const sentence = /Code=\d+ "([^"]+)"/.exec(stderr);
+  if (sentence) return sentence[1];
+  const firstLine = stderr.split("\n")[0].slice(0, TRASH_MESSAGE_LIMIT);
+  return firstLine || `trash exited ${r.code}`;
+};
+
+// 拒絕相對路徑與根目錄，避免呼叫端的 bug 變成丟掉不該丟的東西。
+const isTrashable = (p) => typeof p === "string" && p.startsWith("/") && p !== "/" && !p.endsWith("/");
+
+export const trashPath = async (exec, p) => {
+  if (!isTrashable(p)) return fail("failed", `refusing to delete ${String(p)}`);
+  try {
+    if (!(await present(exec, p))) return fail("missing");
+    const r = await run(exec, TRASH_PROGRAM, ["-s", p], { timeout: 30000 });
+    if (r.code !== 0) return fail("failed", trashFailureMessage(r));
+    return (await present(exec, p)) ? fail("failed", "not moved to the Trash") : ok();
+  } catch (e) {
+    return fail("failed", errorMessage(e));
+  }
+};

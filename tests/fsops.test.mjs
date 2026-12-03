@@ -4,7 +4,7 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { makeFile, makeDir, movePath, copyPath } from "../mods/aidea/fsops.js";
+import { makeFile, makeDir, movePath, copyPath, trashPath } from "../mods/aidea/fsops.js";
 
 const exec = (cmd, args, opts = {}) => new Promise((resolve, reject) => {
   execFile(cmd, args, { cwd: opts.cwd, timeout: opts.timeout }, (err, stdout, stderr) => {
@@ -322,4 +322,94 @@ test("copyPath 搬移成功後 rmdir 失敗仍回傳 ok，且暫存資料夾被�
   assert.deepEqual(await copyPath(rmdirRejects, path.join(d, "a"), path.join(d, "b")), { ok: true });
   assert.equal(fs.readFileSync(path.join(d, "b"), "utf8"), "a");
   noLeftovers(d);
+});
+
+const TRASH = "/usr/bin/trash";
+const PROJECT_FILE = "/path/to/project/a.js";
+
+const fakeTrash = ({ exists = true, onTrash }) => {
+  const calls = [];
+  let present = exists;
+  const fake = async (cmd, args) => {
+    calls.push([cmd, args]);
+    if (cmd === "sh") return { code: present ? 0 : 1 };
+    if (cmd !== TRASH) throw new Error(`unexpected ${cmd}`);
+    const r = await onTrash();
+    if (r.code === 0 && r.gone !== false) present = false;
+    return r;
+  };
+  fake.calls = calls;
+  return fake;
+};
+
+const trashCalls = (fake) => fake.calls.filter(([cmd]) => cmd === TRASH);
+
+test("trashPath 成功：只呼叫一次 trash，參數是 -s 加路徑", async () => {
+  const fake = fakeTrash({ onTrash: async () => ({ code: 0 }) });
+  assert.deepEqual(await trashPath(fake, PROJECT_FILE), { ok: true });
+  assert.deepEqual(trashCalls(fake), [[TRASH, ["-s", PROJECT_FILE]]]);
+});
+
+test("trashPath 結束碼 0 但路徑還在", async () => {
+  const fake = fakeTrash({ onTrash: async () => ({ code: 0, gone: false }) });
+  assert.deepEqual(await trashPath(fake, PROJECT_FILE), { ok: false, code: "failed", message: "not moved to the Trash" });
+});
+
+test("trashPath 失敗：沒有 Code= 時取 stderr 第一行", async () => {
+  const fake = fakeTrash({ onTrash: async () => ({ code: 1, stderr: "some reason\nmore" }) });
+  assert.deepEqual(await trashPath(fake, PROJECT_FILE), { ok: false, code: "failed", message: "some reason" });
+});
+
+test("trashPath 失敗：取 Code=<數字> 引號裡的句子", async () => {
+  const stderr = [
+    '2026-12-03 16:02:11.385 trash[89593:81402305] # Error attempting to move /path/to/project/ro/locked.txt to the trash folder, Error Domain=NSCocoaErrorDomain Code=513 "“locked.txt” couldn’t be moved to the trash because you don’t have permission to access it." UserInfo={NSURL=file:///path/to/project/ro/locked.txt, NSUserStringVariant=Trash, NSUnderlyingError=0x1 {Error Domain=NSOSStatusErrorDomain Code=-5000 "afpAccessDenied: Insufficient access privileges for operation"}}',
+    "Terminating due to errors.",
+  ].join("\n");
+  const fake = fakeTrash({ onTrash: async () => ({ code: 5, stderr }) });
+  assert.deepEqual(await trashPath(fake, PROJECT_FILE), {
+    ok: false,
+    code: "failed",
+    message: "“locked.txt” couldn’t be moved to the trash because you don’t have permission to access it.",
+  });
+});
+
+test("trashPath 失敗：很長的單行 stderr 截成 200 字", async () => {
+  const fake = fakeTrash({ onTrash: async () => ({ code: 5, stderr: `${"x".repeat(500)}\nTerminating due to errors.` }) });
+  const r = await trashPath(fake, PROJECT_FILE);
+  assert.equal(r.code, "failed");
+  assert.equal(r.message, "x".repeat(200));
+});
+
+test("trashPath 失敗：stderr 是空的", async () => {
+  const fake = fakeTrash({ onTrash: async () => ({ code: 1, stderr: "" }) });
+  assert.deepEqual(await trashPath(fake, PROJECT_FILE), { ok: false, code: "failed", message: "trash exited 1" });
+});
+
+test("trashPath 路徑一開始就不存在", async () => {
+  const fake = fakeTrash({ exists: false, onTrash: async () => ({ code: 0 }) });
+  assert.equal((await trashPath(fake, PROJECT_FILE)).code, "missing");
+  assert.deepEqual(trashCalls(fake), []);
+});
+
+test("trashPath exec 對 trash reject 且沒有訊息", async () => {
+  const fake = fakeTrash({ onTrash: async () => { throw new Error(); } });
+  const r = await trashPath(fake, PROJECT_FILE);
+  assert.equal(r.code, "failed");
+  assert.notEqual(r.message, "");
+});
+
+for (const bad of ["", "/", "src/a.js", "/path/to/project/", undefined, null, 42]) {
+  test(`trashPath 拒絕 ${JSON.stringify(bad) ?? "undefined"}`, async () => {
+    const fake = fakeTrash({ onTrash: async () => ({ code: 0 }) });
+    assert.deepEqual(await trashPath(fake, bad), { ok: false, code: "failed", message: `refusing to delete ${String(bad)}` });
+    assert.deepEqual(fake.calls, []);
+  });
+}
+
+test("真的丟進垃圾桶", { skip: process.env.AIDEA_TEST_TRASH !== "1" }, async (t) => {
+  const d = tmp(t);
+  const file = path.join(d, `aidea-trash-test-${Math.random().toString(36).slice(2)}.txt`);
+  w(file);
+  assert.deepEqual(await trashPath(exec, file), { ok: true });
+  assert.equal(fs.existsSync(file), false);
 });
