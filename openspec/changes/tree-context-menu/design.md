@@ -40,13 +40,15 @@ Herdr 元件提供的：`on_mouse_down("right", (event, cx) => …)`，事件帶
 
 ### D1 選單畫在編輯器裡，狀態放在 view 上
 
+選單的畫面、各項目的動作、操作後的同步都在 `mods/aidea/treemenu.js`，寫成以 view 為第一個參數的函式（`openTreeMenu`、`closeTreeMenu`、`renderTreeMenu`、`submitName`、`applyMove`）。`editor.js` 只負責接線：右鍵事件、Esc、指令列的名稱模式、存檔的鎖、`pollDisk`。分開是因為這些加起來太大，不適合全塞進 `editor.js`。
+
 `this.menu = { target: { path, dir }, x, y } | null`。`target.path` 是相對根目錄的路徑，空白處是 `{ path: "", dir: true }`。
 
 取得位置用三層處理器：
 
 1. 樹的每一列 `on_mouse_down("right")`：記下 `this.menuTarget = { path, dir }`。不停止冒泡。
 2. 樹的容器 `on_mouse_down("right")`：沒有 `menuTarget` 時表示點在空白處，用根目錄當對象。不停止冒泡。
-3. 編輯器最外層 `aidea-root` 的 `on_mouse_down("right")`：有 `menuTarget` 才處理，處理完清掉。
+3. 編輯器最外層 `aidea-root` 的 `on_mouse_down("right")`：先取出並清掉 `menuTarget`，有值才往下處理。
 
 第 3 層做的事：
 
@@ -54,7 +56,7 @@ Herdr 元件提供的：`on_mouse_down("right", (event, cx) => …)`，事件帶
 - 位置用 `event.local_position` 除以 `settings().zoom ?? 1`。`aidea-root` 的大小用 `on_size_change` 記下來，同樣除以 zoom，交給 D2 的 `menuPosition`。
 - 呼叫 `this.handle.focus()`。焦點原本在終端機時，不這樣做 Esc 會送進終端機。
 
-`aidea-root` 加上 `relative()` 當定位基準。選單是它最後一個子元素，`absolute()` 加 `left`、`top`。
+`aidea-root` 加上 `relative()` 當定位基準。選單是它最後一個子元素，分成兩層：外層是一個普通的 `div`（`aidea-tree-menu`），帶 `absolute()`、`left`、`top`、寬高、邊框與滑鼠處理器；裡面才是可捲動的 `v_flex`（`aidea-tree-menu-list`，`overflow_y_scrollbar()`）。兩者不能是同一個元素：主機會把帶 `overflow_*_scrollbar` 的元素包進一層照版面排列的容器，`absolute()` 就失效，選單會被排到狀態列下面並把畫面撐開（2026-12-03 安裝後實際發生，並用固定位置的實驗窗格對照兩種寫法確認）。外層比內容寬高各多 2px，容納 1px 的邊框，否則放得下的選單也會出現捲軸。
 
 關閉時機：選了項目、選單的 `on_mouse_down_out`、Esc、`switchTo` 換專案、專案樹被關掉。
 
@@ -62,7 +64,7 @@ Esc 要改兩處：`onKey` 開頭的提早返回條件加上選單（`!this.menu
 
 **為什麼不用 Herdr 的彈出視窗**：彈出視窗是另一個 view 實體，選了項目要透過共用狀態通知編輯器，還要指明是哪個根目錄、窗格還是停靠面板。Kay 已選定畫在編輯器裡。
 
-**待確認（實作第一步先驗證）**：見 Open Questions。
+實作前的元件行為驗證結果見 Open Questions。
 
 ### D2 純邏輯模組 `mods/aidea/tree.js`
 
@@ -78,9 +80,12 @@ Esc 要改兩處：`onKey` 開頭的提早返回條件加上選單（`!this.menu
 - `containerOf(target)`：新增與貼上落在哪個資料夾。資料夾就是它自己，檔案是它的上層。
 - `checkName(name)`：回傳錯誤訊息或 `null`。拒絕空字串、`.`、`..`、含 `/`、含控制字元、前後有空白。
 - `renameSelection(name, dir)`：Rename 輸入框預先選取的範圍。資料夾全選；沒有 `.` 或只有開頭一個 `.`（例如 `.gitignore`）全選；其餘選到最後一個 `.` 之前。
-- `pasteDestination(clip, target)`：回傳 `{ from, to }` 或 `{ error }`。`to` 是目的資料夾加來源的名稱。拒絕：把資料夾貼進自己或自己的子孫；剪下後貼回原本的資料夾（來源與目的相同，回傳「沒有變動」）。
+- `pasteDestination(clip, target)`：回傳 `{ from, to }` 或 `{ error }`。`to` 是目的資料夾加來源的名稱。把資料夾貼進自己或自己的子孫回傳 `{ error }`。剪下後貼回原本的資料夾（來源與目的相同）回傳 `{ same: true }`，呼叫的人什麼都不做，也不顯示訊息。
 - `rewritePath(path, from, to)`：`path` 等於 `from` 或在 `from` 底下就換成 `to` 開頭，否則原樣回傳。`from` 是空字串時原樣回傳。呼叫的人負責傳入同一種形式：分頁與歷史用絕對路徑，樹與剪貼狀態用相對路徑。
-- `menuPosition(point, size, bounds)`：選單超出下緣就往上翻，超出右緣就往左移，最後夾在範圍內。
+- `menuSize(items)`：內容的寬高。寬 200；高是上下內距 8 加每個項目 24、每條分隔線 9。
+- `menuPosition(point, size, bounds)`：回傳 `{ x, y, height }`。選單超出下緣就往上翻，超出右緣就往左移，最後夾在範圍內；`height` 是夾過的高度，範圍比選單矮時選單內部捲動。
+- `joinPath(dir, name)`：`dir` 是空字串時回傳 `name`。
+- `rewriteAll(paths, from, to)`：對一批路徑套用 `rewritePath`，樹的展開狀態用它整批改寫。
 - `lockedBy(path, lock)`：`path` 是否等於鎖住的任一路徑或在它底下（D7）。
 
 ### D3 名稱輸入用指令列
@@ -92,6 +97,8 @@ Esc 要改兩處：`onKey` 開頭的提早返回條件加上選單（`!this.menu
 1. Rename 且名稱與原本完全相同：關閉指令列，不做任何事，不顯示訊息。
 2. `checkName` 不通過：留在指令列，用 `say` 顯示原因。
 3. 執行操作。成功才關閉指令列；失敗留在指令列讓使用者改名稱。
+
+輸入框整個 view 只有一個，指令列卻是每個工作區各一份。停靠面板換專案時，如果離開的那個工作區開著 `name` 模式的指令列，就把它關掉；否則回來時會看到舊的標題配上在別的專案打的字。操作完成後關閉的是送出當下那個工作區的指令列，而且只在它仍是同一個指令列時才關，不會關掉使用者之後另開的。
 
 ### D4 檔案剪貼狀態放在工作區
 
@@ -109,7 +116,7 @@ Copy 貼到來源所在的資料夾時，名稱會相同，依「目標已存在
 
 Herdr 裡同時有多個終端機與代理程式在動專案檔案，檢查與執行之間有東西出現不是純理論。
 
-改用一段內嵌的 Perl 小程式（`perl -e`，macOS 內建 `/usr/bin/perl`），核心是系統呼叫 `rename`，它只認精確的目的路徑，不會把來源放進目的資料夾裡。這個「精確搬移」的步驟：
+改用一段內嵌的 Perl 小程式（`perl -e <程式> -- <from> <to>`，macOS 內建 `/usr/bin/perl`），核心是系統呼叫 `rename`，它只認精確的目的路徑，不會把來源放進目的資料夾裡。這個「精確搬移」的步驟：
 
 1. `lstat` 來源；不存在就失敗。
 2. `lstat` 目的。存在且和來源是同一個檔案（裝置與 inode 相同）時，有兩種可能，要分開：
@@ -129,7 +136,7 @@ Herdr 裡同時有多個終端機與代理程式在動專案檔案，檢查與�
 | New Directory | `mkdir -- <path>`（不加 `-p`，已存在會失敗） |
 | New File | `sh -c 'set -C; : > "$1"' sh <path>`（noclobber，已存在會失敗） |
 | Rename、Cut 貼上 | 精確搬移 |
-| Copy 貼上 | 先 `lstat` 目的路徑，已存在就直接拒絕（只是為了不白白複製大資料夾，真正的保障仍是最後的精確搬移）。然後在目的資料夾裡 `mkdir` 一個名稱隨機的暫存資料夾（`.aidea-paste-<隨機字串>`），`cp -R -- <from> <暫存>/` 複製進去，再把 `<暫存>/<名稱>` 精確搬移到目的路徑，最後 `rmdir` 暫存資料夾。任何一步失敗就 `rm -rf --` 那個暫存資料夾 |
+| Copy 貼上 | 先用 `sh -c '[ -e "$1" ] \|\| [ -L "$1" ]'` 看目的路徑，已存在就直接拒絕（只是為了不白白複製大資料夾，真正的保障仍是最後的精確搬移）；同樣方式看來源，不存在就回報。然後在目的資料夾裡 `mkdir` 一個名稱隨機的暫存資料夾（`.aidea-paste-<隨機字串>`），`cp -R -- <from> <暫存>/` 複製進去，再把 `<暫存>/<名稱>` 精確搬移到目的路徑，最後 `rmdir` 暫存資料夾。複製或搬移失敗就 `rm -rf --` 那個暫存資料夾。搬移成功之後就算成功：`rmdir` 失敗只會再試一次 `rm -rf`，不影響回傳的結果 |
 
 路徑一律以參數陣列傳遞，不組進 shell 或 Perl 的程式字串。
 
@@ -137,7 +144,11 @@ Herdr 裡同時有多個終端機與代理程式在動專案檔案，檢查與�
 
 **為什麼是 Perl**：一般的桌面程式可以直接呼叫作業系統「改名，目的已存在就失敗」的功能，mod 做不到（見 Context），而 `mv`、`cp` 沒有把這個保證開放出來。Perl 是 macOS 內建、不必安裝、又能直接呼叫這些系統功能的工具，在這裡只是通往系統呼叫的路。Kay 2026-12-03 同意依賴它。
 
-這些函式放在新模組 `mods/aidea/fsops.js`，不匯入 Herdr，`exec` 由呼叫的人傳入：編輯器傳 Herdr 的 `exec`，測試傳一個用 `node:child_process` 包的版本，在暫存資料夾對真實檔案執行。每個函式回傳 `{ ok: true }` 或 `{ ok: false, error }`。
+這些函式放在新模組 `mods/aidea/fsops.js`，不匯入 Herdr，`exec` 由呼叫的人傳入：編輯器傳 Herdr 的 `exec`，測試傳一個用 `node:child_process` 包的版本，在暫存資料夾對真實檔案執行。`fsops.js` 沒有任何匯入（路徑的拆解與組合用自己的字串函式），因為沒有確認過主機的執行環境載入得到 Node 的內建模組。
+
+每個函式回傳 `{ ok: true }` 或 `{ ok: false, code, message }`，不丟出例外。`code` 是 `exists`、`missing`、`xdev`、`failed` 之一：Perl 程式的結束碼 17、2、18 分別對應前三個，其餘是 `failed`。`message` 取 stderr 的第一行；是空的就用「程式名 exited 結束碼」；程式啟動不了用例外的訊息。`mkdir` 與建立空檔失敗時，再看一次路徑是否存在，存在就回報 `exists`，否則 `failed`。
+
+時限：搬移與建立 10 秒，複製的 `cp` 120 秒。
 
 失敗一律用 `say` 顯示一行原因，不改動分頁與剪貼狀態，並重新讀取相關資料夾。
 
@@ -149,8 +160,8 @@ Herdr 裡同時有多個終端機與代理程式在動專案檔案，檢查與�
 
 1. 改名與搬移：`applyMove`（D8）。
 2. 清掉 `lib.js` 裡這個根目錄的檔案清單快取（搜尋彈窗 30 秒內才不會列出舊路徑）。
-3. New File、New Directory、Paste：目的資料夾不是根目錄就加進 `tree.expanded`，新項目才看得到。
-4. 重新讀取受影響的資料夾（來源的上層與目的資料夾）。
+3. 目的資料夾不是根目錄就加進 `tree.expanded`，新項目才看得到（New File、New Directory、Paste、Rename 都一樣；Rename 的目的資料夾本來就是展開的）。
+4. 重新讀取受影響的資料夾（來源的上層與目的資料夾），並等它完成。`loadDir` 回傳一個 promise，在清單寫進樹之後才完成；每個資料夾有一個遞增的序號，較舊的那次讀取如果比較晚回來就丟掉，不會蓋掉操作之後的清單。
 5. New File 成功且這個 `ws` 仍是畫面上的工作區：開啟該檔。
 6. 持久化、解除 D7 的鎖、`cx.notify()`。
 
@@ -176,7 +187,7 @@ Herdr 裡同時有多個終端機與代理程式在動專案檔案，檢查與�
 
 ### D8 只同步發動操作的那個編輯器
 
-`applyMove(root, from, to)`：對這個 view 裡根目錄相符的工作區（畫面上的與背景的），用 `rewritePath` 改寫 `tabs[].path`、`back`、`forward`（絕對路徑），以及 `tree.expanded`、`tree.entries` 的鍵、`clip.path`（相對路徑）。
+`applyMove(view, root, from, to)`（在 `treemenu.js`，`from`、`to` 是相對根目錄的路徑）：對這個 view 裡根目錄相符的工作區（`view.workspaces` 裡的，加上畫面上的那一個，因為編輯窗格的工作區不在那個 Map 裡），用 `rewritePath` 改寫 `tabs[].path`、`back`、`forward`（絕對路徑），以及 `tree.expanded`、`tree.entries` 的鍵、`clip.path`（相對路徑）。
 
 **不同步其他編輯器實體**。同一個專案同時開在停靠面板與編輯窗格（或兩個編輯窗格）時，只有發動操作的那一個跟上新路徑；另一個的分頁仍指向舊路徑，幾秒後顯示「檔案已在磁碟上刪除」，那邊若有未存檔的修改，存檔會失敗，要自己把內容複製出來。
 
@@ -227,3 +238,20 @@ Kay 確認只用停靠面板（2026-12-03），所以不做。考慮過的做法
 - 縮放 1.2 時，`local_position` 除以 `settings().zoom` 得到的位置正好在滑鼠處（同一列得到 y = 111，除以 1.2 是 92.5，仍在 72–96 內），Kay 目視確認位置正確。
 
 沒有另外確認的：`on_size_change` 回報的大小在縮放不是 1 時的單位。依 Herdr 的說明文件除以 zoom；它只影響選單靠近邊緣時的翻轉判斷，不影響選單出現的位置。
+
+安裝後才發現、實驗沒有涵蓋到的：實驗用的浮動方塊沒有設捲動，所以沒發現「捲動與定位不能設在同一個元素」（見 D1）。之後做這類實驗，要用和正式程式相同的寫法。
+
+實機確認（Kay 2026-12-03，暫存專案）：十個項目、選單的開關與位置、改名的預選、改名有未存檔修改的檔案後存檔、只改大小寫、剪下與複製的各種貼上、限定資料夾的搜尋都正常。沒有手動試的：不同磁碟區、硬連結、操作進行中的鎖與時限、停靠面板在操作途中換專案、切換專案時關閉選單與名稱指令列。
+
+留待之後決定的（最終審查列為不必現在改）：
+
+- 選單關閉後（Esc、Cut、Copy、Copy Path、貼上之後）鍵盤焦點留在編輯器最外層，要點一下程式碼區才能繼續打字。規格只要求開啟時移動焦點。
+- Copy 沒有任何提示；Cut 會讓該列變暗，Copy Path 會顯示 `Copied path`。
+- 從選單開的 Find in Files… 不帶入目前選取的文字；工具列的按鈕會帶入。
+- 改名換了副檔名之後，分頁的語法上色維持原本的語言，重開分頁才會換（編輯元件的語言在建立時就固定）。
+- `applyMove` 與失敗訊息的組合是判斷邏輯，卻放在匯入主機的 `treemenu.js` 裡，沒有單元測試。可以搬進 `tree.js`。
+- `fsops.js`：行程被訊號中止而結束碼是 `null` 時，訊息會是「exited null」；錯誤訊息的取得假設每個例外都經過同一個包裝函式。
+- 檔案 `a` 存在時不能新增資料夾 `a`（反之亦然）：同一個資料夾裡名稱不能重複，這是檔案系統的規則，Kay 2026-12-03 確認不用改。
+- Delete 不在這個 change 裡。Kay 2026-12-03 決定另開 change。
+
+最終審查沒有判斷、留在這裡備查的情況：分頁還在讀取時檔案被改名，會顯示找不到檔案；結果面板裡列著的路徑之後被搬走，點了會開出找不到檔案的分頁；停靠面板在選單開著時被隱藏，選單的狀態會留到下一次按下滑鼠。

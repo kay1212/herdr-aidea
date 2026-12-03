@@ -78,7 +78,7 @@ mods/aidea-setup/
 
 - 三層右鍵處理器，都不停止冒泡：樹的每一列記下 `this.menuTarget = { path, dir }`；樹的容器在 `menuTarget` 還沒設時補上根目錄 `{ path: "", dir: true }`（點在空白處）；最外層 `aidea-root` 的處理器呼叫 `openTreeMenu`，有 `menuTarget` 才開，開完清掉。順序靠事件從內層往外層冒泡。
 - 位置用最外層拿到的 `event.local_position`。事件座標與 `on_size_change` 的大小都是視窗像素，要除以 `settings().zoom`（沒有就當 1）才能與版面數值混用；`rootSize` 記的是除過的大小，交給 `menuPosition` 做翻轉與夾住。縮放 1.2 時實測位置正確；`on_size_change` 的單位在縮放不是 1 時沒有另外確認，它只影響靠近邊緣時的翻轉。
-- 選單是 `aidea-root` 最後一個子元素，`absolute()` 加 `left`、`top`；`aidea-root` 加了 `relative()` 當定位基準。選單上的左右鍵都 `stop_propagation`，不然點選單會穿到下面的編輯元件。
+- 選單是 `aidea-root` 最後一個子元素；`aidea-root` 加了 `relative()` 當定位基準。選單分兩層：外層是普通的 `div`（`aidea-tree-menu`），帶 `absolute()`、`left`、`top`、寬高、邊框與滑鼠處理器；裡面才是可捲動的 `v_flex`（`aidea-tree-menu-list`）。外層比內容寬高各多 2px，容納 1px 的邊框。選單上的左右鍵都 `stop_propagation`，不然點選單會穿到下面的編輯元件。
 
 **關閉時機與 Esc**
 
@@ -344,6 +344,7 @@ mod 資料夾也一樣跟著安裝紀錄走：`files.sha256` 裡出現過、repo
 - `set_selected_range` 會把目標捲進可視範圍，但只捲到剛好看得見（貼在邊緣）。`jumpOffset` 先選目標下方 12 行，再隔 35ms 選上方 6 行，最後選目標，讓目標落在畫面內側。後兩步由 `settle()` 在 `render` 時排程。
 - 對 `InputState` 呼叫 `set_value` 不一定觸發 `change` 事件，所以 `findStep` 會比對 `bar.query` 與輸入框內容，不同就重算。
 - `overflow_y_scrollbar` 的清單需要明確高度，用 `max_h` 會塌成零高。
+- `overflow_*_scrollbar` 和 `absolute()` 不能設在同一個元素：主機會把可捲動的元素包進一層照版面排列的容器，定位就失效，元素被排進一般的版面並把畫面撐開。要浮動又要捲動，就把可捲動的元素放進一個帶 `absolute()` 的普通 `div` 裡。
 - `render` 執行期間不能呼叫 `set_selected_range`，Herdr 會拒絕並顯示「This view could not be re-rendered」。開檔請求是在 `render` 裡偵測到的，所以實際的開檔（對已載入的分頁會立刻移動選取）要丟到 `cx.spawn` 的工作裡做。`findSync` 留在 `render` 裡是因為它只讀不寫編輯元件。
 - 程式呼叫 `EditorState.set_value` 是否觸發 `change` 沒有確認過，所以 dirty 用「目前內容是否等於 `disk`」判斷，不依賴旗標。
 - QuickJS 是否支援 `findLast` 不確定，檔案內自備 `findLast` / `findLastIndex`。

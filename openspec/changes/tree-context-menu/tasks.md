@@ -64,9 +64,9 @@
 
 ## 8. 安裝與確認
 
-- [ ] 8.1 `node --test` 全部通過；`git add` 新檔案後跑 `scripts/install.sh --dry-run` 確認清單；問過 Kay 後執行 `scripts/install.sh`；`herdr-app status` 無錯誤
-- [ ] 8.2 在 repo 外的暫存專案用截圖確認選單會出現（右鍵無法用指令送出的話，這一項交給 Kay）
-- [ ] 8.3 交給 Kay 手動確認清單，一律在暫存專案上試，窗格形式與停靠面板形式各一次：
+- [x] 8.1 `node --test` 全部通過；`git add` 新檔案後跑 `scripts/install.sh --dry-run` 確認清單；問過 Kay 後執行 `scripts/install.sh`；`herdr-app status` 無錯誤
+- [x] 8.2 在 repo 外的暫存專案用截圖確認選單會出現（右鍵無法用指令送出的話，這一項交給 Kay）
+- [x] 8.3 交給 Kay 手動確認清單，一律在暫存專案上試，窗格形式與停靠面板形式各一次：
   - 在檔案、資料夾、空白處按右鍵，項目符合規格；在最下面一列按右鍵選單不超出範圍
   - 點選單外、按 Esc 關閉（指令列與結果面板都沒開時；結果面板開著時）；焦點在終端機時從停靠面板開選單再按 Esc
   - 縮放不是 1 時選單在滑鼠位置
@@ -78,4 +78,4 @@
   - Copy Path、Copy Relative Path 貼到終端機看內容（含空白處）
   - Find Usages：類別檔、沒有引用的檔
   - Find in Files…：資料夾、檔案、空白處；切到 Files 模式再切回來
-- [ ] 8.4 依 Kay 回報的結果修正，並把 `docs/spec.md` 裡確認過的條目改成已驗證
+- [x] 8.4 依 Kay 回報的結果修正，並把 `docs/spec.md` 裡確認過的條目改成已驗證
