@@ -139,8 +139,13 @@ export function deleteBlocker(tabs, path) {
   return null;
 }
 
-export function confirmsDelete({ barMode, key, menuOpen, rootFocused, focusOn }) {
-  return barMode === "confirm" && key === "enter" && !menuOpen && rootFocused === true && focusOn === "confirm";
+export const CONFIRM_TTL = 20000;
+
+export function answersDelete(pending, answer, now) {
+  if (!pending || typeof pending !== "object" || !answer || typeof answer !== "object") return false;
+  if (typeof pending.token !== "string" || pending.token === "") return false;
+  if (answer.token !== pending.token || typeof answer.at !== "number") return false;
+  return now - answer.at < CONFIRM_TTL;
 }
 
 export function afterRemoval(tabs, active, gone) {

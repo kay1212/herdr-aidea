@@ -17,7 +17,8 @@ import {
   removedBy,
   deleteBlocker,
   afterRemoval,
-  confirmsDelete,
+  answersDelete,
+  CONFIRM_TTL,
 } from "../mods/aidea/tree.js";
 
 const ids = (items) => items.map((i) => (i.separator ? "|" : i.id)).join(" ");
@@ -198,20 +199,25 @@ test("afterRemoval：有修改的分頁留著，鄰居不受影響", () => {
   assert.deepEqual(afterRemoval([R("/p/src/a.js"), R("/p/src2/a.js", true)], 1, "/p/src"), { keep: [1], active: 0 });
 });
 
-const armed = { barMode: "confirm", key: "enter", menuOpen: false, rootFocused: true, focusOn: "confirm" };
-test("confirmsDelete：確認列等著鍵盤時，Enter 才算確認", () => {
-  assert.equal(confirmsDelete(armed), true);
+const pending = { token: "t1" };
+test("answersDelete：同一個對象的回覆在時限內才算確認", () => {
+  assert.equal(answersDelete(pending, { token: "t1", at: 1000 }, 1500), true);
+  assert.equal(answersDelete(pending, { token: "t1", at: 1000 }, 1000 + CONFIRM_TTL - 1), true);
+  assert.equal(answersDelete(pending, { token: "t1", at: 1000 }, 1000 + CONFIRM_TTL), false);
 });
-test("confirmsDelete：結果面板或程式碼拿著鍵盤時，Enter 不算確認", () => {
-  assert.equal(confirmsDelete({ ...armed, focusOn: "panel" }), false);
-  assert.equal(confirmsDelete({ ...armed, focusOn: "editor" }), false);
-  assert.equal(confirmsDelete({ ...armed, rootFocused: false }), false);
+test("answersDelete：token 不同或沒有等待中的確認時不算", () => {
+  assert.equal(answersDelete(pending, { token: "t2", at: 1000 }, 1500), false);
+  assert.equal(answersDelete(null, { token: "t1", at: 1000 }, 1500), false);
+  assert.equal(answersDelete(undefined, { token: "t1", at: 1000 }, 1500), false);
 });
-test("confirmsDelete：選單開著時，Enter 不算確認", () => {
-  assert.equal(confirmsDelete({ ...armed, menuOpen: true }), false);
+test("answersDelete：回覆缺漏或格式不對時不算", () => {
+  assert.equal(answersDelete(pending, null, 1500), false);
+  assert.equal(answersDelete(pending, undefined, 1500), false);
+  assert.equal(answersDelete(pending, "t1", 1500), false);
+  assert.equal(answersDelete(pending, { token: "t1" }, 1500), false);
+  assert.equal(answersDelete(pending, { token: "t1", at: "1000" }, 1500), false);
 });
-test("confirmsDelete：不是確認列或不是 Enter", () => {
-  assert.equal(confirmsDelete({ ...armed, barMode: "name" }), false);
-  assert.equal(confirmsDelete({ ...armed, barMode: undefined }), false);
-  assert.equal(confirmsDelete({ ...armed, key: "escape" }), false);
+test("answersDelete：沒有 token 時兩邊相等也不算", () => {
+  assert.equal(answersDelete({ token: undefined }, { token: undefined, at: 1000 }, 1500), false);
+  assert.equal(answersDelete({}, { at: 1000 }, 1500), false);
 });
