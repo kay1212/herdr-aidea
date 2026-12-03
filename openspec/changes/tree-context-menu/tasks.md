@@ -1,7 +1,7 @@
 ## 1. 先驗證元件行為（design 的 Open Questions）
 
-- [ ] 1.1 用 repo 外的臨時實驗 mod 確認：`absolute()` 的元素畫在兄弟元素上方；`relative()` 的父元素是定位基準；滑鼠事件不會穿透到下面的編輯元件；右鍵事件從列冒泡到外層，外層拿得到 `local_position`；`on_mouse_down_out` 在選單外按下時觸發
-- [ ] 1.2 在縮放不是 1 的設定下確認 `local_position` 與 `on_size_change` 除以 `settings().zoom` 之後，`absolute()` 的元素正好在滑鼠位置（改縮放前先問 Kay，測完還原）
+- [x] 1.1 用 repo 外的臨時實驗 mod 確認：`absolute()` 的元素畫在兄弟元素上方；`relative()` 的父元素是定位基準；滑鼠事件不會穿透到下面的編輯元件；右鍵事件從列冒泡到外層，外層拿得到 `local_position`；`on_mouse_down_out` 在選單外按下時觸發
+- [x] 1.2 在縮放不是 1 的設定下確認 `local_position` 與 `on_size_change` 除以 `settings().zoom` 之後，`absolute()` 的元素正好在滑鼠位置（改縮放前先問 Kay，測完還原）
 - [ ] 1.3 結果記進 `docs/internals.md`。任何一項行不通就停下來找 Kay
 
 ## 2. 純邏輯與測試（`mods/aidea/tree.js`、`tests/tree.test.mjs`）
