@@ -64,7 +64,7 @@ Esc 先關右鍵選單，再關指令列，最後關結果面板。
 | Find Usages | 只有檔名主幹是合法識別字的檔案才有；用主幹當名稱找引用 |
 | Find in Files… | 開搜尋彈窗的全文模式，範圍限定在該資料夾（對象是檔案時用它所在的資料夾；根目錄不限定） |
 | Rename… | 在指令列改名，預先選取副檔名之前的部分；根目錄沒有這項 |
-| Delete… | 開確認彈窗（Enter 或點 `Delete` 刪除，Esc 或 `Cancel` 取消），確認後移到 macOS 的垃圾桶，可以放回原處；資料夾連同內容；根目錄沒有這項 |
+| Delete… | 開確認彈窗（說明列顯示相對路徑；Enter 或點 `Delete` 刪除，Esc 或 `Cancel` 取消），確認後移到 macOS 的垃圾桶，可以放回原處；資料夾連同內容；根目錄沒有這項 |
 
 共通規則：新增、改名、貼上都不覆蓋既有的東西，目標已存在（含壞掉的符號連結）就拒絕並提示；不修改任何檔案內容裡的引用；開著的分頁跟著新路徑，未存檔的修改保留；不支援跨磁碟區搬移（會提示，檔案留在原處）；同時只做一個檔案操作。刪除一律進垃圾桶，不永久刪除；被刪的檔案或資料夾底下有分頁帶著未存檔的修改時拒絕刪除並提示，沒有修改的分頁會跟著關閉。同一個專案開在另一個編輯器時，那一邊不會跟上新路徑。改名與搬移靠內建的 `perl`，刪除靠 macOS 15 起內建的 `/usr/bin/trash`，都只在 macOS 上驗證過。
 
@@ -116,10 +116,10 @@ Esc 先關右鍵選單，再關指令列，最後關結果面板。
 
 **用什麼做的：**
 
-- `mods/aidea/`：`main.js` 依 `props()` 選畫面（`role: "toggle"` 是分頁列的按鈕，`view: "search"` 是搜尋彈窗，`view: "confirm"` 是刪除的確認彈窗，其餘是編輯器；`role: "dock"` 讓編輯器以停靠面板的方式運作）；`editor.js`、`search.js`、`lib.js`、`link.js`、`toggle.js`、`setupview.js`（`view: "setup"`，把按鈕與面板加進目前的 layout）、`treemenu.js`（專案樹右鍵選單的畫面、動作與操作後的同步）、`confirmview.js`（`view: "confirm"`，刪除的確認彈窗，只顯示訊息與按鈕，回覆寫進 shared 狀態 `aidea.confirm`）、`dock.js`、`setup.js`、`tree.js` 與 `fsops.js`（不匯入 Herdr 的判斷邏輯與檔案操作，可用 `node --test` 測；`tree.js` 是選單項目、名稱檢查、路徑改寫等判斷，`fsops.js` 是建立、精確搬移、複製，`exec` 由呼叫的人傳入）；`mod.json` 有 `"place": "none"`、`"focusable": true`、`link_handlers` 與六個 `palette` 項目。
+- `mods/aidea/`：`main.js` 依 `props()` 選畫面（`role: "toggle"` 是分頁列的按鈕，`view: "search"` 是搜尋彈窗，`view: "confirm"` 是刪除的確認彈窗，其餘是編輯器；`role: "dock"` 讓編輯器以停靠面板的方式運作）；`editor.js`、`search.js`、`lib.js`、`link.js`、`toggle.js`、`setupview.js`（`view: "setup"`，把按鈕與面板加進目前的 layout）、`treemenu.js`（專案樹右鍵選單的畫面、動作與操作後的同步）、`confirmview.js`（`view: "confirm"`，刪除的確認彈窗，只顯示訊息與按鈕，回覆寫進 shared 狀態 `aidea.confirm`）、`dock.js`、`setup.js`、`tree.js` 與 `fsops.js`（不匯入 Herdr 的判斷邏輯與檔案操作，可用 `node --test` 測；`tree.js` 是選單項目、名稱檢查、路徑改寫等判斷，`fsops.js` 是建立、精確搬移、複製、移到垃圾桶，`exec` 由呼叫的人傳入）；`mod.json` 有 `"place": "none"`、`"focusable": true`、`link_handlers` 與六個 `palette` 項目。
 - `mods/aidea-files`、`aidea-symbols`、`aidea-text`、`aidea-recent`：1×1 的 popup，呼叫 `openOverlay({ mod: "aidea", kind: "dialog", frame: "none", width: 860, height: 0.74, props: { view: "search", mode } })` 後關掉自己。按鍵可以用名稱開 mod，但不能帶 props。
 - `mods/aidea-setup`：同樣是 1×1 的 popup，開 `{ mod: "aidea", kind: "popup", frame: "none", width: 1, height: 1, props: { view: "setup" } }` 後關掉自己。
-- 編輯窗格的 props：`{ root }`。搜尋彈窗的 props：`{ view: "search", mode, root?, seed? }`。確認彈窗的 props：`{ view: "confirm", token, title, detail, yes }`，由編輯器的 Delete… 以 `openOverlay({ mod: "aidea", kind: "dialog", frame: "none", width: 420, height: 170, props })` 開出。
+- 編輯窗格的 props：`{ root }`。搜尋彈窗的 props：`{ view: "search", mode, root?, seed? }`。確認彈窗的 props：`{ view: "confirm", token, title, detail, yes }`（`detail` 顯示對象的相對路徑加 `will be moved to the Trash.`），由編輯器的 Delete… 以 `openOverlay({ mod: "aidea", kind: "dialog", frame: "none", width: 420, height: 170, props })` 開出。
 - 來自 `gpui-kit`：`View`、`div`。
 - 來自 `gpui-base`：`Editor`、`EditorState`、`Input`、`InputState`、`ScrollHandle`、`v_flex`、`h_flex`。
 - 來自 `herdr`：`exec`、`readTextFile`、`writeTextFile`、`nextCommand`、`openOverlay`、`closeOverlay`、`panes`、`focused`、`shared`、`setShared`、`run`、`props`、`theme`、`settings`、`window`、`checking`、`layout`、`layouts`、`notify`。
