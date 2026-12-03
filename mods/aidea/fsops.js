@@ -1,5 +1,3 @@
-import path from "node:path";
-
 // mv -n 會把檔案移進同名資料夾，rename(2) 對同一檔案的兩個硬連結會假裝成功，
 // 所以先用 O_EXCL 或 mkdir 佔住目的，再 rename 蓋上去。
 const MOVE_SCRIPT = String.raw`
@@ -29,6 +27,10 @@ if (!rename($from, $to)) {
 
 const EXIT_CODES = { 17: "exists", 2: "missing", 18: "xdev" };
 const PRESENT = '[ -e "$1" ] || [ -L "$1" ]';
+
+const dirname = (p) => p.slice(0, p.lastIndexOf("/")) || "/";
+const basename = (p) => p.slice(p.lastIndexOf("/") + 1);
+const join = (dir, name) => `${dir}/${name}`;
 
 const ok = () => ({ ok: true });
 const fail = (code, message = "") => ({ ok: false, code, message });
@@ -71,7 +73,7 @@ export const copyPath = async (exec, from, to) => {
     if (!(await present(exec, from))) return fail("missing");
 
     // 先複製到同資料夾的暫存目錄再精確搬移，cp -R 不會拒絕覆蓋既有檔案。
-    tmp = path.join(path.dirname(to), `.aidea-paste-${Date.now().toString(36)}${randomSuffix()}`);
+    tmp = join(dirname(to), `.aidea-paste-${Date.now().toString(36)}${randomSuffix()}`);
     const made = await exec("mkdir", ["--", tmp]);
     if (made.code !== 0) {
       const failure = fail("failed", firstLine(made.stderr));
@@ -82,7 +84,7 @@ export const copyPath = async (exec, from, to) => {
     const copied = await exec("cp", ["-R", "--", from, `${tmp}/`], { timeout: 120000 });
     if (copied.code !== 0) return await cleanup(exec, tmp, fail("failed", firstLine(copied.stderr)));
 
-    const moved = await movePath(exec, path.join(tmp, path.basename(from)), to);
+    const moved = await movePath(exec, join(tmp, basename(from)), to);
     if (!moved.ok) return await cleanup(exec, tmp, moved);
 
     await exec("rmdir", ["--", tmp]);
