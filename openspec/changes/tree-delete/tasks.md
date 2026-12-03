@@ -24,16 +24,16 @@
 
 ## 5. 編輯器接線（`mods/aidea/editor.js`）
 
-- [ ] 5.1 `renderBar` 的 `confirm` 模式：訊息、`Delete` 與 `Cancel` 按鈕、提示文字
-- [ ] 5.2 `onKey`：`bar.mode === "confirm"`、按鍵是 `enter`、`!this.menu`、`this.handle.is_focused()` 四個條件都成立才呼叫 `confirmBar` 並停止冒泡（design D2）
-- [ ] 5.3 `switchTo`：離開的工作區開著 `confirm` 模式的指令列就關掉
-- [ ] 5.4 `pollDisk` 在目前分頁的路徑被鎖住時略過；`save()` 被鎖擋下的訊息改成 `Not saved: a file operation is running`
+- [x] 5.1 `renderBar` 的 `confirm` 模式：訊息、`Delete` 與 `Cancel` 按鈕、提示文字
+- [x] 5.2 `onKey`：`bar.mode === "confirm"`、按鍵是 `enter`、`!this.menu`、`this.handle.is_focused()` 四個條件都成立才呼叫 `confirmBar` 並停止冒泡（design D2）
+- [x] 5.3 `switchTo`：離開的工作區開著 `confirm` 模式的指令列就關掉
+- [x] 5.4 `pollDisk` 在目前分頁的路徑被鎖住時略過；`save()` 被鎖擋下的訊息改成 `Not saved: a file operation is running`
 
 ## 6. 文件
 
-- [ ] 6.1 `docs/spec.md`：UI-27 的表加上 Delete…；新增刪除的條目（標未驗證）；SC-05、SC-06 加上刪除與 `trash`；已知問題加上外接磁碟沒有驗證；KI-22 補上刪除（另一個編輯器也不會跟上刪除）；UI-34 的存檔訊息跟著改
-- [ ] 6.2 `docs/internals.md`：`confirm` 模式；為什麼用 `trash` 而不是 `rm` 或自己搬進 `~/.Trash`；`applyRemoval` 清哪些狀態；真實的垃圾桶測試要設環境變數
-- [ ] 6.3 `RECIPE.md`：選單項目與外部程式清單加上 Delete… 與 `trash`
+- [x] 6.1 `docs/spec.md`：UI-27 的表加上 Delete…；新增刪除的條目（標未驗證）；SC-05、SC-06 加上刪除與 `trash`；已知問題加上外接磁碟沒有驗證；KI-22 補上刪除（另一個編輯器也不會跟上刪除）；UI-34 的存檔訊息跟著改
+- [x] 6.2 `docs/internals.md`：`confirm` 模式；為什麼用 `trash` 而不是 `rm` 或自己搬進 `~/.Trash`；`applyRemoval` 清哪些狀態；真實的垃圾桶測試要設環境變數
+- [x] 6.3 `RECIPE.md`：選單項目與外部程式清單加上 Delete… 與 `trash`
 
 ## 7. 安裝與確認
 
