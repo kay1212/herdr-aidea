@@ -14,6 +14,9 @@ import {
   rewritePath,
   rewriteAll,
   lockedBy,
+  removedBy,
+  deleteBlocker,
+  afterRemoval,
 } from "../mods/aidea/tree.js";
 
 const ids = (items) => items.map((i) => (i.separator ? "|" : i.id)).join(" ");
@@ -33,11 +36,18 @@ test("usageName：不是識別字回傳 null", () => {
 });
 
 test("menuItems：檔案、資料夾、根目錄的項目與分隔線", () => {
-  assert.equal(ids(menuItems(file("src/Foo.php"), null)), "newFile newDir | cut copy copyPath copyRelPath | usages findInFiles | rename");
-  assert.equal(ids(menuItems(file("docker-compose.yml"), null)), "newFile newDir | cut copy copyPath copyRelPath | findInFiles | rename");
-  assert.equal(ids(menuItems(dir("src"), { path: "a.js", dir: false, cut: true })), "newFile newDir | cut copy copyPath copyRelPath paste | findInFiles | rename");
+  assert.equal(ids(menuItems(file("src/Foo.php"), null)), "newFile newDir | cut copy copyPath copyRelPath | usages findInFiles | rename delete");
+  assert.equal(ids(menuItems(file("docker-compose.yml"), null)), "newFile newDir | cut copy copyPath copyRelPath | findInFiles | rename delete");
+  assert.equal(ids(menuItems(dir("src"), { path: "a.js", dir: false, cut: true })), "newFile newDir | cut copy copyPath copyRelPath paste | findInFiles | rename delete");
   assert.equal(ids(menuItems(ROOT, null)), "newFile newDir | copyPath copyRelPath | findInFiles");
   assert.equal(ids(menuItems(ROOT, { path: "a.js", dir: false, cut: false })), "newFile newDir | copyPath copyRelPath paste | findInFiles");
+});
+test("menuItems：資料夾的最後一組是 rename delete，根目錄沒有", () => {
+  assert.equal(ids(menuItems(dir("src"), null)), "newFile newDir | cut copy copyPath copyRelPath | findInFiles | rename delete");
+  assert.equal(ids(menuItems(ROOT, null)), "newFile newDir | copyPath copyRelPath | findInFiles");
+});
+test("menuItems：Delete 的文字", () => {
+  assert.equal(menuItems(file("a.js"), null).find((i) => i.id === "delete").label, "Delete…");
 });
 test("menuItems：項目文字", () => {
   assert.equal(menuItems(file("a.js"), null).find((i) => i.id === "newFile").label, "New File…");
@@ -132,4 +142,57 @@ test("lockedBy：沒有鎖、路徑在鎖內、同前綴的兄弟", () => {
   assert.equal(lockedBy("/p/src/a.js", { paths: ["/p/src"] }), true);
   assert.equal(lockedBy("/p/src", { paths: ["/p/lib", "/p/src"] }), true);
   assert.equal(lockedBy("/p/src2/a.js", { paths: ["/p/src"] }), false);
+});
+
+test("removedBy：本身與子孫，不含同前綴的兄弟", () => {
+  assert.equal(removedBy("/p/src/a.js", "/p/src/a.js"), true);
+  assert.equal(removedBy("/p/src/lib/a.js", "/p/src"), true);
+  assert.equal(removedBy("/p/src2/a.js", "/p/src"), false);
+  assert.equal(removedBy("/p/docs/a.md", "/p/src"), false);
+  assert.equal(removedBy("src/lib", "src"), true);
+  assert.equal(removedBy("src2", "src"), false);
+});
+test("removedBy：空的 gone 什麼都不刪", () => {
+  assert.equal(removedBy("a.js", ""), false);
+  assert.equal(removedBy("", ""), false);
+});
+
+const T = (path, over = {}) => ({ path, dirty: false, saving: false, ...over });
+
+test("deleteBlocker：沒有受影響的分頁或都乾淨就放行", () => {
+  assert.equal(deleteBlocker([], "/p/src"), null);
+  assert.equal(deleteBlocker([T("/p/src/a.js")], "/p/src/a.js"), null);
+  assert.equal(deleteBlocker([T("/p/src2/a.js", { dirty: true, saving: true })], "/p/src"), null);
+});
+test("deleteBlocker：有未存檔修改，回報第一個", () => {
+  assert.equal(deleteBlocker([T("/p/src/a.js", { dirty: true })], "/p/src/a.js"), "Can't delete: a.js has unsaved changes");
+  assert.equal(deleteBlocker([T("/p/docs/x.md"), T("/p/src/lib/b.js", { dirty: true })], "/p/src"), "Can't delete: b.js has unsaved changes");
+  assert.equal(deleteBlocker([T("/p/src/a.js", { dirty: true }), T("/p/src/b.js", { dirty: true })], "/p/src"), "Can't delete: a.js has unsaved changes");
+});
+test("deleteBlocker：正在存檔，但未存檔修改優先", () => {
+  assert.equal(deleteBlocker([T("/p/src/a.js", { saving: true })], "/p/src"), "Try again: a file is still being saved");
+  assert.equal(deleteBlocker([T("/p/src/a.js", { saving: true }), T("/p/src/b.js", { dirty: true })], "/p/src"), "Can't delete: b.js has unsaved changes");
+});
+
+const R = (path, dirty = false) => ({ path, dirty });
+const tabs = [R("/p/a.js"), R("/p/src/b.js"), R("/p/c.js"), R("/p/src/d.js")];
+
+test("afterRemoval：關掉的不是目前分頁，目前分頁跟著移動", () => {
+  assert.deepEqual(afterRemoval(tabs, 2, "/p/a.js"), { keep: [1, 2, 3], active: 1 });
+  assert.deepEqual(afterRemoval(tabs, 0, "/p/src/d.js"), { keep: [0, 1, 2], active: 0 });
+});
+test("afterRemoval：目前分頁被關，落在前一個，沒有就落在後面第一個", () => {
+  assert.deepEqual(afterRemoval(tabs, 1, "/p/src/b.js"), { keep: [0, 2, 3], active: 0 });
+  assert.deepEqual(afterRemoval(tabs, 0, "/p/a.js"), { keep: [1, 2, 3], active: 0 });
+  assert.deepEqual(afterRemoval(tabs, 3, "/p/src"), { keep: [0, 2], active: 1 });
+});
+test("afterRemoval：全關、沒有受影響、沒有分頁", () => {
+  assert.deepEqual(afterRemoval([R("/p/src/a.js"), R("/p/src/b.js")], 1, "/p/src"), { keep: [], active: -1 });
+  assert.deepEqual(afterRemoval(tabs, 2, "/p/none"), { keep: [0, 1, 2, 3], active: 2 });
+  assert.deepEqual(afterRemoval([], -1, "/p/src"), { keep: [], active: -1 });
+});
+test("afterRemoval：有修改的分頁留著，鄰居不受影響", () => {
+  assert.deepEqual(afterRemoval([R("/p/src/a.js", true)], 0, "/p/src/a.js"), { keep: [0], active: 0 });
+  assert.deepEqual(afterRemoval([R("/p/src/a.js"), R("/p/src/b.js", true)], 0, "/p/src"), { keep: [1], active: 0 });
+  assert.deepEqual(afterRemoval([R("/p/src/a.js"), R("/p/src2/a.js", true)], 1, "/p/src"), { keep: [1], active: 0 });
 });
