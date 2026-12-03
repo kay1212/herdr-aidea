@@ -17,10 +17,10 @@
 
 ## 4. 動作與同步（`mods/aidea/treemenu.js`）
 
-- [ ] 4.1 `act` 的 `delete`：設定 `confirm` 模式的指令列（訊息依檔案或資料夾），`view.handle.focus()`
-- [ ] 4.2 `confirmBar(view, cx)`：記下工作區與指令列；用 `deleteBlocker` 檢查（`dirty` 以當下的編輯內容和 `tab.disk` 比對，`tab.state` 是 `null` 視為沒有修改），擋下就顯示訊息並留著指令列；否則 `perform` 一個 `kind: "trash"` 的計畫，成功後關閉該工作區的那個指令列（與 `submitName` 相同的寫法）
-- [ ] 4.3 `perform` 支援 `trash`（design D4）：`from` 是空的就直接失敗；鎖只含 `from`；`runPlan` 加上 `trash` 的分支呼叫 `trashPath`；`reload` 只收集有值的 `to` 與 `from` 的上層；展開目的資料夾只在有 `to` 時做；成功後 `applyRemoval`、清快取、重新讀取上層、持久化。改完後既有的四種操作行為不變
-- [ ] 4.4 `applyRemoval(view, root, from)`（design D5）：以當下的編輯內容和 `tab.disk` 比對算出每個受影響分頁有沒有修改（`tab.state` 是 `null` 的分頁視為沒有修改），交給 `afterRemoval`；關掉的分頁釋放編輯狀態（`tab.state?.release()`）；只有受影響且因為有修改而留下的分頁標成 `missing`，其他分頁不動；目前分頁換成另一個分頁物件時清 `cursor`；清 `back`、`forward`、`tree.expanded`、`tree.entries`、`clip`
+- [x] 4.1 `act` 的 `delete`：設定 `confirm` 模式的指令列（訊息依檔案或資料夾），`view.handle.focus()`
+- [x] 4.2 `confirmBar(view, cx)`：記下工作區與指令列；用 `deleteBlocker` 檢查（`dirty` 以當下的編輯內容和 `tab.disk` 比對，`tab.state` 是 `null` 視為沒有修改），擋下就顯示訊息並留著指令列；否則 `perform` 一個 `kind: "trash"` 的計畫，成功後關閉該工作區的那個指令列（與 `submitName` 相同的寫法）
+- [x] 4.3 `perform` 支援 `trash`（design D4）：`from` 是空的就直接失敗；鎖只含 `from`；`runPlan` 加上 `trash` 的分支呼叫 `trashPath`；`reload` 只收集有值的 `to` 與 `from` 的上層；展開目的資料夾只在有 `to` 時做；成功後 `applyRemoval`、清快取、重新讀取上層、持久化。改完後既有的四種操作行為不變
+- [x] 4.4 `applyRemoval(view, root, from)`（design D5）：以當下的編輯內容和 `tab.disk` 比對算出每個受影響分頁有沒有修改（`tab.state` 是 `null` 的分頁視為沒有修改），交給 `afterRemoval`；關掉的分頁釋放編輯狀態（`tab.state?.release()`）；只有受影響且因為有修改而留下的分頁標成 `missing`，其他分頁不動；目前分頁換成另一個分頁物件時清 `cursor`；清 `back`、`forward`、`tree.expanded`、`tree.entries`、`clip`
 
 ## 5. 編輯器接線（`mods/aidea/editor.js`）
 
