@@ -45,19 +45,22 @@
 
 **替代方案**：用 `osascript` 叫 Finder 刪除。比較慢，第一次會跳出要求控制 Finder 的權限對話框。不採用。
 
-### D2 確認用指令列的新模式 `confirm`
+### D2 確認用獨立的彈窗，不放在編輯器裡面
 
-`ws.bar = { mode: "confirm", action: "delete", target, title }`。畫面是一行訊息加提示 `Enter to delete · Esc to cancel`，沒有輸入框。
+第一版把確認訊息放在指令列，Enter 由編輯器最外層的按鍵處理器判斷。最終審查發現這樣不可靠：那個 Enter 和程式碼區、結果面板、右鍵選單共用，只能用焦點與旗標去推斷「這個 Enter 是不是在確認」，而結果面板同樣把焦點放在最外層、同樣用 Enter。修成明確上膛之後仍殘留邊界情況。Kay 2026-12-03 決定改成彈窗；主要的好處是安全：彈窗是另一個畫面，開著的時候鍵盤只歸它。
 
-- 訊息：檔案是 `Delete <名稱>?`，資料夾是 `Delete folder <名稱> and everything in it?`。
-- 開啟時 `view.handle.focus()`，讓鍵盤焦點在編輯器最外層而不是程式碼區。這樣 Enter 由 `onKey` 收到，不會打進程式碼。
-- `onKey`：同時符合四個條件才呼叫 `treemenu.js` 的 `confirmBar(view, cx)` 並停止冒泡：`bar.mode === "confirm"`、按鍵是 `enter`、`!this.menu`、`this.handle.is_focused()`。Esc 沿用現有的路徑關閉指令列。
+做法：
 
-  後兩個條件不能省。`on_key_down` 掛在最外層，程式碼區是它的子元素，按鍵會從有焦點的子元素往外冒泡（現有的結果面板按鍵就是因此才要檢查 `focusOn === "panel"`）。只檢查模式與按鍵的話：對 `b.js` 開著確認訊息時，點進 `a.js` 的程式碼區按 Enter 換行，會把 `b.js` 刪掉，而且 `deleteBlocker` 擋不住，因為被改的是 `a.js`。`handle.is_focused()` 只在焦點正好在最外層時為真（`settle` 已經這樣用）。`!this.menu` 擋的是確認訊息開著時又開了右鍵選單（開選單也會把焦點移到最外層），這時 Enter 不該刪掉前一個對象。
-- `switchTo`：離開的工作區開著 `confirm` 模式的指令列就關掉，和 `name` 模式相同的理由，而且這裡更重要：不能讓一個過期的確認訊息在回來之後還能一鍵刪除。
-- 使用者點了程式碼區，焦點就離開最外層；這時 Enter 是程式碼區的換行，依上一條不會觸發刪除。之後要確認得點指令列的 `Delete` 按鈕；指令列上固定有 `Delete` 與 `Cancel` 兩個按鈕，用現有的 `this.button`。點指令列的其他地方不會把焦點移回最外層，Enter 不會因此恢復成確認。
+- `act` 的 `delete`：產生一個隨機的 `token`，在 view 上記下 `view.pendingDelete = { token, ws, target }`（覆蓋前一個），然後 `openOverlay({ mod: "aidea", kind: "dialog", frame: "none", width: 420, height: 170, props: { view: "confirm", token, title, detail, yes: "Delete" } })`。這和搜尋彈窗用的是同一種開法。
+- 彈窗的畫面是新檔 `mods/aidea/confirmview.js` 的 `ConfirmView`，由 `main.js` 在 `props().view === "confirm"` 時選用。它在 `init` 取得鍵盤焦點。Enter 或點 `Delete`：`setShared("aidea.confirm", { token, at: Date.now() })`，然後關閉自己。Esc 或點 `Cancel`：只關閉自己。它不碰檔案，也不知道編輯器的狀態。
+- 文字：標題是檔案 `Delete <名稱>?`、資料夾 `Delete folder <名稱> and everything in it?`；說明是 `It will be moved to the Trash.`；按鈕 `Cancel` 與 `Delete`。
+- 編輯器在 `render` 與 `tick` 裡呼叫 `treemenu.js` 的 `takeConfirm(view, cx)`：讀 `shared("aidea.confirm")`，用 `tree.js` 的純函式 `answersDelete(pending, answer, now)` 判斷。成立就先把 `view.pendingDelete` 清掉（所以同一個回覆只會執行一次），再排一個非同步工作去執行刪除（D3、D4）。`render` 當下不改動狀態以外的東西，做法和現有的開檔請求相同。
+- `answersDelete` 為真的條件：兩者都存在、`answer.token === pending.token`、`now - answer.at` 在 20 秒以內。`token` 讓回覆只會被開出那個彈窗的編輯器接受，不用分辨停靠面板或窗格。`shared` 狀態會存到磁碟，Herdr 重開後舊的回覆還在，但 `pendingDelete` 只存在記憶體裡，重開後沒有東西對得上；20 秒的期限是第二層保護。
+- 執行前確認 `view.ws === pending.ws`；不同就什麼都不做（編輯器已經換到另一個專案）。
 
-**為什麼不用選單裡二次點擊或彈出對話框**：指令列是這個編輯器已有的「問使用者一件事」的地方（Go to line、改名都在這），不用引入新的畫面元素。
+沒有指令列的 `confirm` 模式，編輯器的按鍵處理器裡沒有任何會執行刪除的分支。彈窗關閉後，編輯器裡的 Enter 和刪除無關。
+
+**替代方案**：沿用 Herdr 內建的 `confirm` mod。它確認時執行的是一個 Herdr 指令，而送給編輯器的指令只帶名稱、不能指定對象，也不能指定是哪一個編輯器。不採用。
 
 ### D3 能不能刪，在確認當下判斷
 
@@ -66,9 +69,9 @@
 - 有分頁的路徑等於 `path` 或在它底下且 `dirty`：`Can't delete: <分頁的檔名> has unsaved changes`。有多個就取第一個。
 - 有受影響的分頁 `saving`：沿用 `Try again: a file is still being saved`。
 
-在 `confirmBar` 按下 Enter 的當下呼叫，而不是選 Delete… 的時候。確認訊息開著的期間使用者可能又改了檔案。
+在收到確認之後、執行刪除之前呼叫（`treemenu.js` 的 `runDelete`），而不是選 Delete… 的時候。被擋下時彈窗已經關閉，訊息用 `say` 顯示在狀態列。
 
-這項檢查擋不住另一段時間：按下 Enter 之後、`trash` 回報之前。這段期間程式碼區照樣可以打字（`fsBusy` 只擋存檔，擋不了編輯元件的輸入與行操作）。如果這時把受影響的分頁關掉，剛打的內容就跟著消失，垃圾桶裡只有磁碟上的舊版本。所以關分頁的判斷放在操作完成之後，見 D5：完成時有未存檔修改的分頁不關。
+這項檢查擋不住另一段時間：確認之後、`trash` 回報之前。這段期間程式碼區照樣可以打字（`fsBusy` 只擋存檔，擋不了編輯元件的輸入與行操作）。如果這時把受影響的分頁關掉，剛打的內容就跟著消失，垃圾桶裡只有磁碟上的舊版本。所以關分頁的判斷放在操作完成之後，見 D5：完成時有未存檔修改的分頁不關。
 
 ### D4 併進 `perform`
 
@@ -80,7 +83,7 @@
 - 失敗訊息：`missing` 沿用 `No longer exists: <名稱>`，`failed` 沿用 `Failed: <原因>`。
 - 成功後呼叫 `applyRemoval(view, root, from)`（D5），再做現有的後續：清檔案清單快取、重新讀取 `from` 的上層、持久化。不展開任何資料夾。
 
-`deleteBlocker` 的檢查放在 `perform` 之前（在 `confirmBar` 裡），因為它要在設定鎖之前就拒絕。
+`deleteBlocker` 的檢查放在 `perform` 之前（在 `runDelete` 裡），因為它要在設定鎖之前就拒絕。`perform` 一開始讀的是 `view.ws`；`runDelete` 已經確認過它就是 `pending.ws`。
 
 ### D5 刪除後的清理 `applyRemoval`
 
@@ -88,7 +91,7 @@
 
 `treemenu.js` 的 `applyRemoval(view, root, from)`，對這個 view 裡根目錄相符的工作區（與 `applyMove` 同一批）：
 
-- 分頁：`removedBy(tab.path, 絕對路徑)` 而且**此刻沒有未存檔修改**的分頁釋放編輯狀態並移除。此刻有未存檔修改的分頁留著（它是在操作執行期間被改的），把 `tab.missing` 設成真，於是顯示現有的「This file was deleted on disk.」橫幅；使用者可以把內容複製出來，或存檔把檔案寫回原處。有沒有修改以當下的編輯內容和 `tab.disk` 比對為準，不只看 `tab.dirty` 旗標。還在讀取或開啟失敗的分頁沒有編輯狀態（`tab.state` 是 `null`），沒有內容可比，視為沒有修改；`confirmBar` 呼叫 `deleteBlocker` 前算 `dirty` 時也是同一個規則。`missing` 只標在「受影響、而且因為有修改才留下來」的分頁上，其他分頁不動。
+- 分頁：`removedBy(tab.path, 絕對路徑)` 而且**此刻沒有未存檔修改**的分頁釋放編輯狀態並移除。此刻有未存檔修改的分頁留著（它是在操作執行期間被改的），把 `tab.missing` 設成真，於是顯示現有的「This file was deleted on disk.」橫幅；使用者可以把內容複製出來，或存檔把檔案寫回原處。有沒有修改以當下的編輯內容和 `tab.disk` 比對為準，不只看 `tab.dirty` 旗標。還在讀取或開啟失敗的分頁沒有編輯狀態（`tab.state` 是 `null`），沒有內容可比，視為沒有修改；`runDelete` 呼叫 `deleteBlocker` 前算 `dirty` 時也是同一個規則。`missing` 只標在「受影響、而且因為有修改才留下來」的分頁上，其他分頁不動。
 - `active` 調整成仍然指向原本那個分頁；原本的分頁被關掉就指向它前面最近一個還在的分頁，前面沒有就指向後面第一個還在的，一個都不剩就是 `-1`。
 - 以上的計算放進 `tree.js` 的純函式 `afterRemoval(tabs, active, gone)`，`tabs` 是 `{ path, dirty }` 的清單，回傳 `{ keep: 索引清單, active }`；受影響但 `dirty` 的分頁在 `keep` 裡。
 - `back`、`forward`：移除 `removedBy` 的項目。
@@ -112,8 +115,8 @@
 - [`trash` 對符號連結、權限不足、外接磁碟的行為沒有驗證過] → 實作第一步在暫存資料夾實測符號連結與唯讀資料夾；結果寫進 Open Questions。外接磁碟不測，列為未驗證。
 - [自動測試會把東西丟進真的垃圾桶] → `trashPath` 的測試分兩種：對應邏輯用假的 `exec`；真實行為只有一個測試，丟一個名稱帶隨機字串的小檔案，並且只在設了環境變數 `AIDEA_TEST_TRASH=1` 時才跑，平常略過。
 - [資料夾很大時 `trash` 要多久不知道] → 同一顆磁碟上是搬移，應該很快。時限 30 秒；超過視為失敗並重新讀取。
-- [確認訊息開著時焦點被移走，Enter 沒反應] → 指令列上有 `Delete` 與 `Cancel` 按鈕。
-- [確認訊息開著時在別處按 Enter 誤刪] → `onKey` 要求焦點正好在最外層而且沒有開著的選單（D2）；實機確認清單有這一項。
+- [彈窗是另一個畫面，確認要經過共用狀態傳回編輯器] → 用隨機的 `token` 配對，只有開出彈窗的那個編輯器會接受，而且只接受一次；判斷是有測試的純函式。
+- [彈窗關閉之後才知道刪除被拒絕或失敗] → 訊息顯示在狀態列。使用者要再選一次 Delete…。
 - [按下確認之後、刪除完成之前又改了檔案] → 完成時有未存檔修改的分頁不關，標成已刪除（D5）。內容不會消失；檔案本身已經在垃圾桶。
 - [同一個專案同時開在另一個編輯器，那邊的分頁會顯示檔案已刪除] → 與 `tree-context-menu` 相同的已知限制。
 - [垃圾桶裡的檔案之後被清空就救不回來，而且被 `.gitignore` 忽略的檔案 git 也救不回來] → 這是垃圾桶的正常行為，不另外處理。
@@ -136,7 +139,9 @@
 
 沒有確認到的：測試檔是否真的出現在垃圾桶、能不能「放回原處」。垃圾桶資料夾受 macOS 的隱私保護，從終端機列不出來（`Operation not permitted`），要在 Finder 看。列入 tasks 7.2 請 Kay 確認。外接磁碟上的行為沒有測。
 
-無法在實作前用指令確認、留到實機確認（tasks 7.2）再寫回這裡的：
+確認的方式在實機確認途中改過一次（Kay 2026-12-03）：指令列版本通過了前五項確認（選單項目、檔案與資料夾的刪除、Esc 與按鈕、垃圾桶看得到且能放回原處），之後改成彈窗（D2）。指令列版本的 Enter 規則與它的殘留問題不再適用。
 
-- `onKey` 在指令列是 `confirm` 模式、焦點在最外層時收得到 `enter`（現有的 `enter` 處理只在結果面板有焦點時）。
-- 焦點在程式碼區時 `handle.is_focused()` 為假，Enter 不會觸發刪除。
+留到實機確認（tasks 9.3）再寫回這裡的：
+
+- 彈窗開著時，點彈窗以外的地方會發生什麼（是否關閉、是否擋住下面的操作）。
+- 彈窗出現時鍵盤焦點是否在彈窗上（Enter 與 Esc 不用先點一下）。

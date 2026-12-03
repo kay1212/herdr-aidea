@@ -35,10 +35,10 @@
 - [x] 6.2 `docs/internals.md`：`confirm` 模式；為什麼用 `trash` 而不是 `rm` 或自己搬進 `~/.Trash`；`applyRemoval` 清哪些狀態；真實的垃圾桶測試要設環境變數
 - [x] 6.3 `RECIPE.md`：選單項目與外部程式清單加上 Delete… 與 `trash`
 
-## 7. 安裝與確認
+## 7. 安裝與確認（指令列版本；確認到一半時 Kay 決定改成彈窗，其餘項目移到第 9 組）
 
-- [ ] 7.1 `node --test` 全部通過；`scripts/install.sh --dry-run` 確認清單；問過 Kay 後安裝；`herdr-app status` 無錯誤
-- [ ] 7.2 交給 Kay 在沙盒手動確認：
+- [x] 7.1 `node --test` 全部通過；`scripts/install.sh --dry-run` 確認清單；問過 Kay 後安裝；`herdr-app status` 無錯誤
+- [x] 7.2 交給 Kay 在沙盒手動確認：
   - 檔案、資料夾的選單有 Delete…，空白處沒有
   - 刪除檔案：確認訊息、Enter 刪除、到垃圾桶看得到並能放回原處
   - 刪除資料夾：訊息有註明連同內容
@@ -57,4 +57,30 @@
   - 刪除一個已經在編輯器外被刪掉的檔案：顯示已不存在，確認訊息關閉
   - 到 Finder 的垃圾桶確認被刪的東西在裡面，而且可以「放回原處」
   - 上面兩項按鍵的結果寫回 design 的 Open Questions
-- [ ] 7.3 依 Kay 回報的結果修正，並把 `docs/spec.md` 裡確認過的條目改成已驗證
+- [x] 7.3 依 Kay 回報的結果修正，並把 `docs/spec.md` 裡確認過的條目改成已驗證
+
+## 8. 確認改成彈窗（design D2）
+
+- [ ] 8.1 `mods/aidea/tree.js`、`tests/tree.test.mjs`：移除 `confirmsDelete` 與它的測試；先寫測試再實作 `answersDelete(pending, answer, now)`：token 相符且在期限內為真；token 不同、沒有 `pending`、沒有 `answer`、`answer` 不是物件、超過 20 秒、`at` 不是數字都為假
+- [ ] 8.2 新檔 `mods/aidea/confirmview.js`（`ConfirmView`）與 `mods/aidea/main.js` 的選用：標題、說明、`Cancel` 與 `Delete` 按鈕；Enter 與 `Delete` 寫入 `aidea.confirm` 後關閉自己；Esc 與 `Cancel` 只關閉自己；`init` 取得焦點
+- [ ] 8.3 `mods/aidea/treemenu.js`：`act` 的 `delete` 改成記下 `view.pendingDelete` 並開彈窗；移除 `confirmBar`、`openTreeMenu` 裡關閉確認列的那一行、`focusOn = "confirm"`；新增 `takeConfirm(view, cx)` 與 `runDelete(view, cx, pending)`（工作區不同就不做；`deleteBlocker`；`perform`）
+- [ ] 8.4 `mods/aidea/editor.js`：移除指令列的 `confirm` 模式（`renderBar`、`onKey`、`switchTo`、`showPanel` 各一處）與相關匯入；`init` 加 `pendingDelete`；`render` 與 `tick` 呼叫 `takeConfirm`。`pollDisk` 的鎖檢查與存檔訊息保留
+- [ ] 8.5 `docs/spec.md`、`docs/internals.md`、`RECIPE.md`：確認的描述改成彈窗；移除指令列版本的 Enter 規則與 KI-26 裡不再適用的項目；新增 `aidea.confirm` 與 `confirmview.js`
+
+## 9. 重新安裝與確認
+
+- [ ] 9.1 `node --test` 全部通過；`scripts/install.sh --dry-run`；問過 Kay 後安裝；`herdr-app status` 無錯誤
+- [ ] 9.2 截圖確認彈窗的外觀（彈窗可以用指令開，不需要按右鍵）
+- [ ] 9.3 交給 Kay 在沙盒手動確認：
+  - 選 Delete…：彈窗置中出現，不用先點就能按 Enter 或 Esc
+  - Enter 刪除；Esc 取消；`Delete` 與 `Cancel` 按鈕；資料夾的訊息
+  - 取消之後在程式碼區、結果面板按 Enter：沒有東西被刪
+  - 先對 A 取消，再對 B 確認：只有 B 被刪
+  - 點彈窗以外的地方會怎樣（記下來）
+  - 開著且沒修改的檔案被刪：分頁關閉，沒有「已刪除」的橫幅
+  - 開著且有未存檔修改的檔案：確認後被拒絕，狀態列顯示原因；刪它上層的資料夾也被拒絕
+  - 剪下一個檔案後刪掉它：選單沒有 Paste
+  - 刪除壞掉的符號連結；刪除指向檔案的符號連結（目標還在）
+  - 刪除一個已經在編輯器外被刪掉的檔案：狀態列顯示已不存在
+  - 垃圾桶裡看得到，可以放回原處
+- [ ] 9.4 依 Kay 回報的結果修正，把結果寫回 design 的 Open Questions，並把 `docs/spec.md` 裡確認過的條目改成已驗證

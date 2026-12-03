@@ -383,3 +383,196 @@ git commit -m "docs: Delete 的規格條目、內部說明與使用說明"
 - [ ] **Step 2:** 問過 Kay 後 `scripts/install.sh`；`herdr-app status` 的 errors 是空的；`herdr-app check ~/.config/herdr-app/mods/aidea` 通過。
 - [ ] **Step 3:** 還原沙盒專案並開沙盒窗格（另外在沙盒裡放一個壞掉的符號連結），把 `tasks.md` 7.2 的清單原樣給 Kay。
 - [ ] **Step 4:** 依 Kay 回報修正。按鍵兩項的結果寫回 `design.md` Open Questions。確認過的 `docs/spec.md` 條目改成〔已驗證〕並提交。
+
+---
+
+## 改成彈窗確認（tasks.md 第 8、9 組；design D2 已改寫）
+
+實機確認途中 Kay 決定把確認從指令列改成置中的彈窗。丟進垃圾桶、未存檔修改的保護、刪除後的清理都不變。下面的 Task 8–12 取代 Task 4、5 裡關於「確認」的部分。
+
+**追加的 Global Constraints（與前面的一起適用）：**
+
+- 編輯器的按鍵處理器（`editor.js` 的 `onKey`）裡不得有任何會執行刪除的分支。刪除只能由 `takeConfirm` 收到相符的回覆後觸發。
+- 指令列不再有 `confirm` 模式；`focusOn` 不再有 `"confirm"` 這個值。
+- shared 狀態的鍵：`aidea.confirm`，值 `{ token: string, at: number }`。
+- 彈窗的文字：標題同前（`Delete <名稱>?`、`Delete folder <名稱> and everything in it?`）；說明 `It will be moved to the Trash.`；按鈕 `Cancel`（id `aidea-confirm-no`）與 `Delete`（id `aidea-confirm-yes`）；右上角提示 `Esc`。
+- 彈窗的開法：`openOverlay({ mod: "aidea", kind: "dialog", frame: "none", width: 420, height: 170, props: { view: "confirm", token, title, detail, yes } })`。
+- 不再使用的文字：`Enter to delete · Esc to cancel`。
+
+### Task 8: `answersDelete`（`tree.js`）
+
+滿足 spec「刪除前要確認」：一次確認只對應一個對象、只執行一次。依 design D2。
+
+**Files:**
+- Modify: `mods/aidea/tree.js`
+- Test: `tests/tree.test.mjs`
+
+**Interfaces:**
+- Produces: `answersDelete(pending: { token: string } | null, answer: { token: string, at: number } | null | undefined, now: number): boolean`，以及常數 `CONFIRM_TTL = 20000`（named export）。
+- Removes: `confirmsDelete` 與它的測試。
+
+- [ ] **Step 1: 寫失敗的測試**
+
+```js
+const pending = { token: "t1" };
+assert.equal(answersDelete(pending, { token: "t1", at: 1000 }, 1500), true);
+assert.equal(answersDelete(pending, { token: "t1", at: 1000 }, 1000 + CONFIRM_TTL - 1), true);
+assert.equal(answersDelete(pending, { token: "t1", at: 1000 }, 1000 + CONFIRM_TTL), false);
+assert.equal(answersDelete(pending, { token: "t2", at: 1000 }, 1500), false);
+assert.equal(answersDelete(null, { token: "t1", at: 1000 }, 1500), false);
+assert.equal(answersDelete(undefined, { token: "t1", at: 1000 }, 1500), false);
+assert.equal(answersDelete(pending, null, 1500), false);
+assert.equal(answersDelete(pending, undefined, 1500), false);
+assert.equal(answersDelete(pending, "t1", 1500), false);
+assert.equal(answersDelete(pending, { token: "t1" }, 1500), false);
+assert.equal(answersDelete(pending, { token: "t1", at: "1000" }, 1500), false);
+assert.equal(answersDelete({ token: undefined }, { token: undefined, at: 1000 }, 1500), false);
+assert.equal(answersDelete({}, { at: 1000 }, 1500), false);
+```
+
+- [ ] **Step 2:** `node --test tests/tree.test.mjs`，預期 FAIL（`answersDelete` 不存在）。
+- [ ] **Step 3:** 實作：兩者都是物件、`pending.token` 是非空字串、`answer.token === pending.token`、`answer.at` 是數字、`now - answer.at < CONFIRM_TTL`。移除 `confirmsDelete` 與它的測試。
+- [ ] **Step 4:** `node --test tests/tree.test.mjs`，預期 PASS。注意：這一步之後 `editor.js` 仍匯入 `confirmsDelete`，整個 mod 暫時載不起來，Task 10 會拿掉那個匯入；這段期間不安裝。
+- [ ] **Step 5:** 提交
+
+```bash
+git add mods/aidea/tree.js tests/tree.test.mjs
+git commit -m "feat: 刪除確認的配對判斷，移除指令列版本的判斷"
+```
+
+### Task 9: 確認彈窗的畫面（`confirmview.js`、`main.js`）
+
+滿足 spec「刪除前要確認」：彈窗的內容、按鈕、Enter 與 Esc。依 design D2。
+
+**Files:**
+- Create: `mods/aidea/confirmview.js`
+- Modify: `mods/aidea/main.js`
+
+**Interfaces:**
+- Consumes: `props()` = `{ view: "confirm", token, title, detail, yes, overlay }`；`herdr` 的 `setShared`、`closeOverlay`、`theme`。
+- Produces: `export class ConfirmView`，有 `init(p, cx)` 與 `render(cx)`（和 `SearchView`、`SetupView` 相同的形狀）；`main.js` 在 `p.view === "confirm"` 時選用它。
+
+- [ ] **Step 1: `confirmview.js`**
+
+`init(p, cx)`：記下 `p`；`this.handle = cx.focus_handle(); this.handle.focus();`。
+
+`render()`：最外層 `v_flex().id("aidea-confirm").track_focus(this.handle).size_full().min_h(0).overflow_hidden().rounded(10).border_1().border_color(t.border).bg(t.popover).p(18).gap(12).text_size(13)`（外框的寫法照 `search.js` 的最外層），加 `on_key_down`：`enter` → 確認；`escape` → 取消；其他按鍵直接返回。處理過的按鍵 `cx.stop_propagation()`。按鍵的名稱先看 `search.js` 怎麼讀（`e.keystroke`），用同一個欄位。
+
+內容由上到下：
+1. 一列：標題（`flex_1`、`text_size(15)`、`font_semibold`、`t.foreground`，內容 `p.title`），右邊 `Esc`（`text_size(11)`、`t.dim`）。
+2. 說明（`flex_1`、`min_h(0)`、`t.muted`，內容 `p.detail`）。
+3. 一列靠右、`gap(8)`：按鈕 `Cancel`（id `aidea-confirm-no`，背景 `t.raised`、文字 `t.foreground`）與按鈕 `p.yes`（id `aidea-confirm-yes`，背景 `t.solid`、文字 `t.solid_foreground`）。按鈕高 32、`px(14)`、`rounded(8)`、`cursor_pointer()`。
+
+確認：`setShared("aidea.confirm", { token: p.token, at: Date.now() })`，然後 `closeOverlay(p.overlay)`。`p.token` 不是非空字串時不寫入，只關閉。取消：只 `closeOverlay(p.overlay)`。這個檔案不匯入 `fsops.js`、`treemenu.js`、`editor.js`，不執行任何外部程式。
+
+- [ ] **Step 2: `main.js`**：匯入 `ConfirmView`，在選擇畫面的那一行加上 `p.view === "confirm" ? new ConfirmView()`。
+- [ ] **Step 3:** `node --check mods/aidea/confirmview.js && node --check mods/aidea/main.js`，預期無輸出。
+- [ ] **Step 4:** 提交
+
+```bash
+git add mods/aidea/confirmview.js mods/aidea/main.js
+git commit -m "feat: 刪除的確認彈窗"
+```
+
+### Task 10: 接上彈窗，拿掉指令列的確認（`treemenu.js`、`editor.js`）
+
+滿足 spec「刪除前要確認」「有未存檔修改時不刪除」。依 design D2、D3、D4。兩個檔案一起改，因為拿掉與接上要同時完成，mod 才載得起來。
+
+**Files:**
+- Modify: `mods/aidea/treemenu.js`、`mods/aidea/editor.js`
+
+**Interfaces:**
+- Consumes: Task 8 的 `answersDelete`；Task 9 的彈窗（只透過 `openOverlay` 與 `aidea.confirm`）；現有的 `deleteBlocker`、`isDirty`、`perform`、`applyRemoval`。
+- Produces: `treemenu.js` 匯出 `takeConfirm(view, cx)`；不再匯出 `confirmBar`。
+
+- [ ] **Step 1: `treemenu.js` 的 `act` `delete`**
+
+```js
+case "delete": {
+  const token = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  view.pendingDelete = { token, ws, target };
+  openOverlay({
+    mod: "aidea", kind: "dialog", frame: "none", width: 420, height: 170,
+    props: {
+      view: "confirm", token, yes: "Delete",
+      title: target.dir ? `Delete folder ${name} and everything in it?` : `Delete ${name}?`,
+      detail: "It will be moved to the Trash.",
+    },
+  });
+  return;
+}
+```
+
+`openOverlay`、`shared` 從 `herdr` 匯入。不設定指令列，不改 `focusOn`，不呼叫 `view.handle.focus()`。
+
+- [ ] **Step 2: `takeConfirm(view, cx)`**
+
+```js
+export function takeConfirm(view, cx) {
+  const pending = view.pendingDelete;
+  if (!answersDelete(pending, shared("aidea.confirm"), Date.now())) return;
+  view.pendingDelete = null;
+  cx.spawn(async (cx) => {
+    await cx.sleep(1);
+    await runDelete(view, cx, pending);
+    cx.notify();
+  });
+}
+```
+
+先清 `pendingDelete` 再排工作：同一個回覆在下一次 `render` 或 `tick` 不會再成立。
+
+- [ ] **Step 3: `runDelete(view, cx, pending)`**（內部函式）
+
+1. `view.ws !== pending.ws` → 直接返回（編輯器已經換到另一個專案）。
+2. `deleteBlocker(ws.tabs.map(...isDirty...), ws.root + "/" + pending.target.path)` 有值 → `view.say(blocker)`，返回。
+3. `await perform(view, cx, { kind: "trash", from: pending.target.path })`。成功與失敗的訊息由 `perform` 現有的路徑處理。
+
+- [ ] **Step 4: 移除指令列版本**
+
+`treemenu.js`：刪掉 `confirmBar`；刪掉 `openTreeMenu` 裡關閉 `confirm` 指令列的那一行與它的註解。
+`editor.js`：`renderBar` 的 `confirm` 分支；`onKey` 的確認分支與它的註解；`switchTo` 的條件改回只有 `name`；`showPanel` 的條件改回只有 `find` 並刪掉對應的註解；匯入裡的 `confirmsDelete` 與 `confirmBar`。`pollDisk` 的鎖檢查與 `save()` 的訊息 `Not saved: a file operation is running` 保留不動。
+
+- [ ] **Step 5: `editor.js` 接上 `takeConfirm`**
+
+`init` 加 `this.pendingDelete = null;`。匯入 `takeConfirm`。在 `render(cx)` 處理開檔請求的那一段旁邊呼叫 `takeConfirm(this, cx)`；在 `tick(cx)` 開頭也呼叫一次（停靠面板被擋住沒有重畫時也收得到）。
+
+- [ ] **Step 6: 驗證**
+
+Run: `node --check mods/aidea/treemenu.js && node --check mods/aidea/editor.js`
+Expected: 無輸出
+
+Run: `grep -n -E "confirmBar|confirmsDelete|mode === \"confirm\"|\"confirm\"" mods/aidea/editor.js mods/aidea/treemenu.js mods/aidea/tree.js`
+Expected: 只剩 `treemenu.js` 裡 `view: "confirm"` 那一行
+
+Run: `grep -n "enter" mods/aidea/editor.js`
+Expected: 沒有任何一行和刪除有關
+
+- [ ] **Step 7:** 提交
+
+```bash
+git add mods/aidea/treemenu.js mods/aidea/editor.js
+git commit -m "feat: 刪除改用彈窗確認，移除指令列的確認"
+```
+
+### Task 11: 文件（`docs/spec.md`、`docs/internals.md`、`RECIPE.md`）
+
+**Files:**
+- Modify: `docs/spec.md`、`docs/internals.md`、`RECIPE.md`
+
+- [ ] **Step 1: `docs/spec.md`**：UI-38 改寫成彈窗（內容、按鈕、Enter 與 Esc、彈窗開著時鍵盤只歸它、關閉後編輯器的 Enter 與刪除無關、一次確認只對應一個對象且只執行一次、換了專案就不刪）；UI-39 到 UI-41 裡提到「確認列」「指令列」的地方跟著改（被拒絕或失敗的訊息顯示在狀態列）；KI-26 改成彈窗版本還沒驗證的兩點（點彈窗外面會怎樣；出現時焦點是否在彈窗上）；SC 章如果列了 shared 狀態，加上 `aidea.confirm`。新條目與改寫的條目維持〔未驗證〕。
+- [ ] **Step 2: `docs/internals.md`**：刪除那一節的「確認列」段落改寫成彈窗：`pendingDelete`、`token`、`aidea.confirm`、`answersDelete`、`takeConfirm` 在 `render` 與 `tick` 呼叫、先清再執行所以只做一次、換了工作區就不做；為什麼不放在編輯器裡（Enter 與結果面板、程式碼區共用，只能推斷）；為什麼不用 Herdr 內建的 `confirm` mod。檔案結構加上 `confirmview.js`；`main.js` 的畫面清單加上 `confirm`。移除 `confirmsDelete`、`focusOn === "confirm"`、指令列 `confirm` 模式的所有描述。
+- [ ] **Step 3: `RECIPE.md`**：Delete… 的說明改成彈窗；檔案清單加上 `confirmview.js`；props 的說明加上確認彈窗的 props。
+- [ ] **Step 4:** 檢查並提交
+
+Run: `grep -n -E "confirmsDelete|confirmBar|Enter to delete|確認列" docs/spec.md docs/internals.md RECIPE.md`
+Expected: 無輸出
+
+```bash
+git add docs/spec.md docs/internals.md RECIPE.md
+git commit -m "docs: 刪除的確認改成彈窗"
+```
+
+### Task 12: 重新安裝與確認
+
+由主控者與 Kay 一起做。`scripts/install.sh --dry-run`；Kay 同意後安裝；截圖確認彈窗外觀（用指令開彈窗）；把 `tasks.md` 9.3 的清單給 Kay；依回報修正並把確認過的條目改成已驗證。

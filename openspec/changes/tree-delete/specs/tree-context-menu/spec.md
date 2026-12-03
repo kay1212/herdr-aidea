@@ -34,35 +34,35 @@ Rename… 與 Delete… 在同一組。檔名主幹是檔名第一個 `.` 之前
 ## ADDED Requirements
 
 ### Requirement: 刪除前要確認
-選了 Delete… 之後，編輯器 SHALL NOT 立刻刪除，而是在上方的指令列顯示確認訊息，訊息裡有對象的名稱；對象是資料夾時 SHALL 註明連同裡面的內容。確認訊息旁 SHALL 有 `Delete` 與 `Cancel` 兩個按鈕。按 Enter 或點 `Delete` SHALL 執行刪除，按 Esc 或點 `Cancel` SHALL 取消且不改動任何東西。確認訊息出現時鍵盤焦點 SHALL 在編輯器上而不在程式碼區，Enter 不會被當成文字輸入到程式碼裡。Enter SHALL 只在鍵盤焦點沒有被移到別處、而且沒有開著的右鍵選單時執行刪除；焦點在程式碼區時 Enter SHALL 是一般的換行，不刪除任何東西。切換到另一個專案時，確認訊息 SHALL 關閉。
+選了 Delete… 之後，編輯器 SHALL NOT 立刻刪除，而是開啟一個置中的確認彈窗。彈窗 SHALL 顯示對象的名稱，並說明它會被移到垃圾桶；對象是資料夾時 SHALL 註明連同裡面的內容。彈窗 SHALL 有 `Delete` 與 `Cancel` 兩個按鈕。按 Enter 或點 `Delete` SHALL 關閉彈窗並執行刪除；按 Esc 或點 `Cancel` SHALL 關閉彈窗且不改動任何東西。彈窗開著時，鍵盤輸入 SHALL 只由彈窗處理：Enter 不會被輸入到程式碼裡，也不會觸發編輯器的其他功能。彈窗關閉之後，編輯器裡的任何按鍵 SHALL NOT 執行刪除。一次確認 SHALL 只對應彈窗上顯示的那一個對象，而且只執行一次。確認之後如果編輯器已經換到另一個專案，SHALL NOT 刪除任何東西。
 
 #### Scenario: 確認後刪除
-- **WHEN** 使用者在 `src/a.js` 上選 Delete…，指令列出現確認訊息後按 Enter
-- **THEN** `src/a.js` 被刪除，指令列關閉
+- **WHEN** 使用者在 `src/a.js` 上選 Delete…，彈窗出現後按 Enter
+- **THEN** 彈窗關閉，`src/a.js` 被刪除
 
 #### Scenario: 取消
-- **WHEN** 使用者在 `src/a.js` 上選 Delete…，指令列出現確認訊息後按 Esc
-- **THEN** `src/a.js` 還在，指令列關閉
+- **WHEN** 使用者在 `src/a.js` 上選 Delete…，彈窗出現後按 Esc
+- **THEN** 彈窗關閉，`src/a.js` 還在
+
+#### Scenario: 用按鈕確認與取消
+- **WHEN** 使用者在 `src/a.js` 上選 Delete…，點彈窗的 `Cancel`；再選一次 Delete…，點 `Delete`
+- **THEN** 第一次 `src/a.js` 還在；第二次它被刪除
 
 #### Scenario: 資料夾的確認訊息
 - **WHEN** 使用者在資料夾 `src` 上選 Delete…
-- **THEN** 確認訊息有 `src`，並表明裡面的內容會一起刪除
-
-#### Scenario: 用按鈕確認與取消
-- **WHEN** 使用者在 `src/a.js` 上選 Delete…，點指令列的 `Cancel`；再選一次 Delete…，點 `Delete`
-- **THEN** 第一次 `src/a.js` 還在；第二次它被刪除
-
-#### Scenario: 在別的檔案按 Enter 不會刪除
-- **WHEN** `src/a.js` 開著，使用者對 `src/b.js` 選 Delete…，確認訊息出現後點進 `a.js` 的程式碼區按 Enter
-- **THEN** `a.js` 多了一行，`src/b.js` 還在，確認訊息還開著
-
-#### Scenario: 選單開著時按 Enter 不會刪除
-- **WHEN** 使用者對 `src/b.js` 選 Delete…，確認訊息出現後又在另一個項目上按右鍵開了選單，再按 Enter
-- **THEN** `src/b.js` 還在
+- **THEN** 彈窗上有 `src`，並表明裡面的內容會一起刪除
 
 #### Scenario: 確認時不會打進程式碼
-- **WHEN** 有檔案開著，使用者在專案樹選 Delete… 後按 Enter
+- **WHEN** 有檔案開著，使用者在專案樹選 Delete… 後在彈窗按 Enter
 - **THEN** 開著的檔案內容沒有多出一行
+
+#### Scenario: 取消之後的 Enter 不會刪除
+- **WHEN** 使用者在 `src/b.js` 上選 Delete…，按 Esc 關閉彈窗，接著在編輯器裡按 Enter（在程式碼區、結果面板或任何地方）
+- **THEN** `src/b.js` 還在
+
+#### Scenario: 先取消再確認另一個
+- **WHEN** 使用者在 `src/a.js` 上選 Delete… 後取消，再在 `src/b.js` 上選 Delete… 並確認
+- **THEN** 只有 `src/b.js` 被刪除，`src/a.js` 還在
 
 ### Requirement: 刪除是丟進垃圾桶
 刪除 SHALL 把對象移到 macOS 的垃圾桶，可以從垃圾桶放回原處。對象是符號連結時 SHALL 只移走連結本身，連結指向的東西不變。對象是壞掉的符號連結時同樣移走連結本身。編輯器 SHALL NOT 永久刪除任何檔案；移到垃圾桶做不到時（例如系統沒有提供這個功能）SHALL 顯示原因且不刪除。編輯器 SHALL NOT 刪除專案根目錄本身。
@@ -84,7 +84,7 @@ Rename… 與 Delete… 在同一組。檔名主幹是檔名第一個 `.` 之前
 - **THEN** 顯示已不存在的提示，專案樹重新讀取後不再顯示它
 
 ### Requirement: 有未存檔修改時不刪除
-被刪的檔案，或被刪資料夾底下的任何檔案，如果開著分頁且有未存檔的修改，編輯器 SHALL 拒絕刪除並提示是哪個檔案，不刪除任何東西，也不關閉任何分頁。受影響的分頁正在存檔時 SHALL 拒絕並提示。這項檢查 SHALL 在按下 Enter 確認的當下進行。
+被刪的檔案，或被刪資料夾底下的任何檔案，如果開著分頁且有未存檔的修改，編輯器 SHALL 拒絕刪除並提示是哪個檔案，不刪除任何東西，也不關閉任何分頁。受影響的分頁正在存檔時 SHALL 拒絕並提示。這項檢查 SHALL 在確認之後、執行刪除之前進行，被拒絕時彈窗已經關閉，提示顯示在編輯器的狀態列。
 
 #### Scenario: 檔案有未存檔修改
 - **WHEN** `src/a.js` 開著且有未存檔的修改，使用者對它選 Delete… 並按 Enter
@@ -93,10 +93,6 @@ Rename… 與 Delete… 在同一組。檔名主幹是檔名第一個 `.` 之前
 #### Scenario: 資料夾底下有未存檔修改
 - **WHEN** `src/lib/a.js` 開著且有未存檔的修改，使用者對資料夾 `src` 選 Delete… 並按 Enter
 - **THEN** `src` 還在，顯示 `a.js` 有未存檔修改的提示
-
-#### Scenario: 確認訊息開著時才修改
-- **WHEN** 使用者對沒有修改的 `src/a.js` 選 Delete…，確認訊息出現後在程式碼區打了字，再點指令列的 `Delete` 按鈕
-- **THEN** `src/a.js` 還在，顯示它有未存檔修改的提示
 
 ### Requirement: 刪除後清理編輯器狀態
 刪除成功後，開著被刪檔案（或被刪資料夾底下檔案）而且沒有未存檔修改的分頁 SHALL 關閉，不出現「檔案已在磁碟上刪除」的橫幅。從按下確認到刪除完成之間才被修改的分頁 SHALL NOT 關閉：它的內容 SHALL 保留，並顯示檔案已在磁碟上刪除的提示。編輯器 SHALL NOT 因為刪除而丟掉任何未存檔的編輯內容。專案樹 SHALL 重新讀取上層資料夾，不再顯示被刪的項目。被剪下或複製、還沒貼上的項目如果是被刪的東西或在它底下，那份記錄 SHALL 清掉，選單不再有 Paste。跳轉歷史裡指向被刪檔案的位置 SHALL 移除。這些只適用於發動操作的那個編輯器。刪除失敗時 SHALL NOT 關閉分頁或清掉記錄。
