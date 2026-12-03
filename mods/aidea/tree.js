@@ -14,6 +14,7 @@ const LABELS = {
   usages: "Find Usages",
   findInFiles: "Find in Files…",
   rename: "Rename…",
+  delete: "Delete…",
 };
 
 const lastSegment = (path) => path.slice(path.lastIndexOf("/") + 1);
@@ -37,7 +38,7 @@ export function menuItems(target, clip) {
       ...(!target.dir && usageName(lastSegment(target.path)) !== null ? ["usages"] : []),
       "findInFiles",
     ],
-    isRoot ? [] : ["rename"],
+    isRoot ? [] : ["rename", "delete"],
   ].filter((group) => group.length > 0);
 
   const items = [];
@@ -119,7 +120,42 @@ export function rewriteAll(paths, from, to) {
   return Array.from(paths, (path) => rewritePath(path, from, to));
 }
 
+const isSameOrUnder = (path, base) => path === base || path.startsWith(`${base}/`);
+
 export function lockedBy(path, lock) {
   if (!lock) return false;
-  return lock.paths.some((p) => path === p || path.startsWith(`${p}/`));
+  return lock.paths.some((p) => isSameOrUnder(path, p));
+}
+
+export function removedBy(path, gone) {
+  return gone !== "" && isSameOrUnder(path, gone);
+}
+
+export function deleteBlocker(tabs, path) {
+  const affected = tabs.filter((tab) => removedBy(tab.path, path));
+  const dirty = affected.find((tab) => tab.dirty);
+  if (dirty) return `Can't delete: ${lastSegment(dirty.path)} has unsaved changes`;
+  if (affected.some((tab) => tab.saving)) return "Try again: a file is still being saved";
+  return null;
+}
+
+export const CONFIRM_TTL = 20000;
+
+export function answersDelete(pending, answer, now) {
+  if (!pending || typeof pending !== "object" || !answer || typeof answer !== "object") return false;
+  if (typeof pending.token !== "string" || pending.token === "") return false;
+  if (answer.token !== pending.token || typeof answer.at !== "number") return false;
+  return now - answer.at < CONFIRM_TTL;
+}
+
+export function afterRemoval(tabs, active, gone) {
+  const keep = [];
+  tabs.forEach((tab, i) => {
+    if (!removedBy(tab.path, gone) || tab.dirty) keep.push(i);
+  });
+  if (keep.length === 0) return { keep, active: -1 };
+  const exact = keep.indexOf(active);
+  if (exact >= 0) return { keep, active: exact };
+  const before = keep.filter((i) => i < active).length;
+  return { keep, active: before > 0 ? before - 1 : 0 };
 }

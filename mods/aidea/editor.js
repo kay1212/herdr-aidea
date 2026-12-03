@@ -9,7 +9,7 @@ import { PANEL_ID, panelState, nextContext, touch, pickEviction, requestFor } fr
 import { MATCH_LIMIT, PANEL_ROWS, findMatches, matchRows, windowStart, stepIndex, keepsQuery, landingStart, firstFrom } from "./find.js";
 import { clickTarget, pressCollapse, atLineStart } from "./click.js";
 import { lockedBy } from "./tree.js";
-import { openTreeMenu, closeTreeMenu, renderTreeMenu, submitName } from "./treemenu.js";
+import { openTreeMenu, closeTreeMenu, renderTreeMenu, submitName, takeConfirm } from "./treemenu.js";
 
 const CTX = "HerdrAidea";
 const CODE_CTX = "HerdrAideaCode";
@@ -56,6 +56,7 @@ export class EditorView {
     this.menu = null;
     this.menuTarget = null;
     this.fsBusy = null;
+    this.pendingDelete = null;
     this.rootSize = null;
     this.handle = cx.focus_handle();
     this.listScroll = ScrollHandle.new();
@@ -201,6 +202,7 @@ export class EditorView {
   }
 
   tick(cx) {
+    takeConfirm(this, cx);
     if (this.dock) this.follow(cx);
     else this.claim();
     let dirty = false;
@@ -220,7 +222,7 @@ export class EditorView {
 
   pollDisk(cx) {
     const tab = this.tab;
-    if (!tab?.state || tab.saving || window()?.active === false || !this.shown()) return;
+    if (!tab?.state || tab.saving || lockedBy(tab.path, this.fsBusy) || window()?.active === false || !this.shown()) return;
     cx.spawn(async (cx) => {
       const path = tab.path;
       const text = await readTextFile(path).catch(() => undefined);
@@ -442,7 +444,7 @@ export class EditorView {
   save(cx, overwrite) {
     const tab = this.tab;
     if (!tab?.state || tab.saving) return;
-    if (lockedBy(tab.path, this.fsBusy)) return this.say("Not saved: the file is being moved or copied");
+    if (lockedBy(tab.path, this.fsBusy)) return this.say("Not saved: a file operation is running");
     if (!tab.dirty && !overwrite) return this.say("No changes to save");
     const text = tab.state.value();
     tab.saving = true;
@@ -1092,6 +1094,7 @@ export class EditorView {
         cx.notify();
       });
     }
+    takeConfirm(this, cx);
     this.findSync();
     const t = theme(), s = settings(), tab = this.tab, mono = s.font_family;
     this.settle(tab, cx);

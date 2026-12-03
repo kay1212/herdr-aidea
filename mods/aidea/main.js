@@ -4,11 +4,12 @@ import { EditorView } from "./editor.js";
 import { SearchView } from "./search.js";
 import { ToggleView } from "./toggle.js";
 import { SetupView } from "./setupview.js";
+import { ConfirmView } from "./confirmview.js";
 
 export default class Aidea extends View {
   init(_props, cx) {
     const p = props() ?? {};
-    this.impl = p.role === "toggle" ? new ToggleView() : p.view === "search" ? new SearchView() : p.view === "setup" ? new SetupView() : new EditorView();
+    this.impl = p.role === "toggle" ? new ToggleView() : p.view === "search" ? new SearchView() : p.view === "setup" ? new SetupView() : p.view === "confirm" ? new ConfirmView() : new EditorView();
     this.impl.init(p, cx);
   }
 
