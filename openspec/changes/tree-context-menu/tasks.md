@@ -2,7 +2,7 @@
 
 - [x] 1.1 用 repo 外的臨時實驗 mod 確認：`absolute()` 的元素畫在兄弟元素上方；`relative()` 的父元素是定位基準；滑鼠事件不會穿透到下面的編輯元件；右鍵事件從列冒泡到外層，外層拿得到 `local_position`；`on_mouse_down_out` 在選單外按下時觸發
 - [x] 1.2 在縮放不是 1 的設定下確認 `local_position` 與 `on_size_change` 除以 `settings().zoom` 之後，`absolute()` 的元素正好在滑鼠位置（改縮放前先問 Kay，測完還原）
-- [ ] 1.3 結果記進 `docs/internals.md`。任何一項行不通就停下來找 Kay
+- [x] 1.3 結果記進 `docs/internals.md`。任何一項行不通就停下來找 Kay
 
 ## 2. 純邏輯與測試（`mods/aidea/tree.js`、`tests/tree.test.mjs`）
 
@@ -57,10 +57,10 @@
 
 ## 7. 文件
 
-- [ ] 7.1 `docs/spec.md`：專案樹一節新增右鍵選單的條目（標未驗證）；SC-05「寫入的只有使用者存檔的那個檔案」改成包含右鍵選單的檔案操作；已知問題加上複製中途關閉會留下 `.aidea-paste-…`、不支援跨磁碟區搬移、同一個專案同時開在另一個編輯器時那一邊不會跟上新路徑
-- [ ] 7.2 `docs/internals.md`：檔案結構加上 `tree.js`、`fsops.js`；選單的三層處理器、zoom 換算與關閉時機；為什麼不用 `mv -n` 與 `cp -R`（附實測結果）；操作進行中的鎖；為什麼不同步其他編輯器實體；操作後要同步的狀態清單；`pollDisk` 的兩處修正
-- [ ] 7.3 `RECIPE.md`：使用說明加上右鍵選單；外部程式清單加上 `perl`、`mkdir`、`cp`、`rm`、`rmdir`
-- [ ] 7.4 `AGENTS.md`：測試指令加上 `tests/tree.test.mjs`、`tests/fsops.test.mjs`，純邏輯模組清單加上 `tree.js`、`fsops.js`
+- [x] 7.1 `docs/spec.md`：專案樹一節新增右鍵選單的條目（標未驗證）；SC-05「寫入的只有使用者存檔的那個檔案」改成包含右鍵選單的檔案操作；已知問題加上複製中途關閉會留下 `.aidea-paste-…`、不支援跨磁碟區搬移、同一個專案同時開在另一個編輯器時那一邊不會跟上新路徑
+- [x] 7.2 `docs/internals.md`：檔案結構加上 `tree.js`、`fsops.js`；選單的三層處理器、zoom 換算與關閉時機；為什麼不用 `mv -n` 與 `cp -R`（附實測結果）；操作進行中的鎖；為什麼不同步其他編輯器實體；操作後要同步的狀態清單；`pollDisk` 的兩處修正
+- [x] 7.3 `RECIPE.md`：使用說明加上右鍵選單；外部程式清單加上 `perl`、`mkdir`、`cp`、`rm`、`rmdir`
+- [x] 7.4 `AGENTS.md`：測試指令加上 `tests/tree.test.mjs`、`tests/fsops.test.mjs`，純邏輯模組清單加上 `tree.js`、`fsops.js`
 
 ## 8. 安裝與確認
 
