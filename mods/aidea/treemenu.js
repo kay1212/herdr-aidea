@@ -4,9 +4,9 @@ import { exec, settings } from "herdr";
 import * as L from "./lib.js";
 import {
   usageName, menuItems, menuSize, menuPosition, copyPaths, containerOf, joinPath, checkName, renameSelection,
-  pasteDestination, rewritePath, rewriteAll,
+  pasteDestination, rewritePath, rewriteAll, removedBy, deleteBlocker, afterRemoval,
 } from "./tree.js";
-import { makeDir, makeFile, movePath, copyPath } from "./fsops.js";
+import { makeDir, makeFile, movePath, copyPath, trashPath } from "./fsops.js";
 
 const parentOf = (path) => containerOf({ path, dir: false });
 const folderLabel = (dir) => (dir === "" ? "." : dir);
@@ -93,6 +93,12 @@ function act(view, id, target, cx) {
       input.focus();
       return;
     }
+    case "delete": {
+      const title = target.dir ? `Delete folder ${name} and everything in it?` : `Delete ${name}?`;
+      view.setBar({ mode: "confirm", action: "delete", target, title });
+      view.handle.focus();
+      return;
+    }
     case "paste": {
       if (!ws.clip) return;
       const clip = ws.clip;
@@ -127,9 +133,30 @@ export function submitName(view, cx) {
   });
 }
 
+const isDirty = (tab) => Boolean(tab.state) && (tab.dirty || tab.state.value() !== tab.disk);
+
+export function confirmBar(view, cx) {
+  const ws = view.ws;
+  const bar = ws.bar;
+  if (bar?.mode !== "confirm") return;
+  const gone = `${ws.root}/${bar.target.path}`;
+  const blocker = deleteBlocker(
+    ws.tabs.map((tab) => ({ path: tab.path, dirty: isDirty(tab), saving: Boolean(tab.saving) })),
+    gone,
+  );
+  if (blocker) { view.say(blocker); return; }
+  cx.spawn(async (cx) => {
+    const done = await perform(view, cx, { kind: "trash", from: bar.target.path });
+    if (!done || ws.bar !== bar) return;
+    if (view.ws === ws) view.closeBar();
+    else ws.bar = null;
+  });
+}
+
 async function perform(view, cx, plan) {
   const ws = view.ws;
   const root = ws.root;
+  if (plan.kind === "trash" && !plan.from) return false;
   if (view.fsBusy) { view.say("A file operation is still running"); return false; }
 
   const abs = (rel) => (rel === undefined ? undefined : `${root}/${rel}`);
@@ -142,7 +169,8 @@ async function perform(view, cx, plan) {
 
   view.fsBusy = { paths: [absFrom, absTo].filter(Boolean) };
   const reload = async () => {
-    const dirs = new Set([parentOf(plan.to)]);
+    const dirs = new Set();
+    if (plan.to !== undefined) dirs.add(parentOf(plan.to));
     if (plan.from !== undefined) dirs.add(parentOf(plan.from));
     for (const dir of dirs) {
       ws.tree.loading.delete(dir);
@@ -160,9 +188,12 @@ async function perform(view, cx, plan) {
       applyMove(view, root, plan.from, plan.to);
       if (plan.cutClip) ws.clip = null;
     }
+    if (plan.kind === "trash") applyRemoval(view, root, plan.from);
     L.forgetFiles(root);
-    const destDir = parentOf(plan.to);
-    if (destDir !== "") ws.tree.expanded.add(destDir);
+    if (plan.to !== undefined) {
+      const destDir = parentOf(plan.to);
+      if (destDir !== "") ws.tree.expanded.add(destDir);
+    }
     await reload();
     if (plan.kind === "newFile" && view.ws === ws) view.open(plan.to, null, null, cx);
     view.persist(ws);
@@ -178,6 +209,7 @@ function runPlan(plan, absFrom, absTo) {
     case "newFile": return makeFile(exec, absTo);
     case "newDir": return makeDir(exec, absTo);
     case "move": return movePath(exec, absFrom, absTo);
+    case "trash": return trashPath(exec, absFrom);
     default: return copyPath(exec, absFrom, absTo);
   }
 }
@@ -211,5 +243,31 @@ export function applyMove(view, root, from, to) {
     ws.tree.expanded = new Set(rewriteAll(ws.tree.expanded, from, to));
     ws.tree.entries = new Map([...ws.tree.entries].map(([key, value]) => [rewritePath(key, from, to), value]));
     if (ws.clip) ws.clip = { ...ws.clip, path: rewritePath(ws.clip.path, from, to) };
+  }
+}
+
+function applyRemoval(view, root, from) {
+  const gone = `${root}/${from}`;
+  const targets = [...view.workspaces.values()].filter((ws) => ws.root === root);
+  if (view.ws.root === root && !targets.includes(view.ws)) targets.push(view.ws);
+
+  const survives = (entry) => !removedBy(entry.path, gone);
+  const dropKeys = (keys) => [...keys].filter((key) => !removedBy(key, from));
+  for (const ws of targets) {
+    const before = ws.tabs[ws.active] ?? null;
+    const plan = afterRemoval(ws.tabs.map((tab) => ({ path: tab.path, dirty: isDirty(tab) })), ws.active, gone);
+    const kept = new Set(plan.keep);
+    ws.tabs.forEach((tab, i) => {
+      if (!kept.has(i)) tab.state?.release();
+      else if (removedBy(tab.path, gone)) tab.missing = true;
+    });
+    ws.tabs = plan.keep.map((i) => ws.tabs[i]);
+    ws.active = plan.active;
+    if ((ws.tabs[ws.active] ?? null) !== before) ws.cursor = null;
+    ws.back = ws.back.filter(survives);
+    ws.forward = ws.forward.filter(survives);
+    ws.tree.expanded = new Set(dropKeys(ws.tree.expanded));
+    ws.tree.entries = new Map([...ws.tree.entries].filter(([key]) => !removedBy(key, from)));
+    if (ws.clip && removedBy(ws.clip.path, from)) ws.clip = null;
   }
 }
