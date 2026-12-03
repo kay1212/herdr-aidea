@@ -33,27 +33,27 @@
 
 ## 4. 選單（`mods/aidea/editor.js`）
 
-- [ ] 4.1 專案樹的列、樹的容器、`aidea-root` 三層 `on_mouse_down("right")`，建立 `this.menu`；沒有根目錄時不開；位置與大小除以 zoom；開啟時 `this.handle.focus()`；`aidea-root` 加 `relative()` 並用 `on_size_change` 記下大小（design D1）
-- [ ] 4.2 `renderMenu`：依 `menuItems` 畫項目與分隔線，位置用 `menuPosition`，高度不夠時內部可捲動；點項目執行對應動作並關閉
-- [ ] 4.3 關閉時機：`on_mouse_down_out`、`switchTo`、`toggleTree`；`onKey` 的提早返回條件加上選單，`command("escape")` 最先檢查選單
+- [x] 4.1 專案樹的列、樹的容器、`aidea-root` 三層 `on_mouse_down("right")`，建立 `this.menu`；沒有根目錄時不開；位置與大小除以 zoom；開啟時 `this.handle.focus()`；`aidea-root` 加 `relative()` 並用 `on_size_change` 記下大小（design D1）
+- [x] 4.2 `renderMenu`：依 `menuItems` 畫項目與分隔線，位置用 `menuPosition`，高度不夠時內部可捲動；點項目執行對應動作並關閉
+- [x] 4.3 關閉時機：`on_mouse_down_out`、`switchTo`、`toggleTree`；`onKey` 的提早返回條件加上選單，`command("escape")` 最先檢查選單
 
 ## 5. 不動檔案的項目
 
-- [ ] 5.1 Copy Path、Copy Relative Path，用 `copyPaths`
-- [ ] 5.2 `usages` 拆出 `usagesOf(name, cx)`，Find Usages 用 `usageName` 呼叫（design D9）；鍵盤找引用的行為不變
-- [ ] 5.3 Find in Files… 限定資料夾：`openSearch` 帶 `scope`；`searchText` 接受 `opts.dir` 並在路徑前加 `--`；`SearchView` 只在文字搜尋模式套用，範圍顯示成獨立的標籤並從左邊截斷（design D10）
+- [x] 5.1 Copy Path、Copy Relative Path，用 `copyPaths`
+- [x] 5.2 `usages` 拆出 `usagesOf(name, cx)`，Find Usages 用 `usageName` 呼叫（design D9）；鍵盤找引用的行為不變
+- [x] 5.3 Find in Files… 限定資料夾：`openSearch` 帶 `scope`；`searchText` 接受 `opts.dir` 並在路徑前加 `--`；`SearchView` 只在文字搜尋模式套用，範圍顯示成獨立的標籤並從左邊截斷（design D10）
 
 ## 6. 會動檔案的項目
 
-- [ ] 6.1 指令列的 `name` 模式與 `this.inputs.name`：Rename 用 `renameSelection` 預選；送出順序是「Rename 名稱沒變就直接關閉」、`checkName`、執行；成功才關閉，失敗留在指令列（design D3）
-- [ ] 6.2 鎖（design D7）：開始操作前檢查並設定 `this.fsBusy`，結束且同步完才在 `finally` 解除；`save()` 開頭用 `lockedBy` 擋下；改名與搬移前檢查受影響分頁的 `tab.saving`
-- [ ] 6.3 `applyMove(root, from, to)`（design D8）：改寫這個 view 裡所有相符工作區的分頁、`back`、`forward`、`tree.expanded`、`tree.entries`、`clip`；改寫分頁時清 `tab.missing` 與 `tab.outline`
-- [ ] 6.3a `persist()` 與 `loadDir()` 改成接受工作區參數（預設是畫面上的那個），既有的呼叫不變
-- [ ] 6.4 `pollDisk`：讀檔前記下路徑、讀完路徑不同就丟棄；內容與 `tab.disk` 相同時也清掉 `tab.missing`（design D6）
-- [ ] 6.5 New File…、New Directory…：操作前記下 `ws`，之後只操作它；成功後展開目的資料夾、重新讀取；新檔案在 `ws` 仍在畫面上時開啟；清掉檔案清單快取
-- [ ] 6.6 工作區新增 `clip`（加進 `WORKSPACE_FIELDS`）；Cut、Copy 設定它；被剪下的列用較暗的顏色
-- [ ] 6.7 Rename… 與 Paste：用 `pasteDestination`、`movePath`、`copyPath`；成功後照 design D6 的順序同步；Cut 成功後清 `clip`；跨磁碟區的錯誤訊息
-- [ ] 6.8 失敗時顯示原因、不改動分頁與剪貼狀態、重新讀取相關資料夾、解除鎖
+- [x] 6.1 指令列的 `name` 模式與 `this.inputs.name`：Rename 用 `renameSelection` 預選；送出順序是「Rename 名稱沒變就直接關閉」、`checkName`、執行；成功才關閉，失敗留在指令列（design D3）
+- [x] 6.2 鎖（design D7）：開始操作前檢查並設定 `this.fsBusy`，結束且同步完才在 `finally` 解除；`save()` 開頭用 `lockedBy` 擋下；改名與搬移前檢查受影響分頁的 `tab.saving`
+- [x] 6.3 `applyMove(root, from, to)`（design D8）：改寫這個 view 裡所有相符工作區的分頁、`back`、`forward`、`tree.expanded`、`tree.entries`、`clip`；改寫分頁時清 `tab.missing` 與 `tab.outline`
+- [x] 6.3a `persist()` 與 `loadDir()` 改成接受工作區參數（預設是畫面上的那個），既有的呼叫不變
+- [x] 6.4 `pollDisk`：讀檔前記下路徑、讀完路徑不同就丟棄；內容與 `tab.disk` 相同時也清掉 `tab.missing`（design D6）
+- [x] 6.5 New File…、New Directory…：操作前記下 `ws`，之後只操作它；成功後展開目的資料夾、重新讀取；新檔案在 `ws` 仍在畫面上時開啟；清掉檔案清單快取
+- [x] 6.6 工作區新增 `clip`（加進 `WORKSPACE_FIELDS`）；Cut、Copy 設定它；被剪下的列用較暗的顏色
+- [x] 6.7 Rename… 與 Paste：用 `pasteDestination`、`movePath`、`copyPath`；成功後照 design D6 的順序同步；Cut 成功後清 `clip`；跨磁碟區的錯誤訊息
+- [x] 6.8 失敗時顯示原因、不改動分頁與剪貼狀態、重新讀取相關資料夾、解除鎖
 
 ## 7. 文件
 
