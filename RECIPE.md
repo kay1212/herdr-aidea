@@ -53,7 +53,7 @@ Esc 先關右鍵選單，再關指令列，最後關結果面板。
 
 全域鍵：cmd-shift-e 在目前窗格右邊分割出編輯器；cmd-alt-e 顯示或隱藏停靠面板（layout 裡要有面板節點，見下方）；cmd-shift-o、cmd-o、cmd-shift-f、cmd-e 分別開搜尋彈窗的檔案、符號、全文、最近檔案模式。
 
-專案樹右鍵選單：在專案樹的檔案、資料夾或空白處按右鍵，選單出現在滑鼠位置；空白處的對象是專案根目錄。十個項目，依對象顯示：
+專案樹右鍵選單：在專案樹的檔案、資料夾或空白處按右鍵，選單出現在滑鼠位置；空白處的對象是專案根目錄。十一個項目，依對象顯示：
 
 | 項目 | 作用 |
 | --- | --- |
@@ -64,8 +64,9 @@ Esc 先關右鍵選單，再關指令列，最後關結果面板。
 | Find Usages | 只有檔名主幹是合法識別字的檔案才有；用主幹當名稱找引用 |
 | Find in Files… | 開搜尋彈窗的全文模式，範圍限定在該資料夾（對象是檔案時用它所在的資料夾；根目錄不限定） |
 | Rename… | 在指令列改名，預先選取副檔名之前的部分；根目錄沒有這項 |
+| Delete… | 在指令列要求確認（Enter 或點 `Delete` 刪除，Esc 或 `Cancel` 取消），確認後移到 macOS 的垃圾桶，可以放回原處；資料夾連同內容；根目錄沒有這項 |
 
-共通規則：新增、改名、貼上都不覆蓋既有的東西，目標已存在（含壞掉的符號連結）就拒絕並提示；不修改任何檔案內容裡的引用；開著的分頁跟著新路徑，未存檔的修改保留；不支援跨磁碟區搬移（會提示，檔案留在原處）；同時只做一個檔案操作。同一個專案開在另一個編輯器時，那一邊不會跟上新路徑。改名與搬移靠內建的 `perl`，只在 macOS 上驗證過。
+共通規則：新增、改名、貼上都不覆蓋既有的東西，目標已存在（含壞掉的符號連結）就拒絕並提示；不修改任何檔案內容裡的引用；開著的分頁跟著新路徑，未存檔的修改保留；不支援跨磁碟區搬移（會提示，檔案留在原處）；同時只做一個檔案操作。刪除一律進垃圾桶，不永久刪除；被刪的檔案或資料夾底下有分頁帶著未存檔的修改時拒絕刪除並提示，沒有修改的分頁會跟著關閉。同一個專案開在另一個編輯器時，那一邊不會跟上新路徑。改名與搬移靠內建的 `perl`，刪除靠 macOS 15 起內建的 `/usr/bin/trash`，都只在 macOS 上驗證過。
 
 跳到定義（cmd-b，或按著 cmd 點名稱）：`$變數` 跳到它在所在函式內第一次出現的地方（游標已經在那裡就改列出所有出現處）。其他識別字以完全相同的名稱查專案的 CodeGraph 索引，查不到就用 `rg` 猜宣告的那一行。候選依識別字前面的東西縮小：`$this` / `self` / `static` 只留本檔，類別名只留完整名稱含它的，`new` 只留類別。一個候選直接開，多個列在結果面板。
 
@@ -123,7 +124,7 @@ Esc 先關右鍵選單，再關指令列，最後關結果面板。
 - 來自 `gpui-base`：`Editor`、`EditorState`、`Input`、`InputState`、`ScrollHandle`、`v_flex`、`h_flex`。
 - 來自 `herdr`：`exec`、`readTextFile`、`writeTextFile`、`nextCommand`、`openOverlay`、`closeOverlay`、`panes`、`focused`、`shared`、`setShared`、`run`、`props`、`theme`、`settings`、`window`、`checking`、`layout`、`layouts`、`notify`。
 - 執行的 app 指令：`tab.new`、`tab.select`、`pane.focus`、`layout.toggle`、`layout.show`、`layout.hide`、`layout.set`、`layout.clone`。
-- 執行的外部程式：`rg`、`codegraph`（`query`、`callers`，帶 `--json`）、`git rev-parse --show-toplevel`、`git ls-files`、`ls -1Ap`、`test -d`、`sh -c`（把 `rg` 接到 `head`；建立檔案時用 noclobber）、`perl -e`（精確搬移：只用 `rename`，目的已存在就拒絕）、`mkdir`、`cp -R`、`rm -rf`、`rmdir`（右鍵選單的建立、複製與清理暫存資料夾）。
+- 執行的外部程式：`rg`、`codegraph`（`query`、`callers`，帶 `--json`）、`git rev-parse --show-toplevel`、`git ls-files`、`ls -1Ap`、`test -d`、`sh -c`（把 `rg` 接到 `head`；建立檔案時用 noclobber）、`perl -e`（精確搬移：只用 `rename`，目的已存在就拒絕）、`mkdir`、`cp -R`、`rm -rf`、`rmdir`（右鍵選單的建立、複製與清理暫存資料夾）、`/usr/bin/trash -s`（右鍵選單的 Delete…）。
 - shared 狀態：`aidea.panes`（根目錄 → 窗格 id）、`aidea.open`（最近一次開檔要求）、`aidea.recent`（根目錄 → 最多 40 個路徑）。localStorage：`aidea.tabs:<根目錄>`。
 - `keys.json`：`global` 六個鍵，以及與 `editor.js` 的 `KEYS` 陣列一致的 `mod:aidea` 區段 24 個鍵。
 - 圖檔：`mods/aidea/open-aidea.svg`（按鈕圖示，16×16 全彩）。不連網路。
