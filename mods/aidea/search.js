@@ -16,6 +16,7 @@ export class SearchView {
   init(p, cx) {
     this.mode = MODES.some((m) => m.id === p.mode) ? p.mode : "files";
     this.root = p.root ?? null;
+    this.scope = p.scope || null;
     this.results = [];
     this.at = 0;
     this.top = 0;
@@ -74,7 +75,7 @@ export class SearchView {
         const found = (await L.searchSymbols(this.root, q, 80)) ?? (await L.grepDeclarations(this.root, q));
         out = found.map((s) => ({ file: s.file, line: s.line, column: s.column, label: s.name, kind: s.kind, hint: s.qualified, doc: s.doc }));
       } else if (q.length >= 2 && this.mode === "text") {
-        const found = await L.searchText(this.root, q, this.opts, 400);
+        const found = await L.searchText(this.root, q, this.mode === "text" && this.scope ? { ...this.opts, dir: this.scope } : this.opts, 400);
         out = found.map((h) => ({ file: h.file, line: h.line, column: h.column, label: h.text, hint: `${L.basename(h.file)}:${h.line}` }));
       }
     } catch { out = []; }
@@ -194,6 +195,8 @@ export class SearchView {
           .on_click((_e, cx) => { this.setMode(m.id, cx); cx.notify(); })
           .child(h_flex().h_full().items_center().child(m.title))))
         .child(div().flex_1())
+        .when(this.mode === "text" && this.scope, (el) => el.child(div().id("aidea-scope").text_size(11).text_color(t.accent).truncate().max_w(260)
+          .child(`in ${this.scope.length > 40 ? `…${this.scope.slice(-39)}` : this.scope}`)))
         .child(div().text_size(11).text_color(t.dim).truncate().max_w(300).child(this.root ? this.root.replace(/^\/Users\/[^/]+/, "~") : "")))
       .child(h_flex().h(38).flex_none().px(12).gap(8).items_center().border_b(1).border_color(t.border)
         .child(Input.new(this.input).flex_1().h_full().text_size(13.5).text_color(t.foreground))

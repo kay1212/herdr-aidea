@@ -94,6 +94,10 @@ export async function listFiles(root) {
   return list;
 }
 
+export function forgetFiles(root) {
+  cache.files.delete(root);
+}
+
 // Subsequence match, scored so that basename hits, consecutive runs and word starts rank first.
 export function fuzzy(query, items, limit = 200) {
   const q = query.toLowerCase().replace(/\s+/g, "");
@@ -132,7 +136,7 @@ export async function searchText(root, query, opts = {}, limit = 400) {
   if (opts.word) args.push("-w");
   if (!opts.regex) args.push("-F");
   if (opts.glob) args.push("-g", opts.glob);
-  args.push("-e", query, ".");
+  args.push("-e", query, "--", opts.dir || ".");
   // head ends rg early: a common word would otherwise print the whole repository.
   const r = await exec("sh", ["-c", `rg "$@" | head -n ${limit}`, "rg", ...args], { cwd: root, timeout: 20000 }).catch(() => null);
   const out = [];

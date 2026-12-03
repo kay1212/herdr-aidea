@@ -25,6 +25,9 @@ mods/aidea/
   link.js      終端機 cmd-click 檔案路徑的處理
   setup.js     把按鈕與面板加進 layout 的判斷邏輯，不匯入 Herdr 模組（測試在 tests/setup.test.mjs）
   setupview.js 命令面板「Add to This Layout」的執行流程：寫入、確認、通知
+  tree.js      專案樹右鍵選單的判斷（項目、名稱檢查、貼上目的、路徑改寫、位置、鎖），不匯入 Herdr 模組（測試在 tests/tree.test.mjs）
+  fsops.js     檔案操作（建立、精確搬移、複製），完全沒有 import，exec 由呼叫的人傳入（測試在 tests/fsops.test.mjs，對暫存資料夾的真實檔案執行）
+  treemenu.js  右鍵選單的畫面、各項目的動作、操作後的同步（見 1.7）
 
 mods/aidea-files/  mods/aidea-symbols/  mods/aidea-text/  mods/aidea-recent/
                各只有 mod.json 與 main.js，功能是「開啟搜尋彈窗的某個模式後關掉自己」
@@ -66,6 +69,80 @@ mods/aidea-setup/
 - 內建 layout 用名稱判斷（`SHIPPED`：`main`、`terminals`、`win98`），在寫入之前就分流去複製。原因：`layout()` 沒有可以分辨內建 layout 的欄位，而對內建 layout 試寫會讓 Herdr 跳出 `layout.set failed` 的錯誤通知。Herdr 之後新增內建 layout 的話要把名稱加進 `SHIPPED`；沒加的後果是使用者看到 Herdr 的錯誤通知加上我們的寫入失敗通知，不會弄壞東西。
 - 1×1 的 `popup` overlay 會活過 `layout.clone` 造成的 layout 切換（實測），所以複製之後可以接著寫入與通知。
 - `init()` 開頭擋 `checking()`：`herdr-app check` 會載入每個畫面，不擋的話檢查時會真的去改 layout。
+
+## 1.7 專案樹右鍵選單
+
+三個檔案分工：`tree.js` 是不匯入 Herdr 的判斷（選單項目、名稱檢查、貼上目的、路徑改寫、選單位置、鎖），測試在 `tests/tree.test.mjs`；`fsops.js` 是檔案操作，也不匯入任何東西（連 `node:path` 都不用，因為要在 Herdr 的 QuickJS 裡跑），`exec` 由呼叫的人傳入，測試在 `tests/fsops.test.mjs`，對暫存資料夾的真實檔案執行；`treemenu.js` 是選單的畫面、各項目的動作與操作後的同步，匯入 Herdr，`editor.js` 只在幾處接上它。
+
+**怎麼取得位置與對象**
+
+- 三層右鍵處理器，都不停止冒泡：樹的每一列記下 `this.menuTarget = { path, dir }`；樹的容器在 `menuTarget` 還沒設時補上根目錄 `{ path: "", dir: true }`（點在空白處）；最外層 `aidea-root` 的處理器呼叫 `openTreeMenu`，有 `menuTarget` 才開，開完清掉。順序靠事件從內層往外層冒泡。
+- 位置用最外層拿到的 `event.local_position`。事件座標與 `on_size_change` 的大小都是視窗像素，要除以 `settings().zoom`（沒有就當 1）才能與版面數值混用；`rootSize` 記的是除過的大小，交給 `menuPosition` 做翻轉與夾住。縮放 1.2 時實測位置正確；`on_size_change` 的單位在縮放不是 1 時沒有另外確認，它只影響靠近邊緣時的翻轉。
+- 選單是 `aidea-root` 最後一個子元素；`aidea-root` 加了 `relative()` 當定位基準。選單分兩層：外層是普通的 `div`（`aidea-tree-menu`），帶 `absolute()`、`left`、`top`、寬高、邊框與滑鼠處理器；裡面才是可捲動的 `v_flex`（`aidea-tree-menu-list`）。外層比內容寬高各多 2px，容納 1px 的邊框。選單上的左右鍵都 `stop_propagation`，不然點選單會穿到下面的編輯元件。
+
+**關閉時機與 Esc**
+
+- 關閉的地方：選了項目、選單的 `on_mouse_down_out`、Esc、`switchTo`、`toggleTree`。
+- Esc 改了兩處：`onKey` 開頭的提早返回條件多看 `this.menu`（否則選單單獨開著時 Esc 直接被丟掉）；`command("escape")` 最先呼叫 `closeTreeMenu`，關掉就返回，所以選單與結果面板都開著時只關選單。
+- 開啟時 `this.handle.focus()`：焦點原本在終端機時，不把焦點拉過來，Esc 會送進終端機。
+
+**為什麼不用 `mv -n` 與 `cp -R`**
+
+Herdr 裡同時有多個終端機與代理程式在動專案檔案，「先 `test -e` 再執行」之間有東西出現不是純理論。macOS 上實測三個結果：
+
+1. 檢查之後目的路徑被建立成資料夾，`mv -n a.js b.js` 把檔案搬成 `b.js/a.js`，結束碼 0，來源消失；結果落在錯的路徑，編輯器卻以為成功。
+2. 目的是一般檔案時，`cp -R a.js t.js` 直接覆蓋它。
+3. 只改大小寫（`foo.php` 改成 `Foo.php`）在預設不分大小寫的磁碟上，`test -e Foo.php` 為真、`mv -n` 不動，改不了。
+
+**精確搬移（`fsops.js` 的 `movePath`）**
+
+內嵌一段 Perl（`perl -e`，macOS 內建 `/usr/bin/perl`），路徑以參數陣列傳入，不組進程式字串。核心是系統呼叫 `rename`，它只認精確的目的路徑，不會把來源放進目的資料夾。步驟：
+
+1. `lstat` 來源，不存在就結束碼 2（`missing`）。
+2. `lstat` 目的。存在且與來源同裝置同 inode 時有兩種可能，要分開：只改大小寫（不分大小寫的磁碟上兩個名稱是同一個目錄項目），或硬連結（兩個目錄項目指向同一個檔案）。實測對兩個硬連結呼叫 `rename` 會回報成功但什麼都沒做。分辨方式是讀上層資料夾的項目清單：來源與目的不在同一個資料夾，或清單裡已有目的的名稱，就是硬連結，結束碼 17（`exists`）；清單裡只有來源的名稱才是只改大小寫，直接 `rename`，之後再讀一次清單，確認目的的名稱在、來源的名稱不在，否則失敗。
+3. 其他情況先佔位：來源是資料夾就 `mkdir` 目的，否則以 `O_CREAT | O_EXCL` 建空檔。佔位失敗代表目的已存在，結束碼 17，什麼都沒動。佔位不跟隨符號連結，所以壞掉的符號連結也算已存在。
+4. `rename(來源, 目的)`，取代的只有自己剛建立的佔位。失敗就移除佔位；原因是 `EXDEV` 時結束碼 18（`xdev`），其他是 1 並把錯誤印在 stderr。
+
+佔位之後、`rename` 之前若有程式往空佔位檔寫入，內容會被取代；接受這個風險，因為那是幾毫秒前才由我們建立的空檔。資料夾佔位沒有這個問題，被放了東西 `rename` 會失敗。
+
+各操作：New Directory 是 `mkdir --`（不加 `-p`）；New File 是 `sh -c 'set -C; : > "$1"'`（noclobber）；建立失敗時再檢查路徑是否存在，存在就回報 `exists`，不存在才是 `failed`。Rename 與 Cut 貼上都是精確搬移。Copy 貼上（`copyPath`）：先檢查目的已存在就拒絕（只為了不白白複製大資料夾，真正的保障是最後的精確搬移）；在目的資料夾裡建 `.aidea-paste-<隨機字串>` 暫存資料夾，`cp -R` 進去，把 `<暫存>/<名稱>` 精確搬移到目的，最後 `rmdir` 暫存資料夾；任何一步失敗就 `rm -rf` 暫存資料夾。複製中途 Herdr 被關掉會留下暫存資料夾（`docs/spec.md` KI-20）。
+
+不支援跨磁碟區搬移：不退回成複製加刪除，搬移才一定是瞬間完成的單一步驟，沒有做到一半的狀態；編輯器沒有還原機制，也刻意不做任何刪除既有檔案的動作。
+
+**操作進行中的鎖與 `perform`**
+
+- `this.fsBusy = { paths: [絕對路徑…] } | null` 放在 view 上，不分工作區，因為停靠面板可能在操作途中換專案。`perform` 開頭已有就拒絕；改名或搬移前，受影響的分頁有 `tab.saving` 也拒絕；`save()` 開頭用 `lockedBy` 擋下操作開始之後才按的 ⌘S。解除在 `finally`，在同步做完之後：`loadDir` 回傳的 promise 在該資料夾的列表寫進 `tree.entries` 後才完成，`perform` 等它們都做完才 `persist`、關指令列、放掉鎖；同一資料夾較早送出的 `ls` 較晚回來時，靠 `tree.seq` 裡每個資料夾的序號丟棄，不會蓋掉較新的列表。
+- `perform` 開頭先記下 `const ws = this.ws`，之後一律操作這個 `ws`、它的 `root` 與 `tree`，不讀 `this.ws`、`this.root`、`this.tabs`、`this.tree`：複製可能要幾十秒，等待期間焦點換到別的專案，面板會切工作區。`persist(ws)` 與 `loadDir(dir, cx, ws)` 因此接受工作區參數，預設是畫面上的那個。新檔案只在 `view.ws === ws` 時才開。
+
+**成功之後要同步的狀態**
+
+依序：改名與搬移時 `applyMove`（`tab.path`、`back`、`forward` 用絕對路徑；`tree.expanded`、`tree.entries` 的鍵、`clip.path` 用相對路徑，都經 `rewritePath`；分頁同時把 `missing` 設回 `false`、清掉 `outline`，因為副檔名可能變了）；Cut 貼上清掉 `clip`；`L.forgetFiles(root)` 清掉檔案清單快取，搜尋彈窗才不會在 30 秒內列出舊路徑；目的資料夾不是根目錄就加進 `tree.expanded`；重新讀取來源的上層與目的資料夾（先把 `loading` 標記刪掉，否則 `loadDir` 會直接返回）；新檔案開啟；`persist(ws)`。失敗時不動分頁與剪貼記錄，只顯示原因並重新讀取資料夾。最近檔案清單裡的舊路徑不改寫，點了只會顯示找不到檔案，之後自然被擠掉。
+
+`applyMove` 的對象是這個 view 裡根目錄相符的所有工作區（畫面上的與背景的）。
+
+**`pollDisk` 的兩處修正**
+
+否則搬移的瞬間會留下關不掉的「This file was deleted on disk.」橫幅：讀檔前記下 `tab.path`，讀完發現路徑已經不同就丟棄這次結果；讀到的內容等於 `tab.disk` 時，也要把 `tab.missing` 設回 `false` 再返回（原本在這裡提早返回，`missing` 一旦為真就清不掉）。
+
+**為什麼不同步其他編輯器實體**
+
+同一個專案同時開在停靠面板與編輯窗格時，只有發動操作的那個跟上新路徑。要同步得有一份 `shared` 狀態的搬移紀錄、各實體在存檔、輪詢與計時器裡套用、再加跨實體的鎖，多出兩個共用狀態與一類跨實體時序問題，換來的情境目前用不到（只用停靠面板）。限制記在 `docs/spec.md` 的 KI-22。
+
+**平台與以後替換**
+
+只在 macOS 上設計與驗證。Linux 多數發行版有 `perl`，應該可用，沒測過；Windows 不可用（沒有內建 `perl`，也沒有同一套 `mkdir`、`cp`、`rm`），但專案樹與搜尋本來就依賴 `ls`、`sh`、`rg`、`git`，在 Windows 上原本就不能用。檔案操作全收在 `fsops.js`，對外只有 `makeFile`、`makeDir`、`movePath`、`copyPath`，回傳 `{ ok: true }` 或 `{ ok: false, code, message }`（`code` 是 `exists`、`missing`、`xdev`、`failed`）。以後有兩條路，都只換這個模組的內部：Herdr 提供檔案操作給 mod（所有平台共用，Perl 可以拿掉，比較好，取決於 Herdr）；或依平台各寫一份（macOS 與 Linux 用 Perl，Windows 用 PowerShell，其搬移預設在目的已存在時失敗，邊界行為沒驗證過；兩份都要對真實檔案測試）。
+
+**元件行為實測結果（限制清單）**
+
+2026-12-03 用 repo 外的實驗 mod 確認：
+
+- `relative()` 的父元素是 `absolute()` 子元素的定位基準；放在子元素清單最後的 `absolute()` 元素畫在兄弟元素（列與編輯元件）的上方。
+- 浮動元素加上 `on_mouse_down("left")` 停止冒泡後，點在它蓋住編輯元件的地方，編輯元件的游標不動，點擊沒有穿透。
+- 右鍵事件從列冒泡到最外層，最外層拿到的 `local_position` 是相對最外層的座標。
+- 浮動元素裡的 `on_click` 收得到點擊；`on_mouse_down_out` 在它外面按下時觸發；它開著時在外面按右鍵，會先關閉再在新位置開啟。
+- 縮放 1.2 時，`local_position` 除以 `settings().zoom` 正好是滑鼠處。
+
+**Find in Files 的範圍**：`openSearch("text", "", scope)` 把 `scope` 放進 `props`；`SearchView` 在文字模式把它傳給 `L.searchText` 的 `opts.dir`；`rg` 的參數結尾是 `"--", opts.dir || "."`，加 `--` 是因為資料夾名稱可以用 `-` 開頭；仍在根目錄執行，結果路徑照樣相對根目錄。範圍標籤是獨立的 `aidea-scope` 元素，放在根目錄路徑左邊，自己有寬度上限並從左邊截斷；不接在根目錄路徑後面，那一段從右邊截斷，根目錄長時範圍會被切掉。
 
 ## 2. 三個畫面
 
@@ -135,7 +212,7 @@ mods/aidea-setup/
 | `tree` | ⌘1 | 開關專案樹 |
 | `copyPath` | ⇧⌘C | 複製 `相對路徑:行號` |
 | `files` / `symbols` / `text` / `recent` | 無（走全域鍵） | 開搜尋彈窗 |
-| `escape` | Esc（`on_key_down`） | 關指令列或結果面板，焦點回編輯器 |
+| `escape` | Esc（`on_key_down`） | 先關專案樹右鍵選單（只關選單，焦點不動），再關指令列或結果面板，關指令列或結果面板時焦點回編輯器 |
 
 ### 點擊跳轉（⌘ 點擊、⇧⌘ 點擊）
 
@@ -267,6 +344,7 @@ mod 資料夾也一樣跟著安裝紀錄走：`files.sha256` 裡出現過、repo
 - `set_selected_range` 會把目標捲進可視範圍，但只捲到剛好看得見（貼在邊緣）。`jumpOffset` 先選目標下方 12 行，再隔 35ms 選上方 6 行，最後選目標，讓目標落在畫面內側。後兩步由 `settle()` 在 `render` 時排程。
 - 對 `InputState` 呼叫 `set_value` 不一定觸發 `change` 事件，所以 `findStep` 會比對 `bar.query` 與輸入框內容，不同就重算。
 - `overflow_y_scrollbar` 的清單需要明確高度，用 `max_h` 會塌成零高。
+- `overflow_*_scrollbar` 和 `absolute()` 不能設在同一個元素：主機會把可捲動的元素包進一層照版面排列的容器，定位就失效，元素被排進一般的版面並把畫面撐開。要浮動又要捲動，就把可捲動的元素放進一個帶 `absolute()` 的普通 `div` 裡。
 - `render` 執行期間不能呼叫 `set_selected_range`，Herdr 會拒絕並顯示「This view could not be re-rendered」。開檔請求是在 `render` 裡偵測到的，所以實際的開檔（對已載入的分頁會立刻移動選取）要丟到 `cx.spawn` 的工作裡做。`findSync` 留在 `render` 裡是因為它只讀不寫編輯元件。
 - 程式呼叫 `EditorState.set_value` 是否觸發 `change` 沒有確認過，所以 dirty 用「目前內容是否等於 `disk`」判斷，不依賴旗標。
 - QuickJS 是否支援 `findLast` 不確定，檔案內自備 `findLast` / `findLastIndex`。
@@ -279,8 +357,9 @@ mod 資料夾也一樣跟著安裝紀錄走：`files.sha256` 裡出現過、repo
 | `codegraph` 加專案內 `.codegraph/` | 符號搜尋、定義、呼叫者 | 退回 `rg` 文字比對，引用只剩全文結果 |
 | `git` | 找專案根目錄 | 用目錄本身當根 |
 | `ls` | 專案樹 | 專案樹為空 |
+| `perl`、`mkdir`、`cp`、`rm`、`rmdir`、`sh` | 右鍵選單的建立、搬移、複製（見 1.7） | 對應的選單動作回報失敗，其餘功能不受影響 |
 
-不連網路。寫入的檔案只有使用者存檔的那個檔，以及 Herdr 的 shared 狀態與 localStorage。
+不連網路。寫入的檔案有使用者存檔的那個檔、右鍵選單建立／搬移／複製的檔案與資料夾，以及 Herdr 的 shared 狀態與 localStorage。
 
 ## 9. 測試方法
 
@@ -329,4 +408,6 @@ herdr-app do pane.close '{"pane":"<測試窗格 id>"}'
 | 搜尋結果上限 | `search.js` 的 `query()`：檔案 300、符號 80、全文 400 |
 | 彈窗大小 | `openOverlay` 的 `width: 860, height: 0.74`，共 5 處（`editor.js` 一處、四個 `aidea-*` 各一處） |
 | 面板與專案樹尺寸 | `editor.js` 的 `renderPanel`（230）與 `render` 內的專案樹（230） |
+| 右鍵選單的項目與文字 | `tree.js` 的 `LABELS` 與 `menuItems` |
+| 右鍵選單的尺寸 | `tree.js` 開頭的 `MENU_WIDTH`、`ITEM_HEIGHT`、`SEPARATOR_HEIGHT`、`MENU_PADDING` |
 | 輪詢頻率 | `editor.js` `init` 的兩個 `cx.timer.every` |
