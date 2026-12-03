@@ -139,6 +139,10 @@ export function deleteBlocker(tabs, path) {
   return null;
 }
 
+export function confirmsDelete({ barMode, key, menuOpen, rootFocused, focusOn }) {
+  return barMode === "confirm" && key === "enter" && !menuOpen && rootFocused === true && focusOn === "confirm";
+}
+
 export function afterRemoval(tabs, active, gone) {
   const keep = [];
   tabs.forEach((tab, i) => {

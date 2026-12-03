@@ -8,7 +8,7 @@ import * as L from "./lib.js";
 import { PANEL_ID, panelState, nextContext, touch, pickEviction, requestFor } from "./dock.js";
 import { MATCH_LIMIT, PANEL_ROWS, findMatches, matchRows, windowStart, stepIndex, keepsQuery, landingStart, firstFrom } from "./find.js";
 import { clickTarget, pressCollapse, atLineStart } from "./click.js";
-import { lockedBy } from "./tree.js";
+import { lockedBy, confirmsDelete } from "./tree.js";
 import { openTreeMenu, closeTreeMenu, renderTreeMenu, submitName, confirmBar } from "./treemenu.js";
 
 const CTX = "HerdrAidea";
@@ -725,7 +725,8 @@ export class EditorView {
 
   showPanel(title, items) {
     // Left open, the find bar would put its matches back over this list on the next recompute, and it blocks the list's arrow keys.
-    if (this.bar?.mode === "find") this.setBar(null);
+    // A delete confirmation would be a second prompt waiting for the same Enter.
+    if (this.bar?.mode === "find" || this.bar?.mode === "confirm") this.setBar(null);
     this.panel = { title, items, at: 0 };
     this.focusOn = "panel";
     this.handle.focus();
@@ -1071,8 +1072,8 @@ export class EditorView {
     if (k === "escape") {
       if (!this.menu && !this.bar && !this.panel) return;
       this.command("escape", cx);
-    // Keys bubble up from the focused code editor; without the focus check, Enter typed in another file would delete the confirmed target.
-    } else if (this.bar?.mode === "confirm" && k === "enter" && !this.menu && this.handle.is_focused()) {
+    } else if (confirmsDelete({ barMode: this.bar?.mode, key: k, menuOpen: Boolean(this.menu), rootFocused: this.handle.is_focused(), focusOn: this.focusOn })) {
+      // The results panel and code editor also send Enter through the root, so only Delete… itself arms it; anything that moves focus disarms it.
       confirmBar(this, cx);
     } else if (this.bar?.mode === "list" && (k === "down" || k === "up")) {
       const n = Math.min(this.bar.items.length, 400);

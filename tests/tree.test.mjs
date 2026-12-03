@@ -17,6 +17,7 @@ import {
   removedBy,
   deleteBlocker,
   afterRemoval,
+  confirmsDelete,
 } from "../mods/aidea/tree.js";
 
 const ids = (items) => items.map((i) => (i.separator ? "|" : i.id)).join(" ");
@@ -195,4 +196,22 @@ test("afterRemoval：有修改的分頁留著，鄰居不受影響", () => {
   assert.deepEqual(afterRemoval([R("/p/src/a.js", true)], 0, "/p/src/a.js"), { keep: [0], active: 0 });
   assert.deepEqual(afterRemoval([R("/p/src/a.js"), R("/p/src/b.js", true)], 0, "/p/src"), { keep: [1], active: 0 });
   assert.deepEqual(afterRemoval([R("/p/src/a.js"), R("/p/src2/a.js", true)], 1, "/p/src"), { keep: [1], active: 0 });
+});
+
+const armed = { barMode: "confirm", key: "enter", menuOpen: false, rootFocused: true, focusOn: "confirm" };
+test("confirmsDelete：確認列等著鍵盤時，Enter 才算確認", () => {
+  assert.equal(confirmsDelete(armed), true);
+});
+test("confirmsDelete：結果面板或程式碼拿著鍵盤時，Enter 不算確認", () => {
+  assert.equal(confirmsDelete({ ...armed, focusOn: "panel" }), false);
+  assert.equal(confirmsDelete({ ...armed, focusOn: "editor" }), false);
+  assert.equal(confirmsDelete({ ...armed, rootFocused: false }), false);
+});
+test("confirmsDelete：選單開著時，Enter 不算確認", () => {
+  assert.equal(confirmsDelete({ ...armed, menuOpen: true }), false);
+});
+test("confirmsDelete：不是確認列或不是 Enter", () => {
+  assert.equal(confirmsDelete({ ...armed, barMode: "name" }), false);
+  assert.equal(confirmsDelete({ ...armed, barMode: undefined }), false);
+  assert.equal(confirmsDelete({ ...armed, key: "escape" }), false);
 });

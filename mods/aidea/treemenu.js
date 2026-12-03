@@ -15,6 +15,8 @@ export function openTreeMenu(view, event) {
   const target = view.menuTarget;
   view.menuTarget = null;
   if (!target || !view.ws.root || !event.local_position) return;
+  // Left open, the confirmation would wait for Enter while the menu uses the keyboard.
+  if (view.ws.bar?.mode === "confirm") view.ws.bar = null;
   const zoom = settings().zoom ?? 1;
   view.menu = { target, x: event.local_position.x / zoom, y: event.local_position.y / zoom };
   view.handle.focus();
@@ -96,6 +98,7 @@ function act(view, id, target, cx) {
     case "delete": {
       const title = target.dir ? `Delete folder ${name} and everything in it?` : `Delete ${name}?`;
       view.setBar({ mode: "confirm", action: "delete", target, title });
+      view.focusOn = "confirm";
       view.handle.focus();
       return;
     }
@@ -146,8 +149,11 @@ export function confirmBar(view, cx) {
   );
   if (blocker) { view.say(blocker); return; }
   cx.spawn(async (cx) => {
-    const done = await perform(view, cx, { kind: "trash", from: bar.target.path });
-    if (!done || ws.bar !== bar) return;
+    // Refused as busy, nothing was tried and the confirmation stays for another go. Once a delete has run, even
+    // a failed one, the confirmation closes so that a file reappearing under the same name is not trashed by Enter.
+    const busy = Boolean(view.fsBusy);
+    await perform(view, cx, { kind: "trash", from: bar.target.path });
+    if (busy || ws.bar !== bar) return;
     if (view.ws === ws) view.closeBar();
     else ws.bar = null;
   });
