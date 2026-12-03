@@ -61,10 +61,10 @@
 
 ## 8. 確認改成彈窗（design D2）
 
-- [ ] 8.1 `mods/aidea/tree.js`、`tests/tree.test.mjs`：移除 `confirmsDelete` 與它的測試；先寫測試再實作 `answersDelete(pending, answer, now)`：token 相符且在期限內為真；token 不同、沒有 `pending`、沒有 `answer`、`answer` 不是物件、超過 20 秒、`at` 不是數字都為假
-- [ ] 8.2 新檔 `mods/aidea/confirmview.js`（`ConfirmView`）與 `mods/aidea/main.js` 的選用：標題、說明、`Cancel` 與 `Delete` 按鈕；Enter 與 `Delete` 寫入 `aidea.confirm` 後關閉自己；Esc 與 `Cancel` 只關閉自己；`init` 取得焦點
-- [ ] 8.3 `mods/aidea/treemenu.js`：`act` 的 `delete` 改成記下 `view.pendingDelete` 並開彈窗；移除 `confirmBar`、`openTreeMenu` 裡關閉確認列的那一行、`focusOn = "confirm"`；新增 `takeConfirm(view, cx)` 與 `runDelete(view, cx, pending)`（工作區不同就不做；`deleteBlocker`；`perform`）
-- [ ] 8.4 `mods/aidea/editor.js`：移除指令列的 `confirm` 模式（`renderBar`、`onKey`、`switchTo`、`showPanel` 各一處）與相關匯入；`init` 加 `pendingDelete`；`render` 與 `tick` 呼叫 `takeConfirm`。`pollDisk` 的鎖檢查與存檔訊息保留
+- [x] 8.1 `mods/aidea/tree.js`、`tests/tree.test.mjs`：移除 `confirmsDelete` 與它的測試；先寫測試再實作 `answersDelete(pending, answer, now)`：token 相符且在期限內為真；token 不同、沒有 `pending`、沒有 `answer`、`answer` 不是物件、超過 20 秒、`at` 不是數字都為假
+- [x] 8.2 新檔 `mods/aidea/confirmview.js`（`ConfirmView`）與 `mods/aidea/main.js` 的選用：標題、說明、`Cancel` 與 `Delete` 按鈕；Enter 與 `Delete` 寫入 `aidea.confirm` 後關閉自己；Esc 與 `Cancel` 只關閉自己；`init` 取得焦點
+- [x] 8.3 `mods/aidea/treemenu.js`：`act` 的 `delete` 改成記下 `view.pendingDelete` 並開彈窗；移除 `confirmBar`、`openTreeMenu` 裡關閉確認列的那一行、`focusOn = "confirm"`；新增 `takeConfirm(view, cx)` 與 `runDelete(view, cx, pending)`（工作區不同就不做；`deleteBlocker`；`perform`）
+- [x] 8.4 `mods/aidea/editor.js`：移除指令列的 `confirm` 模式（`renderBar`、`onKey`、`switchTo`、`showPanel` 各一處）與相關匯入；`init` 加 `pendingDelete`；`render` 與 `tick` 呼叫 `takeConfirm`。`pollDisk` 的鎖檢查與存檔訊息保留
 - [ ] 8.5 `docs/spec.md`、`docs/internals.md`、`RECIPE.md`：確認的描述改成彈窗；移除指令列版本的 Enter 規則與 KI-26 裡不再適用的項目；新增 `aidea.confirm` 與 `confirmview.js`
 
 ## 9. 重新安裝與確認
