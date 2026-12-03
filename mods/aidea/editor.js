@@ -8,6 +8,8 @@ import * as L from "./lib.js";
 import { PANEL_ID, panelState, nextContext, touch, pickEviction, requestFor } from "./dock.js";
 import { MATCH_LIMIT, PANEL_ROWS, findMatches, matchRows, windowStart, stepIndex, keepsQuery, landingStart, firstFrom } from "./find.js";
 import { clickTarget, pressCollapse, atLineStart } from "./click.js";
+import { lockedBy } from "./tree.js";
+import { openTreeMenu, closeTreeMenu, renderTreeMenu, submitName } from "./treemenu.js";
 
 const CTX = "HerdrAidea";
 const CODE_CTX = "HerdrAideaCode";
@@ -29,11 +31,11 @@ const KIND_COLOR = { class: "#6897BB", interface: "#6897BB", trait: "#6897BB", e
 
 // Everything that belongs to one project root. The view reads and writes it through the accessors
 // defined below the class, so swapping `ws` swaps the whole editor to another project.
-const WORKSPACE_FIELDS = ["root", "tabs", "active", "bar", "panel", "back", "forward", "cursor", "tree", "focusOn"];
+const WORKSPACE_FIELDS = ["root", "tabs", "active", "bar", "panel", "back", "forward", "cursor", "tree", "focusOn", "clip"];
 
 function newWorkspace(root) {
   return {
-    root, tabs: [], active: -1, bar: null, panel: null, back: [], forward: [], cursor: null, focusOn: undefined,
+    root, tabs: [], active: -1, bar: null, panel: null, back: [], forward: [], cursor: null, focusOn: undefined, clip: null,
     tree: { open: false, entries: new Map(), expanded: new Set(), loading: new Set() },
   };
 }
@@ -51,6 +53,10 @@ export class EditorView {
     this.message = null;
     this.lastCommand = { name: null, at: 0 };
     this.press = null;
+    this.menu = null;
+    this.menuTarget = null;
+    this.fsBusy = null;
+    this.rootSize = null;
     this.handle = cx.focus_handle();
     this.listScroll = ScrollHandle.new();
     this.panelScroll = ScrollHandle.new();
@@ -59,6 +65,7 @@ export class EditorView {
       replace: InputState.new({ placeholder: "Replace with" }),
       goto: InputState.new({ placeholder: "line[:column]" }),
       list: InputState.new({ placeholder: "Type to filter" }),
+      name: InputState.new({ placeholder: "name" }),
     };
     this.inputs.find.on("change", (_e, cx) => {
       // Restoring a workspace's query fires this too; recomputing then would move that workspace's cursor.
@@ -70,6 +77,7 @@ export class EditorView {
     this.inputs.goto.on("submit", (_e, cx) => this.gotoSubmit(cx));
     this.inputs.list.on("change", (_e, cx) => { this.listFilter(); cx.notify(); });
     this.inputs.list.on("submit", (_e, cx) => this.listPick(cx));
+    this.inputs.name.on("submit", (_e, cx) => { submitName(this, cx); cx.notify(); });
 
     // The code editor has bindings of its own (cmd-f among them) in a deeper context, which wins over
     // CTX. Binding again at that depth, later than the component did, puts ours first. It is scoped
@@ -105,10 +113,10 @@ export class EditorView {
   say(text) { this.message = { text, until: Date.now() + NOTICE_MS }; }
 
   // The panel and a pane can show the same project at once; one key would let each overwrite the other's tabs.
-  storeKey() { return `${this.dock ? "aidea.dock" : "aidea.tabs"}:${this.root}`; }
-  persist() {
-    if (!this.root) return;
-    localStorage.setItem(this.storeKey(), JSON.stringify({ files: this.tabs.map((t) => t.path), active: this.active, tree: this.tree.open }));
+  storeKey(root = this.root) { return `${this.dock ? "aidea.dock" : "aidea.tabs"}:${root}`; }
+  persist(ws = this.ws) {
+    if (!ws.root) return;
+    localStorage.setItem(this.storeKey(ws.root), JSON.stringify({ files: ws.tabs.map((t) => t.path), active: ws.active, tree: ws.tree.open }));
   }
   restore(cx) {
     if (!this.root) return;
@@ -168,6 +176,8 @@ export class EditorView {
   }
 
   switchTo(root, cx) {
+    this.menu = null;
+    this.menuTarget = null;
     this.moves++;
     this.press = null;
     if (this.ws.root === root) return;
@@ -210,10 +220,15 @@ export class EditorView {
     const tab = this.tab;
     if (!tab?.state || tab.saving || window()?.active === false || !this.shown()) return;
     cx.spawn(async (cx) => {
-      const text = await readTextFile(tab.path).catch(() => undefined);
-      if (text === undefined || tab.saving || this.tab !== tab || text === tab.disk) return;
+      const path = tab.path;
+      const text = await readTextFile(path).catch(() => undefined);
+      if (text === undefined || tab.saving || this.tab !== tab || tab.path !== path) return;
       if (text === null) {
         if (!tab.missing) { tab.missing = true; cx.notify(); }
+        return;
+      }
+      if (text === tab.disk) {
+        if (tab.missing) { tab.missing = false; cx.notify(); }
         return;
       }
       tab.missing = false;
@@ -425,6 +440,7 @@ export class EditorView {
   save(cx, overwrite) {
     const tab = this.tab;
     if (!tab?.state || tab.saving) return;
+    if (lockedBy(tab.path, this.fsBusy)) return this.say("Not saved: the file is being moved or copied");
     if (!tab.dirty && !overwrite) return this.say("No changes to save");
     const text = tab.state.value();
     tab.saving = true;
@@ -453,10 +469,12 @@ export class EditorView {
     return text.includes("\n") ? "" : text;
   }
 
-  openSearch(mode, text) {
+  openSearch(mode, text, scope) {
     if (!this.root) return this.say("No project folder");
     const seed = text ?? (mode === "text" || mode === "symbols" ? this.selectionText() : "");
-    openOverlay({ mod: "aidea", kind: "dialog", frame: "none", width: 860, height: 0.74, props: { view: "search", mode, root: this.root, seed } });
+    const props = { view: "search", mode, root: this.root, seed };
+    if (scope) props.scope = scope;
+    openOverlay({ mod: "aidea", kind: "dialog", frame: "none", width: 860, height: 0.74, props });
   }
 
   command(name, cx) {
@@ -496,6 +514,7 @@ export class EditorView {
         cx.write_to_clipboard(`${this.rel(tab.path)}${this.cursor ? `:${this.cursor.line}` : ""}`);
         return this.say("Copied path:line");
       case "escape":
+        if (closeTreeMenu(this)) return;
         if (this.bar) return this.closeBar();
         if (this.panel) { this.panel = null; return this.focusEditor(); }
         return;
@@ -778,7 +797,11 @@ export class EditorView {
     const at = L.wordAt(text, tab.state.selected_range().start);
     if (!at) return this.say("Nothing under the cursor");
     if (at.variable) return this.showPanel(`Usages of ${at.word} in this function`, this.localHits(tab, at));
-    const name = at.word.replace(/^\$/, "");
+    this.usagesOf(at.word.replace(/^\$/, ""), cx);
+  }
+
+  usagesOf(name, cx) {
+    if (!this.root) return;
     const ws = this.ws;
     this.say(`Finding usages of ${name}…`);
     cx.spawn(async (cx) => {
@@ -851,13 +874,15 @@ export class EditorView {
   // ---- project tree ---------------------------------------------------
 
   toggleTree(cx) {
+    this.menu = null;
+    this.menuTarget = null;
     this.tree.open = !this.tree.open;
     if (this.tree.open && !this.tree.entries.has("")) this.loadDir("", cx);
     this.persist();
   }
 
-  loadDir(dir, cx) {
-    const root = this.root, tree = this.tree;
+  loadDir(dir, cx, ws = this.ws) {
+    const root = ws.root, tree = ws.tree;
     if (!root || tree.loading.has(dir)) return;
     tree.loading.add(dir);
     cx.spawn(async (cx) => {
@@ -872,12 +897,14 @@ export class EditorView {
   }
 
   treeRows(t, dir, depth, out) {
+    const cutPath = this.clip?.cut ? this.clip.path : null;
     for (const entry of this.tree.entries.get(dir) ?? []) {
       if (out.length > 3000) break;
       const path = dir ? `${dir}/${entry.name}` : entry.name, open = this.tree.expanded.has(path);
       const current = !entry.dir && this.tab?.path === `${this.root}/${path}`;
       out.push(h_flex().id(`aidea-tree-${path}`).h(22).flex_none().pl(8 + depth * 14).pr(6).gap(5).items_center().cursor_pointer()
         .when(current, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
+        .on_mouse_down("right", () => { this.menuTarget = { path, dir: entry.dir }; })
         .on_click((_e, cx) => {
           if (!entry.dir) this.open(path, null, null, cx);
           else if (open) this.tree.expanded.delete(path);
@@ -885,7 +912,7 @@ export class EditorView {
           cx.notify();
         })
         .child(div().w(10).flex_none().text_size(9).text_color(t.dim).child(entry.dir ? (open ? "▾" : "▸") : ""))
-        .child(div().flex_1().min_w(0).truncate().text_color(entry.dir ? t.foreground : t.muted).child(entry.name)));
+        .child(div().flex_1().min_w(0).truncate().text_color(path === cutPath ? t.dim : entry.dir ? t.foreground : t.muted).child(entry.name)));
       if (entry.dir && open) this.treeRows(t, path, depth + 1, out);
     }
     return out;
@@ -949,6 +976,9 @@ export class EditorView {
     const frame = (el) => el.flex_none().px(10).py(5).gap(8).border_b(1).border_color(t.border).bg(t.surface).text_size(11).text_color(t.muted);
     if (bar.mode === "goto") {
       return frame(h_flex().items_center()).child("Go to line").child(field(this.inputs.goto, 140)).child(div().text_color(t.dim).child("Enter to jump · Esc to cancel"));
+    }
+    if (bar.mode === "name") {
+      return frame(h_flex().items_center()).child(bar.title).child(field(this.inputs.name, 320)).child(div().text_color(t.dim).child("Enter to confirm · Esc to cancel"));
     }
     if (bar.mode === "find") {
       const count = bar.matches.length ? `${bar.at + 1}/${bar.matches.length}${bar.matches.length >= MATCH_LIMIT ? "+" : ""}` : this.inputs.find.value() ? "no matches" : "";
@@ -1019,7 +1049,7 @@ export class EditorView {
   onKey(e, cx) {
     const k = e.keystroke;
     if (k === "escape") {
-      if (!this.bar && !this.panel) return;
+      if (!this.menu && !this.bar && !this.panel) return;
       this.command("escape", cx);
     } else if (this.bar?.mode === "list" && (k === "down" || k === "up")) {
       const n = Math.min(this.bar.items.length, 400);
@@ -1052,14 +1082,22 @@ export class EditorView {
     this.findSync();
     const t = theme(), s = settings(), tab = this.tab, mono = s.font_family;
     this.settle(tab, cx);
-    let root = v_flex().id("aidea-root").key_context(CTX).track_focus(this.handle).size_full().min_h(0).overflow_hidden()
+    let root = v_flex().id("aidea-root").relative().key_context(CTX).track_focus(this.handle).size_full().min_h(0).overflow_hidden()
       .bg(t.background).text_color(t.foreground).text_size(12)
-      .on_key_down((e, cx) => this.onKey(e, cx));
+      .on_key_down((e, cx) => this.onKey(e, cx))
+      .on_size_change((size, cx) => {
+        const zoom = settings().zoom ?? 1;
+        this.rootSize = { width: size.width / zoom, height: size.height / zoom };
+        cx.notify();
+      })
+      .on_mouse_down("right", (e, cx) => { openTreeMenu(this, e); cx.notify(); });
     for (const [, name] of KEYS) root = root.on_action(`aidea::${name}`, (_e, cx) => { this.command(name, cx); cx.notify(); });
 
     const body = h_flex().flex_1().min_h(0)
       .when(this.tree.open, (el) => el.child(v_flex().id("aidea-tree").w(230).flex_none().h_full().overflow_y_scrollbar().py(4)
-        .border_r(1).border_color(t.border).bg(t.chrome).text_size(12).children(this.treeRows(t, "", 0, []))))
+        .border_r(1).border_color(t.border).bg(t.chrome).text_size(12)
+        .on_mouse_down("right", () => { this.menuTarget ??= { path: "", dir: true }; })
+        .children(this.treeRows(t, "", 0, []))))
       .child(!tab ? this.renderEmpty(t)
         : tab.state ? div().id("aidea-editor").key_context(CODE_CTX).flex_1().min_w(0).h_full()
           .on_mouse_down("left", (e) => {
@@ -1097,7 +1135,8 @@ export class EditorView {
           .child(this.message?.text ?? (this.root ? this.root.replace(/^\/Users\/[^/]+/, "~") : "")))
         .when(Boolean(tab?.state), (el) => el
           .child(div().flex_none().child(tab.saving ? "saving…" : tab.dirty ? "modified" : "saved"))
-          .child(div().flex_none().child(L.langOf(tab.path)))));
+          .child(div().flex_none().child(L.langOf(tab.path)))))
+      .when(Boolean(this.menu), (el) => el.child(renderTreeMenu(this, t)));
   }
 }
 
