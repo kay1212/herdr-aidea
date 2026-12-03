@@ -9,7 +9,7 @@ import { PANEL_ID, panelState, nextContext, touch, pickEviction, requestFor } fr
 import { MATCH_LIMIT, PANEL_ROWS, findMatches, matchRows, windowStart, stepIndex, keepsQuery, landingStart, firstFrom } from "./find.js";
 import { clickTarget, pressCollapse, atLineStart } from "./click.js";
 import { lockedBy } from "./tree.js";
-import { openTreeMenu, closeTreeMenu, renderTreeMenu, submitName } from "./treemenu.js";
+import { openTreeMenu, closeTreeMenu, renderTreeMenu, submitName, confirmBar } from "./treemenu.js";
 
 const CTX = "HerdrAidea";
 const CODE_CTX = "HerdrAideaCode";
@@ -182,7 +182,7 @@ export class EditorView {
     this.press = null;
     if (this.ws.root === root) return;
     // The name input is shared by every workspace, so a pending name bar would show another project's text.
-    if (this.ws.bar?.mode === "name") this.ws.bar = null;
+    if (this.ws.bar?.mode === "name" || this.ws.bar?.mode === "confirm") this.ws.bar = null;
     if (!root) { this.ws = this.blank; return; }
     let ws = this.workspaces.get(root);
     const fresh = !ws;
@@ -220,7 +220,7 @@ export class EditorView {
 
   pollDisk(cx) {
     const tab = this.tab;
-    if (!tab?.state || tab.saving || window()?.active === false || !this.shown()) return;
+    if (!tab?.state || tab.saving || lockedBy(tab.path, this.fsBusy) || window()?.active === false || !this.shown()) return;
     cx.spawn(async (cx) => {
       const path = tab.path;
       const text = await readTextFile(path).catch(() => undefined);
@@ -442,7 +442,7 @@ export class EditorView {
   save(cx, overwrite) {
     const tab = this.tab;
     if (!tab?.state || tab.saving) return;
-    if (lockedBy(tab.path, this.fsBusy)) return this.say("Not saved: the file is being moved or copied");
+    if (lockedBy(tab.path, this.fsBusy)) return this.say("Not saved: a file operation is running");
     if (!tab.dirty && !overwrite) return this.say("No changes to save");
     const text = tab.state.value();
     tab.saving = true;
@@ -993,6 +993,13 @@ export class EditorView {
     if (bar.mode === "name") {
       return frame(h_flex().items_center()).child(bar.title).child(field(this.inputs.name, 320)).child(div().text_color(t.dim).child("Enter to confirm · Esc to cancel"));
     }
+    if (bar.mode === "confirm") {
+      return frame(h_flex().items_center())
+        .child(bar.title)
+        .child(this.button(t, "aidea-confirm-yes", "Delete", (cx) => confirmBar(this, cx)))
+        .child(this.button(t, "aidea-confirm-no", "Cancel", () => this.closeBar()))
+        .child(div().text_color(t.dim).child("Enter to delete · Esc to cancel"));
+    }
     if (bar.mode === "find") {
       const count = bar.matches.length ? `${bar.at + 1}/${bar.matches.length}${bar.matches.length >= MATCH_LIMIT ? "+" : ""}` : this.inputs.find.value() ? "no matches" : "";
       return frame(v_flex())
@@ -1064,6 +1071,9 @@ export class EditorView {
     if (k === "escape") {
       if (!this.menu && !this.bar && !this.panel) return;
       this.command("escape", cx);
+    // Keys bubble up from the focused code editor; without the focus check, Enter typed in another file would delete the confirmed target.
+    } else if (this.bar?.mode === "confirm" && k === "enter" && !this.menu && this.handle.is_focused()) {
+      confirmBar(this, cx);
     } else if (this.bar?.mode === "list" && (k === "down" || k === "up")) {
       const n = Math.min(this.bar.items.length, 400);
       if (!n) return;
