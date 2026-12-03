@@ -111,7 +111,7 @@ Herdr 裡同時有多個終端機與代理程式在動專案檔案，「先 `tes
 
 **操作進行中的鎖與 `perform`**
 
-- `this.fsBusy = { paths: [絕對路徑…] } | null` 放在 view 上，不分工作區，因為停靠面板可能在操作途中換專案。`perform` 開頭已有就拒絕；改名或搬移前，受影響的分頁有 `tab.saving` 也拒絕；`save()` 開頭用 `lockedBy` 擋下操作開始之後才按的 ⌘S。解除在 `finally`，在同步做完之後。
+- `this.fsBusy = { paths: [絕對路徑…] } | null` 放在 view 上，不分工作區，因為停靠面板可能在操作途中換專案。`perform` 開頭已有就拒絕；改名或搬移前，受影響的分頁有 `tab.saving` 也拒絕；`save()` 開頭用 `lockedBy` 擋下操作開始之後才按的 ⌘S。解除在 `finally`，在同步做完之後：`loadDir` 回傳的 promise 在該資料夾的列表寫進 `tree.entries` 後才完成，`perform` 等它們都做完才 `persist`、關指令列、放掉鎖；同一資料夾較早送出的 `ls` 較晚回來時，靠 `tree.seq` 裡每個資料夾的序號丟棄，不會蓋掉較新的列表。
 - `perform` 開頭先記下 `const ws = this.ws`，之後一律操作這個 `ws`、它的 `root` 與 `tree`，不讀 `this.ws`、`this.root`、`this.tabs`、`this.tree`：複製可能要幾十秒，等待期間焦點換到別的專案，面板會切工作區。`persist(ws)` 與 `loadDir(dir, cx, ws)` 因此接受工作區參數，預設是畫面上的那個。新檔案只在 `view.ws === ws` 時才開。
 
 **成功之後要同步的狀態**
@@ -212,7 +212,7 @@ Herdr 裡同時有多個終端機與代理程式在動專案檔案，「先 `tes
 | `tree` | ⌘1 | 開關專案樹 |
 | `copyPath` | ⇧⌘C | 複製 `相對路徑:行號` |
 | `files` / `symbols` / `text` / `recent` | 無（走全域鍵） | 開搜尋彈窗 |
-| `escape` | Esc（`on_key_down`） | 先關專案樹右鍵選單，再關指令列或結果面板，焦點回編輯器 |
+| `escape` | Esc（`on_key_down`） | 先關專案樹右鍵選單（只關選單，焦點不動），再關指令列或結果面板，關指令列或結果面板時焦點回編輯器 |
 
 ### 點擊跳轉（⌘ 點擊、⇧⌘ 點擊）
 
