@@ -69,9 +69,9 @@
 
 ## 9. 重新安裝與確認
 
-- [ ] 9.1 `node --test` 全部通過；`scripts/install.sh --dry-run`；問過 Kay 後安裝；`herdr-app status` 無錯誤
-- [ ] 9.2 截圖確認彈窗的外觀（彈窗可以用指令開，不需要按右鍵）
-- [ ] 9.3 交給 Kay 在沙盒手動確認：
+- [x] 9.1 `node --test` 全部通過；`scripts/install.sh --dry-run`；問過 Kay 後安裝；`herdr-app status` 無錯誤
+- [x] 9.2 截圖確認彈窗的外觀（彈窗可以用指令開，不需要按右鍵）
+- [x] 9.3 交給 Kay 在沙盒手動確認：
   - 選 Delete…：彈窗置中出現，不用先點就能按 Enter 或 Esc
   - Enter 刪除；Esc 取消；`Delete` 與 `Cancel` 按鈕；資料夾的訊息
   - 取消之後在程式碼區、結果面板按 Enter：沒有東西被刪
@@ -91,4 +91,4 @@
   - 兩個不同資料夾裡同名的檔案：彈窗上的路徑看得出是哪一個
   - 同一個專案同時開在停靠面板與編輯窗格，在其中一邊刪除：只有那一邊執行，另一邊的分頁顯示已刪除的橫幅，沒有別的東西消失
   - 按下 Enter 後刪除有馬上發生（沒有明顯的延遲）
-- [ ] 9.4 依 Kay 回報的結果修正，把結果寫回 design 的 Open Questions，並把 `docs/spec.md` 裡確認過的條目改成已驗證
+- [x] 9.4 依 Kay 回報的結果修正，把結果寫回 design 的 Open Questions，並把 `docs/spec.md` 裡確認過的條目改成已驗證

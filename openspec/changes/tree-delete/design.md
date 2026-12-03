@@ -52,10 +52,10 @@
 做法：
 
 - `act` 的 `delete`：產生一個隨機的 `token`，在 view 上記下 `view.pendingDelete = { token, ws, target }`（覆蓋前一個），然後 `openOverlay({ mod: "aidea", kind: "dialog", frame: "none", width: 420, height: 170, props: { view: "confirm", token, title, detail, yes: "Delete" } })`。這和搜尋彈窗用的是同一種開法。
-- 彈窗的畫面是新檔 `mods/aidea/confirmview.js` 的 `ConfirmView`，由 `main.js` 在 `props().view === "confirm"` 時選用。它在 `init` 取得鍵盤焦點。Enter 或點 `Delete`：`setShared("aidea.confirm", { token, at: Date.now() })`，然後關閉自己。Esc 或點 `Cancel`：只關閉自己。它不碰檔案，也不知道編輯器的狀態。
-- 文字：標題是檔案 `Delete <名稱>?`、資料夾 `Delete folder <名稱> and everything in it?`；說明是 `It will be moved to the Trash.`；按鈕 `Cancel` 與 `Delete`。
-- 編輯器在 `render` 與 `tick` 裡呼叫 `treemenu.js` 的 `takeConfirm(view, cx)`：讀 `shared("aidea.confirm")`，用 `tree.js` 的純函式 `answersDelete(pending, answer, now)` 判斷。成立就先把 `view.pendingDelete` 清掉（所以同一個回覆只會執行一次），再排一個非同步工作去執行刪除（D3、D4）。`render` 當下不改動狀態以外的東西，做法和現有的開檔請求相同。
-- `answersDelete` 為真的條件：兩者都存在、`answer.token === pending.token`、`now - answer.at` 在 20 秒以內。`token` 讓回覆只會被開出那個彈窗的編輯器接受，不用分辨停靠面板或窗格。`shared` 狀態會存到磁碟，Herdr 重開後舊的回覆還在，但 `pendingDelete` 只存在記憶體裡，重開後沒有東西對得上；20 秒的期限是第二層保護。
+- 彈窗的畫面是新檔 `mods/aidea/confirmview.js` 的 `ConfirmView`，由 `main.js` 在 `props().view === "confirm"` 時選用。它在 `init` 取得鍵盤焦點，120ms 後再要一次：第一次要的時候畫面元素還不存在，不一定會生效（搜尋彈窗也是這樣做）。Enter 或點 `Delete`：`setShared("aidea.confirm", { token, at: Date.now() })`，然後關閉自己。Esc 或點 `Cancel`：只關閉自己。它不碰檔案，也不知道編輯器的狀態。
+- 文字：標題是檔案 `Delete <名稱>?`、資料夾 `Delete folder <名稱> and everything in it?`；說明是 `<相對專案根目錄的路徑> will be moved to the Trash.`，同名的檔案才分得出是哪一個（Kay 2026-12-03 同意加上路徑）；標題與說明各一行，太長就截斷；按鈕 `Cancel` 與 `Delete`。
+- 編輯器在 `render` 與 `tick` 裡呼叫 `treemenu.js` 的 `takeConfirm(view, cx)`：讀 `shared("aidea.confirm")`，用 `tree.js` 的純函式 `answersDelete(pending, answer, now)` 判斷。成立就先把 `view.pendingDelete` 清掉（所以同一個回覆只會執行一次），再排一個非同步工作，先 `cx.sleep(1)` 再執行刪除（D3、D4）。`render` 當下不改動狀態以外的東西，做法和現有的開檔請求相同。
+- `answersDelete` 為真的條件：兩者都是物件、`pending.token` 是非空字串、`answer.token === pending.token`、`answer.at` 是數字、`now - answer.at` 在 20 秒（`CONFIRM_TTL`）以內。`token` 讓回覆只會被開出那個彈窗的編輯器接受，不用分辨停靠面板或窗格。`shared` 狀態會存到磁碟，Herdr 重開後舊的回覆還在，但 `pendingDelete` 只存在記憶體裡，重開後沒有東西對得上；20 秒的期限是第二層保護。
 - 執行前確認 `view.ws === pending.ws`；不同就什麼都不做（編輯器已經換到另一個專案）。
 
 沒有指令列的 `confirm` 模式，編輯器的按鍵處理器裡沒有任何會執行刪除的分支。彈窗關閉後，編輯器裡的 Enter 和刪除無關。
@@ -87,7 +87,7 @@
 
 ### D5 刪除後的清理 `applyRemoval`
 
-`tree.js` 新增 `removedBy(path, gone)`：`path` 等於 `gone` 或在它底下。
+`tree.js` 新增 `removedBy(path, gone)`：`path` 等於 `gone` 或在它底下；`gone` 是空字串時一律為假。
 
 `treemenu.js` 的 `applyRemoval(view, root, from)`，對這個 view 裡根目錄相符的工作區（與 `applyMove` 同一批）：
 
@@ -137,11 +137,34 @@
 
 符號連結只移走連結本身，壞掉的符號連結也刪得掉，設計不用改。失敗時的 stderr 格式促成了 D1 的訊息擷取規則。
 
-沒有確認到的：測試檔是否真的出現在垃圾桶、能不能「放回原處」。垃圾桶資料夾受 macOS 的隱私保護，從終端機列不出來（`Operation not permitted`），要在 Finder 看。列入 tasks 7.2 請 Kay 確認。外接磁碟上的行為沒有測。
+垃圾桶資料夾受 macOS 的隱私保護，從終端機列不出來（`Operation not permitted`）；被刪的東西在垃圾桶裡看得到、能「放回原處」，由 Kay 在 Finder 確認（2026-12-03）。外接磁碟上的行為沒有測。
 
 確認的方式在實機確認途中改過一次（Kay 2026-12-03）：指令列版本通過了前五項確認（選單項目、檔案與資料夾的刪除、Esc 與按鈕、垃圾桶看得到且能放回原處），之後改成彈窗（D2）。指令列版本的 Enter 規則與它的殘留問題不再適用。
 
-留到實機確認（tasks 9.3）再寫回這裡的：
+彈窗版本的實機確認（Kay 2026-12-03，暫存專案，十六項都通過）：
 
-- 彈窗開著時，點彈窗以外的地方會發生什麼（是否關閉、是否擋住下面的操作）。
-- 彈窗出現時鍵盤焦點是否在彈窗上（Enter 與 Esc 不用先點一下）。
+- 彈窗置中出現，鍵盤焦點就在彈窗上，不用先點就能按 Enter、Esc。
+- 按 Enter 之後刪除馬上發生。
+- 彈窗開著時按 ⌘⌫、⌘D、⌘S、⌘W，後面的編輯器沒有反應。
+- 點彈窗外面的結果符合預期：彈窗關閉，等同取消（開彈窗時沒有設定 `modal`）。
+- 取消之後在程式碼區與結果面板按 Enter 不會刪除；先取消一個再確認另一個只刪後者；連按 Enter 只刪一次；結果面板開著時選 Delete… 直接按 Enter 是確認。
+- 有未存檔修改的檔案與它上層的資料夾被拒絕；沒修改的分頁在刪除後關閉、沒有橫幅；剪下後刪除就沒有 Paste。
+- 壞掉的符號連結刪得掉；刪除指向檔案的符號連結後目標還在（主控者在磁碟上確認）。
+- 長檔名的標題與路徑截斷，按鈕留在彈窗裡。
+
+沒有手動試的：確認之後編輯器換了專案；刪除執行期間才修改受影響的分頁；受影響的分頁正在存檔；`trash` 失敗的各種情況；同一個專案同時開在停靠面板與編輯窗格時在其中一邊刪除；Herdr 重開後舊的回覆。這些由程式的結構與純函式的測試保證，沒有實機的佐證。
+
+留待之後決定的：
+
+- 專案樹不會偵測編輯器以外的檔案變動，而且資料夾讀過一次之後，收合再展開也不會重新讀取。從垃圾桶放回原處的檔案因此不會出現在樹上。Kay 2026-12-03 決定另開 change 做自動更新。
+- 路徑很長時說明列從右邊截斷，結尾的檔名與 `will be moved to the Trash.` 會被切掉；檔名在標題看得到。可以改成從左邊截斷。
+- 刪除成功後沒有任何訊息。可以顯示一行 `Moved <名稱> to the Trash`。
+- 被刪的是目前分頁時，接手的分頁不會自動取得鍵盤焦點，要點一下。
+- 確認之後編輯器已經換到另一個專案時，什麼都不做，也沒有訊息。
+- 取消之後 `view.pendingDelete` 留到下一次選 Delete… 才被蓋掉：它的 `token` 不會再有人回覆，代價是每次定時檢查多讀一次共用狀態。
+- 確認的時候另一個檔案操作正在進行，這次確認就作廢，要再選一次 Delete…。
+- `answersDelete` 接受比現在還晚的 `at`；彈窗沒有防止連按的旗標（第二次寫入的 `token` 相同，編輯器只認第一次）。
+- `pollDisk` 在檔案操作進行中略過被鎖住的路徑，長時間的複製期間也是。
+- 還在讀取的分頁被移除後，之後才建立的編輯狀態不會被釋放；`closeTab` 原本就有同樣的情況。
+- 有未存檔修改的檢查只看發動操作的那個編輯器；經由符號連結資料夾開啟的檔案，路徑對不上，不會被當成受影響。兩種情況內容都留在分頁裡。
+- 預設按鍵是 Enter，而且 Delete… 就在 Rename… 的正下方：點錯之後接著打名稱再按 Enter 會把檔案丟進垃圾桶。規格指定 Enter，垃圾桶救得回來。
