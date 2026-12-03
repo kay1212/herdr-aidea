@@ -15,7 +15,7 @@ Herdr 內的 JetBrains 風格程式編輯器。2026-11-27 建立，Kay 自用。
 ```
 mods/aidea/
   mod.json     manifest：focusable、連結處理規則、命令面板項目
-  main.js      進入點，依 props().view 選擇畫面
+  main.js      進入點，依 props().view 選擇畫面（編輯窗格、search、setup、confirm，另有 toggle 與 dock）
   editor.js    編輯窗格（EditorView）
   search.js    搜尋彈窗（SearchView）
   lib.js       共用函式：檔案清單、rg、CodeGraph、大綱解析、文字位置換算
@@ -28,6 +28,7 @@ mods/aidea/
   tree.js      專案樹右鍵選單的判斷（項目、名稱檢查、貼上目的、路徑改寫、刪除的判斷、位置、鎖），不匯入 Herdr 模組（測試在 tests/tree.test.mjs）
   fsops.js     檔案操作（建立、精確搬移、複製、丟進垃圾桶），完全沒有 import，exec 由呼叫的人傳入（測試在 tests/fsops.test.mjs，對暫存資料夾的真實檔案執行）
   treemenu.js  右鍵選單的畫面、各項目的動作、操作後的同步（見 1.7）
+  confirmview.js 刪除的確認彈窗（ConfirmView）：只顯示訊息與兩個按鈕，把回覆寫進 shared 狀態，不碰檔案（見 1.7 的「刪除」）
 
 mods/aidea-files/  mods/aidea-symbols/  mods/aidea-text/  mods/aidea-recent/
                各只有 mod.json 與 main.js，功能是「開啟搜尋彈窗的某個模式後關掉自己」
@@ -72,7 +73,7 @@ mods/aidea-setup/
 
 ## 1.7 專案樹右鍵選單
 
-三個檔案分工：`tree.js` 是不匯入 Herdr 的判斷（選單項目、名稱檢查、貼上目的、路徑改寫、刪除的判斷、選單位置、鎖），測試在 `tests/tree.test.mjs`；`fsops.js` 是檔案操作，也不匯入任何東西（連 `node:path` 都不用，因為要在 Herdr 的 QuickJS 裡跑），`exec` 由呼叫的人傳入，測試在 `tests/fsops.test.mjs`，對暫存資料夾的真實檔案執行；`treemenu.js` 是選單的畫面、各項目的動作與操作後的同步，匯入 Herdr，`editor.js` 只在幾處接上它。
+三個檔案分工：`tree.js` 是不匯入 Herdr 的判斷（選單項目、名稱檢查、貼上目的、路徑改寫、刪除的判斷、選單位置、鎖），測試在 `tests/tree.test.mjs`；`fsops.js` 是檔案操作，也不匯入任何東西（連 `node:path` 都不用，因為要在 Herdr 的 QuickJS 裡跑），`exec` 由呼叫的人傳入，測試在 `tests/fsops.test.mjs`，對暫存資料夾的真實檔案執行；`treemenu.js` 是選單的畫面、各項目的動作與操作後的同步，匯入 Herdr，`editor.js` 只在幾處接上它。刪除的確認彈窗是第四個檔案 `confirmview.js`，另一個畫面，見下面的「刪除」。
 
 **怎麼取得位置與對象**
 
@@ -133,13 +134,14 @@ Herdr 裡同時有多個終端機與代理程式在動專案檔案，「先 `tes
 - 為什麼用 `/usr/bin/trash -s`（macOS 15 起內建）：永久刪除救不回來，所以編輯器不用 `rm` 刪專案檔案，找不到 `trash` 也不退回成 `rm`（`fsops.js` 的 `rm -rf` 只清自己建立的 `.aidea-paste-…` 暫存資料夾）。不自己搬進 `~/.Trash`，因為那樣 Finder 的「放回原處」沒有原位置的記錄，同名檔案與外接磁碟各自的垃圾桶也要自己處理。不用 `osascript` 叫 Finder：比較慢，第一次還會跳出要求控制 Finder 的權限對話框。
 - `trashPath(exec, path)`（`fsops.js`）先自己拒絕不該刪的路徑，不依賴呼叫的人：不是字串、不是 `/` 開頭、是 `/`、以 `/` 結尾（根目錄拼出來的 `<root>/`）都回傳 `failed`，訊息 `refusing to delete <path>`，不執行任何程式。接著用 `[ -e ] || [ -L ]` 看路徑在不在，不在是 `missing`；執行 `trash -s <path>`（限時 30 秒），結束碼非 0 是 `failed`；結束碼 0 之後再檢查一次，路徑還在也是 `failed`（`not moved to the Trash`），防止指令靜默地什麼都沒做。`path` 一律是絕對路徑，所以不會被當成 `trash` 的選項。
 - 失敗訊息的擷取：`trash` 的 stderr 第一行很長（時間戳記、行程編號、完整路徑、一大段 `UserInfo`），不能直接顯示。取第一段 `Code=<數字> "<說明>"` 引號裡的說明；找不到就取第一行的前 200 個字元；是空的就用 `trash exited <結束碼>`。
-- 確認列（`confirm` 模式）：`ws.bar = { mode: "confirm", action: "delete", target, title }`，沒有輸入框，畫面是訊息加 `Delete`、`Cancel` 兩個按鈕和提示。開啟時 `act` 設 `view.focusOn = "confirm"` 再 `view.handle.focus()`，焦點在最外層，Enter 才由 `onKey` 收到，不會打進程式碼區。只有這裡會把 `focusOn` 設成 `"confirm"`，等於替 Enter 上膛。`onKey` 用 `tree.js` 的 `confirmsDelete({ barMode, key, menuOpen, rootFocused, focusOn })` 判斷，五個條件同時成立才呼叫 `confirmBar`：`bar.mode === "confirm"`、按鍵是 `enter`、沒有選單、`this.handle.is_focused()`、`focusOn === "confirm"`。不能只靠焦點推斷：按鍵從有焦點的子元素往外冒泡，結果面板（`showPanel`）、`focusEditor()`（目前分頁沒有編輯內容時）、`handFocus` 與開選單也都把焦點放在最外層，對 `b.js` 開著確認訊息時去用這些東西按 Enter，會把 `b.js` 刪掉，而且 `deleteBlocker` 擋不住。`showPanel`、`focusEditor`、`handFocus` 與程式碼區的滑鼠按下本來就會改寫 `focusOn`，所以它們一出現就退膛，之後要刪就得點 `Delete` 按鈕。另外兩個會搶 Enter 的東西直接關掉確認列：`showPanel` 關掉 `confirm`（和 `find` 一樣），`openTreeMenu` 開選單前把畫面上工作區的 `confirm` 列設成 `null`（不移動焦點，焦點交給選單）。`focusOn` 其他讀取的地方只比對 `"panel"`，`"confirm"` 在那裡和 `"editor"` 一樣。`switchTo` 離開的工作區若開著確認列就關掉，不讓過期的確認訊息在回來之後還能一鍵刪除。
-- `confirmBar` 在按下的當下才檢查，不在選 Delete… 的時候：呼叫 `tree.js` 的 `deleteBlocker(tabs, path)`，`tabs` 是 `{ path, dirty, saving }`，`dirty` 由 `isDirty` 算（有 `tab.state` 才算，旗標為真或目前內容不等於 `tab.disk`）；`tab.state` 是 `null`（還在讀取或開啟失敗）的分頁沒有內容可比，視為沒有修改。有擋就顯示訊息、不執行；沒擋才 `perform`。`perform` 對「另一個操作還在跑」與「執行了但失敗」都回傳 `false`，所以 `confirmBar` 在呼叫前先記下 `view.fsBusy`：當時在忙就什麼都沒試，確認列留著；否則不論成敗都關掉確認列（和成功時一樣，只在它還是同一個列物件時；工作區在畫面上用 `closeBar()`，不在就 `ws.bar = null`），免得失敗後同名的檔案再出現時被 Enter 刪掉。
+- 確認彈窗：`act` 的 `delete` 產生隨機的 `token`，在 view 上記下 `view.pendingDelete = { token, ws, target }`（覆蓋前一個，編輯器同時只等一個），然後 `openOverlay({ mod: "aidea", kind: "dialog", frame: "none", width: 420, height: 170, props: { view: "confirm", token, title, detail, yes: "Delete" } })`，和搜尋彈窗同一種開法。`main.js` 在 `props().view === "confirm"` 時用 `confirmview.js` 的 `ConfirmView`。它在 `init` 取得鍵盤焦點，Enter 或點 `Delete` 時 `setShared("aidea.confirm", { token, at: Date.now() })` 再關閉自己，Esc 或點 `Cancel` 只關閉自己；它不知道編輯器的狀態，也不碰檔案。編輯器的 `render` 與 `tick`（每 400ms）都呼叫 `treemenu.js` 的 `takeConfirm(view, cx)`：讀 `shared("aidea.confirm")`，交給 `tree.js` 的純函式 `answersDelete(pending, answer, now)` 判斷，兩者都存在、`token` 相同、`now - answer.at` 小於 `CONFIRM_TTL`（20 秒）才為真。為真就先把 `view.pendingDelete` 清成 `null`，再排一個非同步工作（先 `cx.sleep(1)`，`render` 當下不做耗時的事，做法和開檔請求相同）呼叫 `runDelete`，所以同一個回覆只會執行一次。`runDelete` 先確認 `view.ws === pending.ws`，不同（編輯器已換到另一個專案）就什麼都不做。`token` 讓回覆只會被開出彈窗的那個編輯器接受，不用分辨停靠面板或窗格；`shared` 狀態會存到磁碟，Herdr 重開後舊回覆還在，但 `pendingDelete` 只在記憶體裡，沒有東西對得上，20 秒的期限是第二層保護。編輯器的 `onKey` 沒有任何會執行刪除的分支，指令列也沒有 `confirm` 模式，`focusOn` 沒有 `"confirm"` 這個值：彈窗關閉之後編輯器裡的 Enter 和刪除無關。
+- 為什麼確認不放在編輯器裡面：第一版把確認訊息放在指令列，Enter 由最外層的 `onKey` 判斷。但那個 Enter 和程式碼區、結果面板、右鍵選單共用，結果面板同樣把焦點放在最外層、同樣用 Enter，只能靠焦點與旗標去推斷「這個 Enter 是不是在確認」，補了條件之後仍殘留邊界情況（這是從程式結構推斷的，沒有在真實按鍵下逐一重現）。彈窗是另一個畫面，開著的時候鍵盤只歸它，編輯器不必判斷。也考慮過 Herdr 內建的 `confirm` mod，沒有採用：它確認時執行的是一個 Herdr 指令，而送給編輯器的指令只帶名稱，不能指定對象，也不能指定是哪一個編輯器。
+- `runDelete` 在收到確認之後、`perform` 之前檢查，不在選 Delete… 的時候：呼叫 `tree.js` 的 `deleteBlocker(tabs, path)`，`tabs` 是 `{ path, dirty, saving }`，`dirty` 由 `isDirty` 算（有 `tab.state` 才算，旗標為真或目前內容不等於 `tab.disk`）；`tab.state` 是 `null`（還在讀取或開啟失敗）的分頁沒有內容可比，視為沒有修改。有擋就用 `say` 顯示訊息、不執行；沒擋才 `perform`。這時彈窗已經關了，被擋、`perform` 回報另一個操作還在跑、或執行失敗，原因都只顯示在狀態列，使用者要再選一次 Delete…；`pendingDelete` 已清，之後同名的檔案再出現也不會被刪。
 - `perform` 的 `trash` 分支：`plan = { kind: "trash", from }`，沒有 `to`。`from` 是空字串或 `undefined` 時直接回傳失敗，不設鎖也不執行。鎖只有 `from` 一條路徑。`reload` 只收集有值的 `plan.to` 與 `plan.from` 的上層資料夾（成功與失敗兩條路都會跑）；展開目的資料夾只在有 `plan.to` 時做；`runPlan` 明確有 `trash` 的分支（預設分支是複製）。失敗訊息沿用：`missing` 是 `No longer exists: <名稱>`，其餘是 `Failed: <原因>`。成功後先 `applyRemoval`，再做清檔案清單快取、重新讀取上層資料夾、持久化；不展開任何資料夾。
 - `applyRemoval(view, root, from)`（對象和 `applyMove` 同一批工作區）：用 `tree.js` 的 `afterRemoval(tabs, active, gone)` 算出 `{ keep, active }`。受影響而且此刻沒有未存檔修改的分頁釋放編輯狀態並移除；受影響但此刻有修改的分頁留著並把 `tab.missing` 設成真，顯示現有的「This file was deleted on disk.」橫幅。這種情況發生在按下確認之後、`trash` 回報之前：這段期間程式碼區照樣能打字（`fsBusy` 只擋存檔，擋不住編輯元件的輸入），關掉分頁會讓剛打的內容跟著消失，垃圾桶裡只剩磁碟上的舊版本，所以改成保留。保留的分頁存檔時，`save()` 拿 `tab.disk` 當預期內容，檔案已不在，第一次會被拒絕（`Not saved: the file changed on disk`，`tab.conflict` 設成真）；橫幅上的 `Overwrite with mine`（`save(cx, true)`）先讀磁碟上的現況當預期內容，再把分頁內容寫回原路徑。被丟進垃圾桶的是上層資料夾時，這一步可能仍然失敗，沒有試過。內容一直留在分頁裡。`active` 仍指向原本那個分頁；它被關掉就取前面最近一個還在的，沒有就取後面第一個，都沒有是 `-1`。目前分頁換成另一個分頁物件時清掉 `cursor`（比的是分頁物件，不是索引）。另外移除 `back`、`forward` 裡被刪的項目、`tree.expanded` 與 `tree.entries` 被刪的鍵、被刪的 `clip`。`removedBy(path, gone)` 判斷「等於或在底下」，以 `/` 為界，所以 `src2` 不受刪 `src` 影響。不呼叫 `closeTab`：它只處理畫面上的工作區，還會把焦點移到程式碼區。
 - `pollDisk` 在 `lockedBy(tab.path, this.fsBusy)` 為真時略過，免得 `trash` 執行的那一小段時間閃出已刪除的橫幅。`save()` 被鎖擋下的訊息是 `Not saved: a file operation is running`。
 - 測試：`tests/fsops.test.mjs` 對應邏輯用假的 `exec`；唯一會真的丟進垃圾桶的測試（名稱帶隨機字串的小檔案）只在 `AIDEA_TEST_TRASH=1` 時執行，平常略過，不要設這個變數跑一般測試。
-- 實測的 `trash -s` 行為（2026-12-03，macOS 26.6.2，repo 外的暫存資料夾）：一般檔案、含內容的資料夾、指向檔案或資料夾的符號連結、壞掉的符號連結結束碼都是 0，符號連結只移走連結本身；唯讀資料夾裡的檔案與不存在的路徑結束碼是 5，stderr 帶 `Code=513` 與 `Code=4`。限制：項目是否真的出現在垃圾桶、能不能放回原處沒有確認（垃圾桶資料夾受 macOS 隱私保護，終端機列不出來）；外接磁碟上的行為沒有測；確認列的 Enter 在真實按鍵下的行為（上膛時 Enter 到得了處理器，退膛或焦點在程式碼區時不會刪除）沒有確認，見 `docs/spec.md` KI-26。
+- 實測的 `trash -s` 行為（2026-12-03，macOS 26.6.2，repo 外的暫存資料夾）：一般檔案、含內容的資料夾、指向檔案或資料夾的符號連結、壞掉的符號連結結束碼都是 0，符號連結只移走連結本身；唯讀資料夾裡的檔案與不存在的路徑結束碼是 5，stderr 帶 `Code=513` 與 `Code=4`。項目在垃圾桶裡看得到、能放回原處：Kay 2026-12-03 在 Finder 看過（終端機列不出垃圾桶，受 macOS 隱私保護）。限制：外接磁碟上的行為沒有測；確認彈窗在真實操作下，點彈窗外面的行為與出現時焦點是否在彈窗上沒有確認，見 `docs/spec.md` KI-26。
 
 **平台與以後替換**
 
@@ -166,6 +168,7 @@ Herdr 裡同時有多個終端機與代理程式在動專案檔案，「先 `tes
 | 未設定 | 編輯窗格 | `tab.new { mod: "aidea", props: { root } }` 或 `pane.split { mod: "aidea", props: { root } }` |
 | `"search"` | 搜尋彈窗 | `openOverlay({ mod: "aidea", kind: "dialog", props: { view: "search", mode, root?, seed? } })` |
 | `"setup"` | 沒有畫面，把 aidea 加進目前的 layout（見 1.6） | `openOverlay({ mod: "aidea", kind: "popup", frame: "none", width: 1, height: 1, props: { view: "setup" } })` |
+| `"confirm"` | 刪除的確認彈窗（見 1.7 的「刪除」） | `openOverlay({ mod: "aidea", kind: "dialog", frame: "none", width: 420, height: 170, props: { view: "confirm", token, title, detail, yes } })` |
 
 注意：`init(props, cx)` 的第一個參數在這個版本的 Herdr 是 `undefined`，一律用 `props()` 取。
 
