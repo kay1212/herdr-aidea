@@ -34,16 +34,25 @@ const join = (dir, name) => `${dir}/${name}`;
 
 const ok = () => ({ ok: true });
 const fail = (code, message = "") => ({ ok: false, code, message });
-const firstLine = (text) => String(text ?? "").split("\n")[0];
-const errorMessage = (e) => (e && e.message) || String(e);
+const errorMessage = (e) => e.message;
+const exitedWith = (program, r) => String(r.stderr ?? "").split("\n")[0] || `${program} exited ${r.code}`;
 
-const present = async (exec, p) => (await exec("sh", ["-c", PRESENT, "sh", p])).code === 0;
+// 被拒絕時的錯誤可能沒有訊息，補上程式名稱才不會在畫面上出現空白的原因。
+const run = async (exec, program, args, opts) => {
+  try {
+    return await exec(program, args, opts);
+  } catch (e) {
+    throw new Error((e && e.message) || `could not run ${program}`);
+  }
+};
+
+const present = async (exec, p) => (await run(exec, "sh", ["-c", PRESENT, "sh", p])).code === 0;
 
 const runCreate = async (exec, p, cmd, args) => {
   try {
-    const r = await exec(cmd, args);
+    const r = await run(exec, cmd, args);
     if (r.code === 0) return ok();
-    return (await present(exec, p)) ? fail("exists") : fail("failed", firstLine(r.stderr));
+    return (await present(exec, p)) ? fail("exists") : fail("failed", exitedWith(cmd, r));
   } catch (e) {
     return fail("failed", errorMessage(e));
   }
@@ -55,10 +64,10 @@ export const makeFile = (exec, p) => runCreate(exec, p, "sh", ["-c", "set -C; : 
 
 export const movePath = async (exec, from, to) => {
   try {
-    const r = await exec("perl", ["-e", MOVE_SCRIPT, "--", from, to], { timeout: 10000 });
+    const r = await run(exec, "perl", ["-e", MOVE_SCRIPT, "--", from, to], { timeout: 10000 });
     if (r.code === 0) return ok();
     const code = EXIT_CODES[r.code];
-    return code ? fail(code) : fail("failed", firstLine(r.stderr));
+    return code ? fail(code) : fail("failed", exitedWith("perl", r));
   } catch (e) {
     return fail("failed", errorMessage(e));
   }
@@ -74,20 +83,26 @@ export const copyPath = async (exec, from, to) => {
 
     // 先複製到同資料夾的暫存目錄再精確搬移，cp -R 不會拒絕覆蓋既有檔案。
     tmp = join(dirname(to), `.aidea-paste-${Date.now().toString(36)}${randomSuffix()}`);
-    const made = await exec("mkdir", ["--", tmp]);
+    const made = await run(exec, "mkdir", ["--", tmp]);
     if (made.code !== 0) {
-      const failure = fail("failed", firstLine(made.stderr));
+      const failure = fail("failed", exitedWith("mkdir", made));
       tmp = null;
       return failure;
     }
 
-    const copied = await exec("cp", ["-R", "--", from, `${tmp}/`], { timeout: 120000 });
-    if (copied.code !== 0) return await cleanup(exec, tmp, fail("failed", firstLine(copied.stderr)));
+    const copied = await run(exec, "cp", ["-R", "--", from, `${tmp}/`], { timeout: 120000 });
+    if (copied.code !== 0) return await cleanup(exec, tmp, fail("failed", exitedWith("cp", copied)));
 
     const moved = await movePath(exec, join(tmp, basename(from)), to);
     if (!moved.ok) return await cleanup(exec, tmp, moved);
 
-    await exec("rmdir", ["--", tmp]);
+    // 搬移成功就代表複製完成，收尾的失敗不能把結果改成失敗。
+    try {
+      const removed = await run(exec, "rmdir", ["--", tmp]);
+      if (removed.code !== 0) await cleanup(exec, tmp, null);
+    } catch {
+      await cleanup(exec, tmp, null);
+    }
     return ok();
   } catch (e) {
     return tmp ? cleanup(exec, tmp, fail("failed", errorMessage(e))) : fail("failed", errorMessage(e));
@@ -96,7 +111,7 @@ export const copyPath = async (exec, from, to) => {
 
 const cleanup = async (exec, tmp, result) => {
   try {
-    await exec("rm", ["-rf", "--", tmp]);
+    await run(exec, "rm", ["-rf", "--", tmp]);
   } catch {
     // 清不掉也要把原本的失敗原因回報出去
   }

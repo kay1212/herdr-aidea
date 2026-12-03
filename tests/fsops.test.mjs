@@ -280,3 +280,46 @@ test("找不到 perl：movePath 與 copyPath 回傳 failed", async (t) => {
   assert.deepEqual(snapshot(d), before);
   noLeftovers(d);
 });
+
+for (const [label, make] of [
+  ["檔案", (d) => { w(path.join(d, "real")); fs.symlinkSync("real", path.join(d, "src")); }],
+  ["資料夾", (d) => { fs.mkdirSync(path.join(d, "real")); fs.symlinkSync("real", path.join(d, "src")); }],
+]) {
+  test(`copyPath 來源本身是指向${label}的符號連結：複製出符號連結`, async (t) => {
+    const d = tmp(t);
+    make(d);
+    const before = snapshot(d);
+    assert.deepEqual(await copyPath(exec, path.join(d, "src"), path.join(d, "dst")), { ok: true });
+    assert.equal(fs.lstatSync(path.join(d, "dst")).isSymbolicLink(), true);
+    assert.equal(fs.readlinkSync(path.join(d, "dst")), "real");
+    assert.deepEqual(snapshot(d).filter(([r]) => r !== "dst"), before);
+    noLeftovers(d);
+  });
+}
+
+test("failed 的 message 不會是空字串", async (t) => {
+  const d = tmp(t);
+  w(path.join(d, "a"), "a");
+  const silent = (program) => (cmd, args, opts) => (cmd === program ? Promise.resolve({ code: 1, stdout: "", stderr: "" }) : exec(cmd, args, opts));
+  const dir = await makeDir(silent("mkdir"), path.join(d, "sub"));
+  assert.equal(dir.code, "failed");
+  assert.equal(dir.message, "mkdir exited 1");
+  const moved = await movePath(silent("perl"), path.join(d, "a"), path.join(d, "b"));
+  assert.equal(moved.code, "failed");
+  assert.equal(moved.message, "perl exited 1");
+  const copied = await copyPath(silent("cp"), path.join(d, "a"), path.join(d, "c"));
+  assert.equal(copied.code, "failed");
+  assert.equal(copied.message, "cp exited 1");
+  const rejected = await makeDir(() => Promise.reject({}), path.join(d, "sub"));
+  assert.equal(rejected.code, "failed");
+  assert.equal(rejected.message, "could not run mkdir");
+});
+
+test("copyPath 搬移成功後 rmdir 失敗仍回傳 ok，且暫存資料夾被清掉", async (t) => {
+  const d = tmp(t);
+  w(path.join(d, "a"), "a");
+  const rmdirRejects = (cmd, args, opts) => (cmd === "rmdir" ? Promise.reject(new Error("boom")) : exec(cmd, args, opts));
+  assert.deepEqual(await copyPath(rmdirRejects, path.join(d, "a"), path.join(d, "b")), { ok: true });
+  assert.equal(fs.readFileSync(path.join(d, "b"), "utf8"), "a");
+  noLeftovers(d);
+});

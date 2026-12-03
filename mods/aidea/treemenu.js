@@ -13,10 +13,10 @@ const folderLabel = (dir) => (dir === "" ? "." : dir);
 
 export function openTreeMenu(view, event) {
   const target = view.menuTarget;
-  if (!target || !view.ws.root) return;
+  view.menuTarget = null;
+  if (!target || !view.ws.root || !event.local_position) return;
   const zoom = settings().zoom ?? 1;
   view.menu = { target, x: event.local_position.x / zoom, y: event.local_position.y / zoom };
-  view.menuTarget = null;
   view.handle.focus();
 }
 
@@ -40,7 +40,7 @@ export function renderTreeMenu(view, t) {
     .on_mouse_down("right", stop)
     .on_mouse_down_out((_e, cx) => { closeTreeMenu(view); cx.notify(); })
     .children(items.map((item, i) => {
-      if (item.separator) return div().id(`aidea-tm-sep-${i}`).h(1).my(4).bg(t.border);
+      if (item.separator) return div().id(`aidea-tm-sep-${i}`).h(1).my(4).flex_none().bg(t.border);
       return h_flex().id(`aidea-tm-${item.id}`).h(24).px(12).items_center().flex_none()
         .hover((s) => s.bg(t.hover))
         .on_click((_e, cx) => {
@@ -103,7 +103,8 @@ function act(view, id, target, cx) {
 }
 
 export function submitName(view, cx) {
-  const bar = view.bar;
+  const ws = view.ws;
+  const bar = ws.bar;
   if (!bar || bar.mode !== "name") return;
   const name = view.inputs.name.value();
   const { action, target } = bar;
@@ -116,7 +117,9 @@ export function submitName(view, cx) {
     : { kind: action, to: joinPath(containerOf(target), name) };
   cx.spawn(async (cx) => {
     const done = await perform(view, cx, plan);
-    if (done && view.bar === bar) view.closeBar();
+    if (!done || ws.bar !== bar) return;
+    if (view.ws === ws) view.closeBar();
+    else ws.bar = null;
   });
 }
 
@@ -145,7 +148,7 @@ async function perform(view, cx, plan) {
   try {
     const result = await runPlan(plan, absFrom, absTo);
     if (!result.ok) {
-      view.say(failureText(result, L.basename(plan.to)));
+      view.say(failureText(result, plan));
       await reload();
       return false;
     }
@@ -175,10 +178,10 @@ function runPlan(plan, absFrom, absTo) {
   }
 }
 
-function failureText(result, name) {
+function failureText(result, plan) {
   switch (result.code) {
-    case "exists": return `Already exists: ${name}`;
-    case "missing": return `No longer exists: ${name}`;
+    case "exists": return `Already exists: ${L.basename(plan.to)}`;
+    case "missing": return `No longer exists: ${L.basename(plan.from ?? plan.to)}`;
     case "xdev": return "Can't move to another volume";
     default: return `Failed: ${result.message}`;
   }

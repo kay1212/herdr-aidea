@@ -37,6 +37,7 @@ test("menuItems：檔案、資料夾、根目錄的項目與分隔線", () => {
   assert.equal(ids(menuItems(file("docker-compose.yml"), null)), "newFile newDir | cut copy copyPath copyRelPath | findInFiles | rename");
   assert.equal(ids(menuItems(dir("src"), { path: "a.js", dir: false, cut: true })), "newFile newDir | cut copy copyPath copyRelPath paste | findInFiles | rename");
   assert.equal(ids(menuItems(ROOT, null)), "newFile newDir | copyPath copyRelPath | findInFiles");
+  assert.equal(ids(menuItems(ROOT, { path: "a.js", dir: false, cut: false })), "newFile newDir | copyPath copyRelPath paste | findInFiles");
 });
 test("menuItems：項目文字", () => {
   assert.equal(menuItems(file("a.js"), null).find((i) => i.id === "newFile").label, "New File…");

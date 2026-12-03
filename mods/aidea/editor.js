@@ -181,6 +181,8 @@ export class EditorView {
     this.moves++;
     this.press = null;
     if (this.ws.root === root) return;
+    // The name input is shared by every workspace, so a pending name bar would show another project's text.
+    if (this.ws.bar?.mode === "name") this.ws.bar = null;
     if (!root) { this.ws = this.blank; return; }
     let ws = this.workspaces.get(root);
     const fresh = !ws;
@@ -883,16 +885,27 @@ export class EditorView {
 
   loadDir(dir, cx, ws = this.ws) {
     const root = ws.root, tree = ws.tree;
-    if (!root || tree.loading.has(dir)) return;
+    if (!root || tree.loading.has(dir)) return Promise.resolve();
     tree.loading.add(dir);
-    cx.spawn(async (cx) => {
-      const r = await exec("ls", ["-1Ap", dir ? `${root}/${dir}` : root], { timeout: 8000 }).catch(() => null);
-      const rows = (r?.stdout ?? "").split("\n").filter((n) => n && n !== ".git/" && n !== ".DS_Store").slice(0, 800)
-        .map((n) => (n.endsWith("/") ? { name: n.slice(0, -1), dir: true } : { name: n, dir: false }))
-        .sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name));
-      tree.entries.set(dir, rows);
-      tree.loading.delete(dir);
-      cx.notify();
+    // A reload after a file operation can start while an older ls is in flight; only the newest call may write.
+    tree.seq ??= new Map();
+    const seq = (tree.seq.get(dir) ?? 0) + 1;
+    tree.seq.set(dir, seq);
+    return new Promise((resolve) => {
+      cx.spawn(async (cx) => {
+        try {
+          const r = await exec("ls", ["-1Ap", dir ? `${root}/${dir}` : root], { timeout: 8000 }).catch(() => null);
+          if (tree.seq.get(dir) !== seq) return;
+          const rows = (r?.stdout ?? "").split("\n").filter((n) => n && n !== ".git/" && n !== ".DS_Store").slice(0, 800)
+            .map((n) => (n.endsWith("/") ? { name: n.slice(0, -1), dir: true } : { name: n, dir: false }))
+            .sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name));
+          tree.entries.set(dir, rows);
+          tree.loading.delete(dir);
+          cx.notify();
+        } finally {
+          resolve();
+        }
+      });
     });
   }
 
