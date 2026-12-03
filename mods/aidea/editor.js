@@ -8,8 +8,8 @@ import * as L from "./lib.js";
 import { PANEL_ID, panelState, nextContext, touch, pickEviction, requestFor } from "./dock.js";
 import { MATCH_LIMIT, PANEL_ROWS, findMatches, matchRows, windowStart, stepIndex, keepsQuery, landingStart, firstFrom } from "./find.js";
 import { clickTarget, pressCollapse, atLineStart } from "./click.js";
-import { lockedBy, confirmsDelete } from "./tree.js";
-import { openTreeMenu, closeTreeMenu, renderTreeMenu, submitName, confirmBar } from "./treemenu.js";
+import { lockedBy } from "./tree.js";
+import { openTreeMenu, closeTreeMenu, renderTreeMenu, submitName, takeConfirm } from "./treemenu.js";
 
 const CTX = "HerdrAidea";
 const CODE_CTX = "HerdrAideaCode";
@@ -56,6 +56,7 @@ export class EditorView {
     this.menu = null;
     this.menuTarget = null;
     this.fsBusy = null;
+    this.pendingDelete = null;
     this.rootSize = null;
     this.handle = cx.focus_handle();
     this.listScroll = ScrollHandle.new();
@@ -182,7 +183,7 @@ export class EditorView {
     this.press = null;
     if (this.ws.root === root) return;
     // The name input is shared by every workspace, so a pending name bar would show another project's text.
-    if (this.ws.bar?.mode === "name" || this.ws.bar?.mode === "confirm") this.ws.bar = null;
+    if (this.ws.bar?.mode === "name") this.ws.bar = null;
     if (!root) { this.ws = this.blank; return; }
     let ws = this.workspaces.get(root);
     const fresh = !ws;
@@ -201,6 +202,7 @@ export class EditorView {
   }
 
   tick(cx) {
+    takeConfirm(this, cx);
     if (this.dock) this.follow(cx);
     else this.claim();
     let dirty = false;
@@ -725,8 +727,7 @@ export class EditorView {
 
   showPanel(title, items) {
     // Left open, the find bar would put its matches back over this list on the next recompute, and it blocks the list's arrow keys.
-    // A delete confirmation would be a second prompt waiting for the same Enter.
-    if (this.bar?.mode === "find" || this.bar?.mode === "confirm") this.setBar(null);
+    if (this.bar?.mode === "find") this.setBar(null);
     this.panel = { title, items, at: 0 };
     this.focusOn = "panel";
     this.handle.focus();
@@ -994,13 +995,6 @@ export class EditorView {
     if (bar.mode === "name") {
       return frame(h_flex().items_center()).child(bar.title).child(field(this.inputs.name, 320)).child(div().text_color(t.dim).child("Enter to confirm · Esc to cancel"));
     }
-    if (bar.mode === "confirm") {
-      return frame(h_flex().items_center())
-        .child(bar.title)
-        .child(this.button(t, "aidea-confirm-yes", "Delete", (cx) => confirmBar(this, cx)))
-        .child(this.button(t, "aidea-confirm-no", "Cancel", () => this.closeBar()))
-        .child(div().text_color(t.dim).child("Enter to delete · Esc to cancel"));
-    }
     if (bar.mode === "find") {
       const count = bar.matches.length ? `${bar.at + 1}/${bar.matches.length}${bar.matches.length >= MATCH_LIMIT ? "+" : ""}` : this.inputs.find.value() ? "no matches" : "";
       return frame(v_flex())
@@ -1072,9 +1066,6 @@ export class EditorView {
     if (k === "escape") {
       if (!this.menu && !this.bar && !this.panel) return;
       this.command("escape", cx);
-    } else if (confirmsDelete({ barMode: this.bar?.mode, key: k, menuOpen: Boolean(this.menu), rootFocused: this.handle.is_focused(), focusOn: this.focusOn })) {
-      // The results panel and code editor also send Enter through the root, so only Delete… itself arms it; anything that moves focus disarms it.
-      confirmBar(this, cx);
     } else if (this.bar?.mode === "list" && (k === "down" || k === "up")) {
       const n = Math.min(this.bar.items.length, 400);
       if (!n) return;
@@ -1103,6 +1094,7 @@ export class EditorView {
         cx.notify();
       });
     }
+    takeConfirm(this, cx);
     this.findSync();
     const t = theme(), s = settings(), tab = this.tab, mono = s.font_family;
     this.settle(tab, cx);

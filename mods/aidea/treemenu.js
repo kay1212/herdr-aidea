@@ -1,10 +1,10 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { exec, settings } from "herdr";
+import { exec, settings, openOverlay, shared } from "herdr";
 import * as L from "./lib.js";
 import {
   usageName, menuItems, menuSize, menuPosition, copyPaths, containerOf, joinPath, checkName, renameSelection,
-  pasteDestination, rewritePath, rewriteAll, removedBy, deleteBlocker, afterRemoval,
+  pasteDestination, rewritePath, rewriteAll, removedBy, deleteBlocker, afterRemoval, answersDelete,
 } from "./tree.js";
 import { makeDir, makeFile, movePath, copyPath, trashPath } from "./fsops.js";
 
@@ -15,8 +15,6 @@ export function openTreeMenu(view, event) {
   const target = view.menuTarget;
   view.menuTarget = null;
   if (!target || !view.ws.root || !event.local_position) return;
-  // Left open, the confirmation would wait for Enter while the menu uses the keyboard.
-  if (view.ws.bar?.mode === "confirm") view.ws.bar = null;
   const zoom = settings().zoom ?? 1;
   view.menu = { target, x: event.local_position.x / zoom, y: event.local_position.y / zoom };
   view.handle.focus();
@@ -96,10 +94,16 @@ function act(view, id, target, cx) {
       return;
     }
     case "delete": {
-      const title = target.dir ? `Delete folder ${name} and everything in it?` : `Delete ${name}?`;
-      view.setBar({ mode: "confirm", action: "delete", target, title });
-      view.focusOn = "confirm";
-      view.handle.focus();
+      const token = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+      view.pendingDelete = { token, ws, target };
+      openOverlay({
+        mod: "aidea", kind: "dialog", frame: "none", width: 420, height: 170,
+        props: {
+          view: "confirm", token, yes: "Delete",
+          title: target.dir ? `Delete folder ${name} and everything in it?` : `Delete ${name}?`,
+          detail: "It will be moved to the Trash.",
+        },
+      });
       return;
     }
     case "paste": {
@@ -138,25 +142,26 @@ export function submitName(view, cx) {
 
 const isDirty = (tab) => Boolean(tab.state) && (tab.dirty || tab.state.value() !== tab.disk);
 
-export function confirmBar(view, cx) {
+export function takeConfirm(view, cx) {
+  const pending = view.pendingDelete;
+  if (!answersDelete(pending, shared("aidea.confirm"), Date.now())) return;
+  view.pendingDelete = null;
+  cx.spawn(async (cx) => {
+    await cx.sleep(1);
+    await runDelete(view, cx, pending);
+    cx.notify();
+  });
+}
+
+async function runDelete(view, cx, pending) {
   const ws = view.ws;
-  const bar = ws.bar;
-  if (bar?.mode !== "confirm") return;
-  const gone = `${ws.root}/${bar.target.path}`;
+  if (ws !== pending.ws) return;
   const blocker = deleteBlocker(
     ws.tabs.map((tab) => ({ path: tab.path, dirty: isDirty(tab), saving: Boolean(tab.saving) })),
-    gone,
+    `${ws.root}/${pending.target.path}`,
   );
   if (blocker) { view.say(blocker); return; }
-  cx.spawn(async (cx) => {
-    // Refused as busy, nothing was tried and the confirmation stays for another go. Once a delete has run, even
-    // a failed one, the confirmation closes so that a file reappearing under the same name is not trashed by Enter.
-    const busy = Boolean(view.fsBusy);
-    await perform(view, cx, { kind: "trash", from: bar.target.path });
-    if (busy || ws.bar !== bar) return;
-    if (view.ws === ws) view.closeBar();
-    else ws.bar = null;
-  });
+  await perform(view, cx, { kind: "trash", from: pending.target.path });
 }
 
 async function perform(view, cx, plan) {
