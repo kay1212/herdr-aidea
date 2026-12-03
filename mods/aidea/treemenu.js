@@ -101,7 +101,7 @@ function act(view, id, target, cx) {
         props: {
           view: "confirm", token, yes: "Delete",
           title: target.dir ? `Delete folder ${name} and everything in it?` : `Delete ${name}?`,
-          detail: "It will be moved to the Trash.",
+          detail: `${target.path} will be moved to the Trash.`,
         },
       });
       return;

@@ -7,6 +7,7 @@ export class ConfirmView {
     this.p = p;
     this.handle = cx.focus_handle();
     this.handle.focus();
+    cx.timer.after(120, () => this.handle.focus());
   }
 
   cancel() {
@@ -34,10 +35,10 @@ export class ConfirmView {
         else return;
         cx.stop_propagation();
       })
-      .child(h_flex().items_center()
-        .child(div().flex_1().text_size(15).font_semibold().text_color(t.foreground).child(p.title ?? "Are you sure?"))
-        .child(div().text_size(11).text_color(t.dim).child("Esc")))
-      .child(div().flex_1().min_h(0).text_color(t.muted).child(p.detail ?? ""))
+      .child(h_flex().items_center().gap(8)
+        .child(div().flex_1().min_w(0).truncate().whitespace_nowrap().text_size(15).font_semibold().text_color(t.foreground).child(p.title ?? "Are you sure?"))
+        .child(div().flex_none().text_size(11).text_color(t.dim).child("Esc")))
+      .child(div().flex_1().min_h(0).min_w(0).truncate().whitespace_nowrap().text_color(t.muted).child(p.detail ?? ""))
       .child(h_flex().justify_end().gap(8).text_size(12)
         .child(button("aidea-confirm-no", "Cancel", t.raised, t.foreground, () => this.cancel()))
         .child(button("aidea-confirm-yes", p.yes ?? "Confirm", t.solid, t.solid_foreground, () => this.confirm())));
