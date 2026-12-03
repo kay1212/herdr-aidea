@@ -30,15 +30,19 @@ export function renderTreeMenu(view, t) {
   if (!view.menu) return null;
   const { target, x, y } = view.menu;
   const items = menuItems(target, view.ws.clip);
-  const size = menuSize(items);
+  const content = menuSize(items);
+  const size = { width: content.width + 2, height: content.height + 2 };
   const pos = menuPosition({ x, y }, size, view.rootSize ?? size);
   const stop = (_e, cx) => cx.stop_propagation();
 
-  return v_flex().id("aidea-tree-menu").absolute().left(pos.x).top(pos.y).w(size.width).h(pos.height).py(4)
-    .overflow_y_scrollbar().rounded(6).border_1().border_color(t.border).bg(t.popover).text_size(12)
+  // The host wraps an overflow_*_scrollbar element in an in-flow container, which drops
+  // absolute positioning, so the scrolling element must be nested inside the positioned one.
+  return div().id("aidea-tree-menu").absolute().left(pos.x).top(pos.y).w(size.width).h(pos.height)
+    .rounded(6).border_1().border_color(t.border).bg(t.popover).overflow_hidden()
     .on_mouse_down("left", stop)
     .on_mouse_down("right", stop)
     .on_mouse_down_out((_e, cx) => { closeTreeMenu(view); cx.notify(); })
+    .child(v_flex().id("aidea-tree-menu-list").size_full().py(4).overflow_y_scrollbar().text_size(12)
     .children(items.map((item, i) => {
       if (item.separator) return div().id(`aidea-tm-sep-${i}`).h(1).my(4).flex_none().bg(t.border);
       return h_flex().id(`aidea-tm-${item.id}`).h(24).px(12).items_center().flex_none()
@@ -49,7 +53,7 @@ export function renderTreeMenu(view, t) {
           cx.notify();
         })
         .child(item.label);
-    }));
+    })));
 }
 
 function act(view, id, target, cx) {
