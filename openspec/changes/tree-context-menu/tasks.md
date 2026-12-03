@@ -6,12 +6,12 @@
 
 ## 2. 純邏輯與測試（`mods/aidea/tree.js`、`tests/tree.test.mjs`）
 
-- [ ] 2.1 先寫失敗的測試再實作 `usageName(name)` 與 `menuItems(target, clip)`：檔案、資料夾、根目錄三種對象；有無剪貼內容；主幹不是識別字的檔名、沒有副檔名的檔名、點開頭的檔名；分隔線不會連續出現或出現在頭尾
-- [ ] 2.2 先寫測試再實作 `containerOf(target)`、`checkName(name)`、`copyPaths(root, target)`：空字串、`.`、`..`、含 `/`、含控制字元、前後空白、正常名稱、含中文與空白的名稱、`-` 開頭的名稱（允許）；根目錄的絕對路徑不帶結尾斜線、相對路徑是 `.`
-- [ ] 2.3 先寫測試再實作 `renameSelection(name, dir)`：資料夾、沒有 `.`、`.gitignore`、`a.js`、`a.test.js`、`.env.sample`
-- [ ] 2.4 先寫測試再實作 `pasteDestination(clip, target)`：貼到資料夾、貼到檔案（用它的上層）、貼到根目錄、資料夾貼進自己、貼進自己的子孫、名稱開頭相同但不是子孫（`src` 與 `src2`）、剪下後貼回原處、複製後貼回原處（回傳目的路徑，由不覆蓋規則擋下）
-- [ ] 2.5 先寫測試再實作 `rewritePath(path, from, to)` 與 `lockedBy(path, lock)`：完全相同、在底下、名稱開頭相同但不在底下、無關的路徑、`from` 是空字串、絕對與相對兩種形式；沒有鎖、路徑等於或在鎖住的任一路徑底下、無關的路徑
-- [ ] 2.6 先寫測試再實作 `menuPosition(point, size, bounds)`：放得下、超出下緣往上翻、超出右緣往左移、範圍比選單還小時貼齊左上
+- [x] 2.1 先寫失敗的測試再實作 `usageName(name)` 與 `menuItems(target, clip)`：檔案、資料夾、根目錄三種對象；有無剪貼內容；主幹不是識別字的檔名、沒有副檔名的檔名、點開頭的檔名；分隔線不會連續出現或出現在頭尾
+- [x] 2.2 先寫測試再實作 `containerOf(target)`、`checkName(name)`、`copyPaths(root, target)`：空字串、`.`、`..`、含 `/`、含控制字元、前後空白、正常名稱、含中文與空白的名稱、`-` 開頭的名稱（允許）；根目錄的絕對路徑不帶結尾斜線、相對路徑是 `.`
+- [x] 2.3 先寫測試再實作 `renameSelection(name, dir)`：資料夾、沒有 `.`、`.gitignore`、`a.js`、`a.test.js`、`.env.sample`
+- [x] 2.4 先寫測試再實作 `pasteDestination(clip, target)`：貼到資料夾、貼到檔案（用它的上層）、貼到根目錄、資料夾貼進自己、貼進自己的子孫、名稱開頭相同但不是子孫（`src` 與 `src2`）、剪下後貼回原處、複製後貼回原處（回傳目的路徑，由不覆蓋規則擋下）
+- [x] 2.5 先寫測試再實作 `rewritePath(path, from, to)` 與 `lockedBy(path, lock)`：完全相同、在底下、名稱開頭相同但不在底下、無關的路徑、`from` 是空字串、絕對與相對兩種形式；沒有鎖、路徑等於或在鎖住的任一路徑底下、無關的路徑
+- [x] 2.6 先寫測試再實作 `menuPosition(point, size, bounds)`：放得下、超出下緣往上翻、超出右緣往左移、範圍比選單還小時貼齊左上
 
 ## 3. 檔案操作與測試（`mods/aidea/fsops.js`、`tests/fsops.test.mjs`）
 
