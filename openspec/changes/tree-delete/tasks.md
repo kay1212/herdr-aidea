@@ -5,15 +5,15 @@
 
 ## 2. 純邏輯與測試（`mods/aidea/tree.js`、`tests/tree.test.mjs`）
 
-- [ ] 2.1 先寫失敗的測試再改 `menuItems`：檔案與資料夾的最後一組是 `rename delete`；根目錄沒有 `delete`；`LABELS.delete` 是 `Delete…`；既有的斷言跟著更新
-- [ ] 2.2 先寫測試再實作 `removedBy(path, gone)`：相同、在底下、名稱開頭相同但不在底下（`src` 與 `src2`）、無關、`gone` 是空字串時一律為假；絕對與相對兩種形式
-- [ ] 2.3 先寫測試再實作 `deleteBlocker(tabs, path)`（design D3）：沒有受影響的分頁、受影響但乾淨、檔案本身有修改、資料夾底下有修改（訊息裡是那個檔的檔名）、多個有修改取第一個、受影響的分頁正在存檔、名稱開頭相同的鄰居有修改不算
-- [ ] 2.4 先寫測試再實作 `afterRemoval(tabs, active, gone)`（design D5）：關掉目前分頁之前的、之後的、目前分頁本身（落在前一個還在的）、目前分頁本身且前面沒有分頁（落在後面第一個）、全部關掉（`active` 是 -1）、一個都沒關、沒有分頁；受影響但 `dirty` 的分頁留在 `keep` 裡（它是目前分頁時 `active` 仍指向它；資料夾底下一個乾淨一個有修改時只關乾淨的）
+- [x] 2.1 先寫失敗的測試再改 `menuItems`：檔案與資料夾的最後一組是 `rename delete`；根目錄沒有 `delete`；`LABELS.delete` 是 `Delete…`；既有的斷言跟著更新
+- [x] 2.2 先寫測試再實作 `removedBy(path, gone)`：相同、在底下、名稱開頭相同但不在底下（`src` 與 `src2`）、無關、`gone` 是空字串時一律為假；絕對與相對兩種形式
+- [x] 2.3 先寫測試再實作 `deleteBlocker(tabs, path)`（design D3）：沒有受影響的分頁、受影響但乾淨、檔案本身有修改、資料夾底下有修改（訊息裡是那個檔的檔名）、多個有修改取第一個、受影響的分頁正在存檔、名稱開頭相同的鄰居有修改不算
+- [x] 2.4 先寫測試再實作 `afterRemoval(tabs, active, gone)`（design D5）：關掉目前分頁之前的、之後的、目前分頁本身（落在前一個還在的）、目前分頁本身且前面沒有分頁（落在後面第一個）、全部關掉（`active` 是 -1）、一個都沒關、沒有分頁；受影響但 `dirty` 的分頁留在 `keep` 裡（它是目前分頁時 `active` 仍指向它；資料夾底下一個乾淨一個有修改時只關乾淨的）
 
 ## 3. 檔案操作與測試（`mods/aidea/fsops.js`、`tests/fsops.test.mjs`）
 
-- [ ] 3.1 先寫測試再實作 `trashPath(exec, path)`（design D1）。用假的 `exec` 測對應：成功且路徑消失、結束碼 0 但路徑還在（`failed`）、結束碼非 0（`failed`，訊息非空）、路徑一開始就不存在（`missing`，沒有呼叫 `trash`）、`exec` 對 `trash` 丟出例外（`failed`，訊息非空）；確認傳給 `trash` 的參數是 `["-s", 絕對路徑]`；空字串、`/`、相對路徑、以 `/` 結尾的路徑、不是字串：回傳 `failed` 且完全沒有呼叫 `exec`
-- [ ] 3.2 一個真實的測試：只在 `AIDEA_TEST_TRASH=1` 時執行，其餘時候 `skip`。丟一個名稱帶隨機字串的檔案，斷言原處不存在
+- [x] 3.1 先寫測試再實作 `trashPath(exec, path)`（design D1）。用假的 `exec` 測對應：成功且路徑消失、結束碼 0 但路徑還在（`failed`）、結束碼非 0（`failed`，訊息非空）、路徑一開始就不存在（`missing`，沒有呼叫 `trash`）、`exec` 對 `trash` 丟出例外（`failed`，訊息非空）；確認傳給 `trash` 的參數是 `["-s", 絕對路徑]`；空字串、`/`、相對路徑、以 `/` 結尾的路徑、不是字串：回傳 `failed` 且完全沒有呼叫 `exec`
+- [x] 3.2 一個真實的測試：只在 `AIDEA_TEST_TRASH=1` 時執行，其餘時候 `skip`。丟一個名稱帶隨機字串的檔案，斷言原處不存在
 
 ## 4. 動作與同步（`mods/aidea/treemenu.js`）
 
