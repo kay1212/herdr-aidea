@@ -159,3 +159,47 @@ export function afterRemoval(tabs, active, gone) {
   const before = keep.filter((i) => i < active).length;
   return { keep, active: before > 0 ? before - 1 : 0 };
 }
+
+export const REFRESH_DELAY = 500;
+export const REFRESH_DELAY_MAX = 2000;
+
+export function worthRefresh(root, paths) {
+  if (typeof root !== "string" || root === "" || !Array.isArray(paths)) return false;
+  return paths.some((path) => {
+    if (typeof path !== "string") return false;
+    if (path === root) return true;
+    if (!path.startsWith(`${root}/`)) return false;
+    // Only the project's own .git is noise; a submodule's .git can change what the tree shows.
+    return !isSameOrUnder(path.slice(root.length + 1), ".git");
+  });
+}
+
+export function visibleDirs(expanded, loaded) {
+  const open = new Set(expanded);
+  const read = new Set(loaded);
+  if (!read.has("")) return [];
+  const shown = [...read].filter((path) => {
+    if (path === "" || !open.has(path)) return false;
+    for (let i = path.indexOf("/"); i >= 0; i = path.indexOf("/", i + 1)) {
+      if (!open.has(path.slice(0, i))) return false;
+    }
+    return true;
+  });
+  return ["", ...shown.sort()];
+}
+
+export function goneDirs(dir, names, expanded, loaded) {
+  const present = new Set(names);
+  const prefix = dir === "" ? "" : `${dir}/`;
+  const gone = new Set();
+  for (const path of [...expanded, ...loaded]) {
+    if (path === "" || !path.startsWith(prefix) || path === dir) continue;
+    const first = path.slice(prefix.length).split("/")[0];
+    if (!present.has(first)) gone.add(path);
+  }
+  return [...gone];
+}
+
+export function nextDelay(delay, pending) {
+  return pending ? Math.min(delay * 2, REFRESH_DELAY_MAX) : REFRESH_DELAY;
+}

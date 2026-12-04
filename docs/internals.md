@@ -159,6 +159,72 @@ Herdr 裡同時有多個終端機與代理程式在動專案檔案，「先 `tes
 
 **Find in Files 的範圍**：`openSearch("text", "", scope)` 把 `scope` 放進 `props`；`SearchView` 在文字模式把它傳給 `L.searchText` 的 `opts.dir`；`rg` 的參數結尾是 `"--", opts.dir || "."`，加 `--` 是因為資料夾名稱可以用 `-` 開頭；仍在根目錄執行，結果路徑照樣相對根目錄。範圍標籤是獨立的 `aidea-scope` 元素，放在根目錄路徑左邊，自己有寬度上限並從左邊截斷；不接在根目錄路徑後面，那一段從右邊截斷，根目錄長時範圍會被切掉。
 
+## 1.8 專案樹自動更新
+
+專案樹跟上編輯器以外的變動。判斷邏輯在 `tree.js`（`worthRefresh`、`visibleDirs`、`goneDirs`、`nextDelay`、`REFRESH_DELAY`、`REFRESH_DELAY_MAX`），測試在 `tests/tree.test.mjs`；Herdr 相關的部分在 `editor.js` 的 `syncWatch`、`requestRefresh`、`refreshVisible`、`loadDir`。行為規格見 `docs/spec.md` 的 UI-42 至 UI-47。
+
+**監看的生命週期（`syncWatch`）**
+
+- `view.watch` 是 `{ root, handle } | null`，一個編輯器一個監看，對象是畫面上那個專案的根目錄。`tick`（每 400ms）呼叫 `syncWatch`，比對「應該監看的根目錄」與 `view.watch?.root`：`this.tree.open && this.shown() && this.root` 成立時應該監看 `this.root`，否則沒有。不同就取消舊的（`handle.cancel()`），有新的就啟動。
+- 為什麼集中在 `tick` 比對：決定監看對象的三個條件（專案樹開關、面板顯示與否、畫面上的專案）分散在 `toggleTree`、`switchTo`、停靠面板的開關各處，分別處理容易漏；比對的成本只是一次字串比較。代價是最多晚 400ms 才反應。
+- 啟動時先 `requestRefresh`，補上沒有監看期間的變動，再進入迴圈：`watchFolder(root)` 等到有變動、檢查 `this.watch` 還是不是自己（不是就結束）、`worthRefresh` 為真就 `requestRefresh`、再呼叫下一次 `watchFolder`。每次啟動建立一個新的 `watch` 物件並設給 `this.watch`；迴圈拿這個物件與 `this.watch` 比對是不是同一個，不是就表示已經被取代而結束。迴圈每一圈把新的 handle 寫進這個物件的 `handle`，所以 `syncWatch` 取消的永遠是目前那一個。
+- `watchFolder` 丟出例外（超過 Herdr 同時 64 個的上限、平台不支援）時，`view.watch` 保留（`handle` 設成 `null`），`syncWatch` 因此不會每個 `tick` 都重試；要等監看對象改變才再試。這時專案樹靠視窗取得焦點時的重讀與展開時的重讀。程式沒有偵測「Herdr 靜默回收了監看」，這個情況沒有試過。
+- `checking()` 為真（`herdr-app check` 載入畫面）時不啟動監看。
+- 為什麼不監看每個展開的資料夾：上限是 64 個，而且 macOS 上 `watchFolder` 本來就是遞迴的，包含被 Git 忽略的資料夾。
+
+**為什麼整個重讀而不判讀事件**
+
+事件的內容依情況而異：實測改名是一個事件帶兩個路徑，搬移資料夾只報舊的與新的資料夾、底下的檔案沒有各自的路徑，大量建立時只報根目錄本身（意思是「全部重新整理」）。判讀得越細越容易出錯，所以事件只當成「有東西變了」的訊號，一律重讀樹上看得到的資料夾（通常十幾個，一輪十幾次 `ls`）。事件的數量因此不重要，不需要上限，也不丟棄。`worthRefresh(root, paths)` 只做一件事：路徑清單裡有任何一個等於根目錄、或在根目錄底下但不是根目錄自己的 `.git`，就為真；清單空（監看被取消）為假。
+
+**合併與間隔（`requestRefresh`、`refreshVisible`）**
+
+- 狀態在 `view.refresh = { scheduled, running, again, delay, lastEnd }`。`requestRefresh`：專案樹沒開、沒有根目錄或看不到時不做；有一輪在跑就只設 `again`；已經排定就不做；否則先算間隔，再排一個 `delay` 毫秒後執行的 `refreshVisible`。同一時間只跑一輪。
+- 間隔在排程時決定：`nextDelay(delay, lastEnd > 0 && Date.now() - lastEnd < REFRESH_DELAY_MAX)`。距上一輪結束（`lastEnd`）不到 2000ms 就加倍、上限 `REFRESH_DELAY_MAX`（2000ms），所以連續的請求是 500 → 1000 → 2000 → 2000；超過 2000ms 才來的請求回到 `REFRESH_DELAY`（500ms，與 VS Code 檔案樹的等待相同）。為什麼不在一輪結束時看有沒有請求在等：小的樹一輪很快跑完，持續寫入時請求多半落在兩輪之間而不是一輪之中，間隔就一直停在 500ms，變成每 0.6、0.7 秒一輪。
+- `refreshVisible` 對 `visibleDirs(expanded, entries.keys())` 的每個資料夾依序 `loadDir`（先把該資料夾的 `loading` 標記刪掉，否則 `loadDir` 會直接返回）。`visibleDirs` 回傳根目錄加上「自己與所有上層都展開、而且讀過」的資料夾；讀過但上層收合的不重讀，展開時才重讀。循序執行，不會同時開很多 `ls`。清單在一輪開始時算一次；輪到某個資料夾時它已經不在 `expanded`（同一輪稍早讀上層時被清掉）就跳過，否則它的 `ls` 失敗會把空的清單寫回去，留下沒有上層的孤兒。
+- 一輪結束（`finally`）：記下 `lastEnd`，取出 `again`，有請求在等就再 `requestRefresh`（這時距 `lastEnd` 不到 2000ms，間隔加倍）。持續寫入某個資料夾時最多大約每兩秒一輪。
+- 一輪開始時記下 `ws = this.ws`，`loadDir` 傳入它，所以一輪途中停靠面板換專案不會寫到別的專案的樹。結束時若有請求在等，一律再請求一輪，不管畫面上的工作區有沒有換；是否真的排程由 `requestRefresh` 用當下畫面上的工作區判斷（設計文件寫的是「換了就不排」，實作是這樣，效果相同：看不到就不排）。
+- 與右鍵選單的操作同時發生時，兩邊都經過 `loadDir` 的序號，較舊的結果被丟掉。
+
+**回到視窗時重讀**
+
+`tick` 記下上一次的 `window()?.active`（`wasActive`），從不是作用中變成作用中就 `requestRefresh`。`window` 要從 `herdr` 匯入。它補的是監看漏掉或根本沒有的情況：在別的 app 動了檔案再切回來，或監看啟動失敗。VS Code 在視窗取得焦點時重新整理一次，原始碼註解寫明是為了彌補漏掉的檔案事件；JetBrains 預設在切回來時重新整理。
+
+**展開時一律重讀**
+
+`treeRows` 的點擊處理器展開資料夾時不再判斷 `entries.has(path)`，一律 `loadDir(path, cx)`，接著 `requestRefresh(cx)`。後者是因為收合時底下仍展開著的子資料夾不在 `visibleDirs` 裡、沒有跟著更新，展開後它們連同上層一起重新出現，要排一輪把它們也讀過。已經有內容時 `tree.entries` 保留舊的，新的讀完才換上，不閃空白。這讓收合的資料夾不必跟著監看更新，也是監看失效時的退路。`toggleTree` 仍只在根目錄沒讀過時讀；專案樹開著之後 `syncWatch` 啟動時的 `requestRefresh` 會再讀一次。
+
+**`loadDir` 的清理（`goneDirs`）**
+
+`loadDir` 寫入新的清單之後，用 `goneDirs(dir, names, expanded, loaded)` 算出 `dir` 底下、但第一層子資料夾已經不在 `names` 的所有路徑（`expanded` 與 `loaded` 裡的），從 `tree.expanded` 與 `tree.entries` 刪掉。這樣被刪掉又重建的同名資料夾是收合的，不帶舊的展開狀態與內容。放在 `loadDir` 裡，所以選單操作後的重讀、展開時的重讀也都會清；右鍵選單的 `applyMove`、`applyRemoval` 處理它們知道的路徑，這裡補上編輯器不知道的變動，兩者不衝突。只在 `ls` 成功（有結果而且結束碼為 0）時清：`ls` 失敗或逾時時 `rows` 是空的，照著清會把所有子資料夾當成消失，丟掉使用者的展開狀態。
+
+`ls` 的結果分三種處理：
+
+- 逾時或執行被拒（`r === null`）：已經有清單的資料夾保留原本的清單，不寫入、不清理、不重畫，只清掉 `loading`。每一輪都會重讀所有看得到的資料夾，一次暫時的失敗若寫入空清單，那個資料夾（是根目錄時就是整棵樹）會空到下一次變動為止。還沒讀過的資料夾照舊寫入空清單。
+- 結束碼不是 0（資料夾真的不在或讀不到）：寫入空清單，不清理。
+- 成功：新的清單與原本的完全相同（項目數相同，逐項的名稱與是否為資料夾都相同）時不換、不清理（沒有東西會消失）、不呼叫 `cx.notify()`，只清掉 `loading`。一輪十幾個資料夾，若每個都重畫，使用者打字時會有十幾次整個畫面重畫。不同時才寫入、清理、重畫。
+
+不論哪一種，序號是最新的那次呼叫都會清掉 `loading`，回傳的 promise 也都會 resolve，右鍵選單操作後 `await loadDir` 不會卡住。
+
+**為什麼寫死忽略 `.git`**
+
+`git status`、`git fetch`、編輯器自己的 Git 查詢都會改動 `.git` 裡的檔案（實測 `git status` 一次回報 `index`、`index.lock` 兩個路徑，`git add` 加 `git commit` 回報 29 個），不忽略的話樹會不停重讀。VS Code 靠使用者設定排除清單；這個編輯器沒有設定檔，而樹本來就不顯示 `.git`。只忽略專案自己的頂層 `.git`：子模組的 `.git` 可能改變樹上看得到的東西，不忽略（`docs/spec.md` 的 KI-29）。其他被忽略的資料夾（`node_modules`、`vendor`）也不排除：它們的變動也該反映在樹上，而一輪重讀的成本與事件數量無關。如果之後實測顯示這造成負擔，再考慮加排除清單。
+
+**參考的其他編輯器（2026-12-03 查公開文件與原始碼）**
+
+- VS Code：對開啟的資料夾做一個遞迴監看；監看端先合併 75ms 的事件，檔案樹再等 500ms，然後對外部變動做整棵樹的重新整理，不逐一套用事件；視窗取得焦點時重新整理一次。這個實作照這個模式。
+- JetBrains：原生的監看程式接收系統通知，切回來時預設重新整理一次，只更新已經載入過的部分。
+- Zed：依賴系統的檔案事件，沒有手動重新整理，事件漏掉時沒有退路，只能重載整個工作區。
+
+**`watchFolder` 與視窗焦點的實測與限制**
+
+2026-12-04（macOS 26.6.2），repo 外的實驗 mod，監看一個 `git init` 過的暫存資料夾，變動由終端機指令製造：
+
+- 建立、刪除檔案：各一次，路徑是檔案本身；改名：一次，舊名與新名；建立資料夾：一次；刪除非空資料夾：一次，裡面的檔案與資料夾；搬移資料夾：一次，舊的與新的資料夾。
+- `.git` 裡的變動回報成 `<根目錄>/.git/…`，`worthRefresh` 濾得掉。
+- Herdr 已經合併過事件：兩次回報大約間隔 150ms，一次建立 3000 個檔案只回報兩次，各是根目錄本身。兩次 `watchFolder` 呼叫之間的變動沒有漏（間隔 10ms 連續建立 20 個檔案全部收到）。
+- `window().active` 在切到別的 app 再切回來時確實在 `false` 與 `true` 之間變化，`tick` 抓得到。
+- 沒有測的：有 `node_modules` 或 `vendor` 的大型專案在安裝套件、切換分支時的情況（實驗用的是空的暫存資料夾）；`watchFolder` 被 Herdr 回收或 reject 時的行為（程式碼的處理沒有實際觸發過）。
+
 ## 2. 畫面
 
 `main.js` 的 `Aidea` 類別在 `init` 讀 `props()`：
@@ -360,6 +426,7 @@ mod 資料夾也一樣跟著安裝紀錄走：`files.sha256` 裡出現過、repo
 - `set_selected_range` 會把目標捲進可視範圍，但只捲到剛好看得見（貼在邊緣）。`jumpOffset` 先選目標下方 12 行，再隔 35ms 選上方 6 行，最後選目標，讓目標落在畫面內側。後兩步由 `settle()` 在 `render` 時排程。
 - 對 `InputState` 呼叫 `set_value` 不一定觸發 `change` 事件，所以 `findStep` 會比對 `bar.query` 與輸入框內容，不同就重算。
 - `overflow_y_scrollbar` 的清單需要明確高度，用 `max_h` 會塌成零高。
+- 可捲動的區域沒有接 `ScrollHandle`（`track_scroll`）時，捲動位置跟著畫面元素存在主機那邊；元素只要有一段時間沒被畫出來（切到別的分頁、面板收起），位置就丟了，回來時從頂端開始。要保留位置就接一個自己持有的 `ScrollHandle`。專案樹的放在工作區的 `tree.scroll`，在 `newWorkspace` 建立，所以停靠面板裡每個專案各記各的。`ScrollHandle.new()` 不能在 `render` 裡呼叫，主機會直接報錯；要在 `init` 或事件處理器裡建立。
 - `overflow_*_scrollbar` 和 `absolute()` 不能設在同一個元素：主機會把可捲動的元素包進一層照版面排列的容器，定位就失效，元素被排進一般的版面並把畫面撐開。要浮動又要捲動，就把可捲動的元素放進一個帶 `absolute()` 的普通 `div` 裡。
 - `render` 執行期間不能呼叫 `set_selected_range`，Herdr 會拒絕並顯示「This view could not be re-rendered」。開檔請求是在 `render` 裡偵測到的，所以實際的開檔（對已載入的分頁會立刻移動選取）要丟到 `cx.spawn` 的工作裡做。`findSync` 留在 `render` 裡是因為它只讀不寫編輯元件。
 - 程式呼叫 `EditorState.set_value` 是否觸發 `change` 沒有確認過，所以 dirty 用「目前內容是否等於 `disk`」判斷，不依賴旗標。
@@ -372,7 +439,8 @@ mod 資料夾也一樣跟著安裝紀錄走：`files.sha256` 裡出現過、repo
 | `rg` | 檔案清單、全文搜尋、無索引時找定義 | 檔案清單退回 `git ls-files`，全文搜尋無結果 |
 | `codegraph` 加專案內 `.codegraph/` | 符號搜尋、定義、呼叫者 | 退回 `rg` 文字比對，引用只剩全文結果 |
 | `git` | 找專案根目錄 | 用目錄本身當根 |
-| `ls` | 專案樹 | 專案樹為空 |
+| `ls` | 專案樹 | 專案樹為空；已經讀過的資料夾在 `ls` 逾時或執行失敗時保留原本的清單（見 1.8） |
+| Herdr 的 `watchFolder` | 專案樹自動更新（見 1.8） | 監看不啟動，專案樹靠回到視窗與展開時的重讀更新 |
 | `perl`、`mkdir`、`cp`、`rm`、`rmdir`、`sh` | 右鍵選單的建立、搬移、複製（見 1.7） | 對應的選單動作回報失敗，其餘功能不受影響 |
 | `/usr/bin/trash`（macOS 15 起內建） | 右鍵選單的 Delete…（見 1.7 的「刪除」） | 回報 `Failed: …`，不刪除，不退回成 `rm` |
 
@@ -427,4 +495,5 @@ herdr-app do pane.close '{"pane":"<測試窗格 id>"}'
 | 面板與專案樹尺寸 | `editor.js` 的 `renderPanel`（230）與 `render` 內的專案樹（230） |
 | 右鍵選單的項目與文字 | `tree.js` 的 `LABELS` 與 `menuItems` |
 | 右鍵選單的尺寸 | `tree.js` 開頭的 `MENU_WIDTH`、`ITEM_HEIGHT`、`SEPARATOR_HEIGHT`、`MENU_PADDING` |
+| 專案樹更新的等待與上限 | `tree.js` 的 `REFRESH_DELAY`（500）與 `REFRESH_DELAY_MAX`（2000） |
 | 輪詢頻率 | `editor.js` `init` 的兩個 `cx.timer.every` |

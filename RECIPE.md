@@ -18,6 +18,8 @@
 
 沒有開檔時，主體顯示專案資料夾名稱與十條快捷鍵提示。
 
+專案樹會自動跟上編輯器以外的變動（終端機、別的程式建立、刪除、改名、搬移檔案），不需要操作；展開資料夾時與 Herdr 視窗從別的 app 切回來時也會重新讀取。專案自己的 `.git` 裡的變動不觸發更新。
+
 搜尋彈窗寬 860px、高為視窗的 0.74：一列四個模式（Files、Symbols、Find in Files、Recent）與專案路徑、輸入列、每列 24px 的結果清單、選中結果的 9 行預覽、按鍵提示列。
 
 深色主題用 Darcula 配色（關鍵字 `#CC7832`、字串 `#6A8759`、註解 `#808080`、函式 `#FFC66D`、數字 `#6897BB`、常數 `#9876AA`）。清單裡的種類標籤用固定顏色（型別 `#6897BB`、函式與呼叫點 `#FFC66D`、常數 `#9876AA`），全文搜尋的符合處以 `#32593D` 標出。其餘都用 Herdr 主題的顏色。
@@ -122,7 +124,7 @@ Esc 先關右鍵選單，再關指令列，最後關結果面板。
 - 編輯窗格的 props：`{ root }`。搜尋彈窗的 props：`{ view: "search", mode, root?, seed? }`。確認彈窗的 props：`{ view: "confirm", token, title, detail, yes }`（`detail` 顯示對象的相對路徑加 `will be moved to the Trash.`），由編輯器的 Delete… 以 `openOverlay({ mod: "aidea", kind: "dialog", frame: "none", width: 420, height: 170, props })` 開出。
 - 來自 `gpui-kit`：`View`、`div`。
 - 來自 `gpui-base`：`Editor`、`EditorState`、`Input`、`InputState`、`ScrollHandle`、`v_flex`、`h_flex`。
-- 來自 `herdr`：`exec`、`readTextFile`、`writeTextFile`、`nextCommand`、`openOverlay`、`closeOverlay`、`panes`、`focused`、`shared`、`setShared`、`run`、`props`、`theme`、`settings`、`window`、`checking`、`layout`、`layouts`、`notify`。
+- 來自 `herdr`：`exec`、`readTextFile`、`writeTextFile`、`nextCommand`、`openOverlay`、`closeOverlay`、`panes`、`focused`、`shared`、`setShared`、`run`、`props`、`theme`、`settings`、`window`、`checking`、`watchFolder`、`layout`、`layouts`、`notify`。
 - 執行的 app 指令：`tab.new`、`tab.select`、`pane.focus`、`layout.toggle`、`layout.show`、`layout.hide`、`layout.set`、`layout.clone`。
 - 執行的外部程式：`rg`、`codegraph`（`query`、`callers`，帶 `--json`）、`git rev-parse --show-toplevel`、`git ls-files`、`ls -1Ap`、`test -d`、`sh -c`（把 `rg` 接到 `head`；建立檔案時用 noclobber）、`perl -e`（精確搬移：只用 `rename`，目的已存在就拒絕）、`mkdir`、`cp -R`、`rm -rf`、`rmdir`（右鍵選單的建立、複製與清理暫存資料夾）、`/usr/bin/trash -s`（右鍵選單的 Delete…）。
 - shared 狀態：`aidea.panes`（根目錄 → 窗格 id）、`aidea.open`（最近一次開檔要求）、`aidea.recent`（根目錄 → 最多 40 個路徑）。localStorage：`aidea.tabs:<根目錄>`。
@@ -158,5 +160,6 @@ Esc 先關右鍵選單，再關指令列，最後關結果面板。
 - `aidea.find` 顯示符合數；`aidea.duplicate`、`aidea.comment`、`aidea.moveUp`、`aidea.moveDown` 會改變內容；`aidea.save` 寫入檔案。
 - 在磁碟上改一個開著且沒有修改的檔案，幾秒內編輯器會重新載入。
 - `aidea.tree` 顯示專案樹。
+- 在終端機建立或刪除專案裡的檔案，專案樹幾秒內自動跟上；收合的資料夾再展開、切到別的 app 再切回 Herdr 時也會重讀。
 - 以 `{"name":"aidea-files"}` 執行 `mod.open` 會出現搜尋彈窗；四個模式都有結果與預覽。
 - 從彈窗開檔會開在該根目錄既有的編輯窗格。

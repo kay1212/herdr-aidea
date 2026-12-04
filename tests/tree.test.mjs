@@ -19,6 +19,12 @@ import {
   afterRemoval,
   answersDelete,
   CONFIRM_TTL,
+  REFRESH_DELAY,
+  REFRESH_DELAY_MAX,
+  worthRefresh,
+  visibleDirs,
+  goneDirs,
+  nextDelay,
 } from "../mods/aidea/tree.js";
 
 const ids = (items) => items.map((i) => (i.separator ? "|" : i.id)).join(" ");
@@ -220,4 +226,100 @@ test("answersDelete：回覆缺漏或格式不對時不算", () => {
 test("answersDelete：沒有 token 時兩邊相等也不算", () => {
   assert.equal(answersDelete({ token: undefined }, { token: undefined, at: 1000 }, 1500), false);
   assert.equal(answersDelete({}, { at: 1000 }, 1500), false);
+});
+
+const PROJECT = "/path/to/project";
+
+test("worthRefresh：根目錄與一般檔案的變動要重讀", () => {
+  assert.equal(worthRefresh(PROJECT, [PROJECT]), true);
+  assert.equal(worthRefresh(PROJECT, [`${PROJECT}/src/a.js`]), true);
+  assert.equal(worthRefresh(PROJECT, [`${PROJECT}/a.js`]), true);
+});
+test("worthRefresh：專案頂層 .git 底下的變動不重讀", () => {
+  assert.equal(worthRefresh(PROJECT, [`${PROJECT}/.git`]), false);
+  assert.equal(worthRefresh(PROJECT, [`${PROJECT}/.git/index`, `${PROJECT}/.git/objects/ab/cd`]), false);
+});
+test("worthRefresh：名稱像 .git 的檔案與子模組的 .git 不忽略", () => {
+  assert.equal(worthRefresh(PROJECT, [`${PROJECT}/.gitignore`]), true);
+  assert.equal(worthRefresh(PROJECT, [`${PROJECT}/.github/workflows/ci.yml`]), true);
+  assert.equal(worthRefresh(PROJECT, [`${PROJECT}/.gitlab-ci.yml`]), true);
+  assert.equal(worthRefresh(PROJECT, [`${PROJECT}/vendor/lib/.git/index`]), true);
+});
+test("worthRefresh：只要有一個算數就重讀，非字串項目略過", () => {
+  assert.equal(worthRefresh(PROJECT, [`${PROJECT}/.git/index`, `${PROJECT}/src/a.js`]), true);
+  assert.equal(worthRefresh(PROJECT, [null, 42, `${PROJECT}/a.js`]), true);
+});
+test("worthRefresh：專案外的路徑不算", () => {
+  assert.equal(worthRefresh(PROJECT, ["/path/to/other/a.js"]), false);
+  assert.equal(worthRefresh(PROJECT, ["/path/to/project2/a.js"]), false);
+});
+test("worthRefresh：沒有根目錄或 paths 不是陣列時不算", () => {
+  assert.equal(worthRefresh(PROJECT, []), false);
+  assert.equal(worthRefresh(PROJECT, null), false);
+  assert.equal(worthRefresh(PROJECT, undefined), false);
+  assert.equal(worthRefresh(PROJECT, "x"), false);
+  assert.equal(worthRefresh("", ["/a.js"]), false);
+});
+
+test("visibleDirs：根目錄還沒讀過就沒有可見的資料夾", () => {
+  assert.deepEqual(visibleDirs(new Set(), [""]), [""]);
+  assert.deepEqual(visibleDirs(new Set(["src"]), []), []);
+  assert.deepEqual(visibleDirs(new Set(["src"]), [""]), [""]);
+});
+test("visibleDirs：展開且讀過的資料夾都列出，根目錄排最前面", () => {
+  assert.deepEqual(visibleDirs(new Set(["src"]), ["", "src"]), ["", "src"]);
+  assert.deepEqual(
+    visibleDirs(new Set(["src", "src/lib", "docs"]), ["", "src", "src/lib", "docs"]),
+    ["", "docs", "src", "src/lib"],
+  );
+});
+test("visibleDirs：任何一層上層收合就看不到", () => {
+  assert.deepEqual(visibleDirs(new Set(["src/lib"]), ["", "src", "src/lib"]), [""]);
+  assert.deepEqual(
+    visibleDirs(new Set(["src", "src/lib/deep"]), ["", "src", "src/lib", "src/lib/deep"]),
+    ["", "src"],
+  );
+});
+test("visibleDirs：只能走一遍的迭代器也能用", () => {
+  const expanded = new Set(["src"]);
+  const loaded = new Set(["", "src"]);
+  assert.deepEqual(visibleDirs(expanded.values(), loaded.values()), ["", "src"]);
+});
+
+const exp = new Set(["src", "src/lib", "src/lib/deep", "src2", "docs"]);
+const ld = ["", "src", "src/lib", "src/lib/deep", "src2", "docs"];
+
+test("goneDirs：子資料夾都還在就沒有要清的", () => {
+  assert.deepEqual(goneDirs("", ["src", "src2", "docs"], exp, ld), []);
+  assert.deepEqual(goneDirs("src", ["lib"], exp, ld), []);
+});
+test("goneDirs：消失的資料夾連同底下的一起回傳，名稱開頭相同的不受影響", () => {
+  assert.deepEqual(goneDirs("", ["src2", "docs"], exp, ld).sort(), ["src", "src/lib", "src/lib/deep"]);
+  assert.deepEqual(goneDirs("src", [], exp, ld).sort(), ["src/lib", "src/lib/deep"]);
+  assert.deepEqual(goneDirs("src", ["other"], exp, ld).sort(), ["src/lib", "src/lib/deep"]);
+});
+test("goneDirs：底下本來就沒有東西、根目錄自己都不會被回傳", () => {
+  assert.deepEqual(goneDirs("docs", [], exp, ld), []);
+  assert.deepEqual(goneDirs("", [], new Set(), [""]), []);
+});
+test("goneDirs：只在 expanded 或只在 loaded 的都算，兩邊都有只回傳一次", () => {
+  assert.deepEqual(goneDirs("", ["src"], new Set(["src2"]), ["", "src2"]), ["src2"]);
+  assert.deepEqual(goneDirs("", [], new Set(["a"]), ["a"]), ["a"]);
+  assert.deepEqual(goneDirs("", [], ["a"], new Set()), ["a"]);
+});
+test("goneDirs：只能走一遍的迭代器也能用", () => {
+  assert.deepEqual(
+    goneDirs("", [], new Set(["a"]).values(), new Set(["", "a"]).values()),
+    ["a"],
+  );
+});
+
+test("nextDelay：持續有變動就加倍到上限，沒有就回到基本值", () => {
+  assert.equal(REFRESH_DELAY, 500);
+  assert.equal(REFRESH_DELAY_MAX, 2000);
+  assert.equal(nextDelay(500, true), 1000);
+  assert.equal(nextDelay(1000, true), 2000);
+  assert.equal(nextDelay(2000, true), 2000);
+  assert.equal(nextDelay(500, false), 500);
+  assert.equal(nextDelay(2000, false), 500);
 });

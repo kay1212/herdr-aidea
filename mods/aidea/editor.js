@@ -2,13 +2,13 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, InputState, Input, ScrollHandle } from "gpui-base";
 import {
   exec, run, readTextFile, writeTextFile, nextCommand, openOverlay, panes, focused, spaces, layout, shared, setShared,
-  theme, settings, window, checking,
+  theme, settings, window, checking, watchFolder,
 } from "herdr";
 import * as L from "./lib.js";
 import { PANEL_ID, panelState, nextContext, touch, pickEviction, requestFor } from "./dock.js";
 import { MATCH_LIMIT, PANEL_ROWS, findMatches, matchRows, windowStart, stepIndex, keepsQuery, landingStart, firstFrom } from "./find.js";
 import { clickTarget, pressCollapse, atLineStart } from "./click.js";
-import { lockedBy } from "./tree.js";
+import { lockedBy, worthRefresh, visibleDirs, goneDirs, nextDelay, REFRESH_DELAY, REFRESH_DELAY_MAX } from "./tree.js";
 import { openTreeMenu, closeTreeMenu, renderTreeMenu, submitName, takeConfirm } from "./treemenu.js";
 
 const CTX = "HerdrAidea";
@@ -26,6 +26,8 @@ const HINTS = [
 ];
 const findLast = (list, test) => { for (let i = list.length - 1; i >= 0; i--) if (test(list[i])) return list[i]; return undefined; };
 const findLastIndex = (list, test) => { for (let i = list.length - 1; i >= 0; i--) if (test(list[i])) return i; return -1; };
+const sameRows = (old, rows) => !!old && old.length === rows.length
+  && old.every((e, i) => e.name === rows[i].name && e.dir === rows[i].dir);
 const NOTICE_MS = 4000;
 const KIND_COLOR = { class: "#6897BB", interface: "#6897BB", trait: "#6897BB", enum: "#6897BB", function: "#FFC66D", method: "#FFC66D", const: "#9876AA" };
 
@@ -36,7 +38,9 @@ const WORKSPACE_FIELDS = ["root", "tabs", "active", "bar", "panel", "back", "for
 function newWorkspace(root) {
   return {
     root, tabs: [], active: -1, bar: null, panel: null, back: [], forward: [], cursor: null, focusOn: undefined, clip: null,
-    tree: { open: false, entries: new Map(), expanded: new Set(), loading: new Set() },
+    // Without a handle the host keeps the scroll offset with the element, which is dropped whenever the tree
+    // is not drawn (another tab, a hidden panel), so the tree came back scrolled to the top.
+    tree: { open: false, entries: new Map(), expanded: new Set(), loading: new Set(), scroll: ScrollHandle.new() },
   };
 }
 
@@ -58,6 +62,9 @@ export class EditorView {
     this.fsBusy = null;
     this.pendingDelete = null;
     this.rootSize = null;
+    this.watch = null;
+    this.refresh = { scheduled: false, running: false, again: false, delay: REFRESH_DELAY, lastEnd: 0 };
+    this.wasActive = true;
     this.handle = cx.focus_handle();
     this.listScroll = ScrollHandle.new();
     this.panelScroll = ScrollHandle.new();
@@ -203,6 +210,10 @@ export class EditorView {
 
   tick(cx) {
     takeConfirm(this, cx);
+    this.syncWatch(cx);
+    const active = window()?.active !== false;
+    if (active && !this.wasActive) this.requestRefresh(cx);
+    this.wasActive = active;
     if (this.dock) this.follow(cx);
     else this.claim();
     let dirty = false;
@@ -885,6 +896,70 @@ export class EditorView {
     this.persist();
   }
 
+  syncWatch(cx) {
+    if (checking()) return;
+    const want = this.tree.open && this.shown() && this.root ? this.root : null;
+    if ((this.watch?.root ?? null) === want) return;
+    this.watch?.handle?.cancel();
+    this.watch = null;
+    if (!want) return;
+    const watch = { root: want, handle: null };
+    this.watch = watch;
+    this.requestRefresh(cx);
+    cx.spawn(async (cx) => {
+      for (;;) {
+        if (this.watch !== watch) return;
+        let paths;
+        try {
+          watch.handle = watchFolder(want);
+          paths = await watch.handle;
+        } catch {
+          // Keep this.watch so syncWatch does not retry every tick; a different root starts a new attempt.
+          watch.handle = null;
+          return;
+        }
+        if (this.watch !== watch) return;
+        if (worthRefresh(want, paths)) this.requestRefresh(cx);
+      }
+    });
+  }
+
+  requestRefresh(cx) {
+    if (!this.tree.open || !this.root || !this.shown()) return;
+    const r = this.refresh;
+    if (r.running) { r.again = true; return; }
+    if (r.scheduled) return;
+    // Judged at scheduling time so a burst that keeps arriving between short rounds still stretches the wait.
+    r.delay = nextDelay(r.delay, r.lastEnd > 0 && Date.now() - r.lastEnd < REFRESH_DELAY_MAX);
+    r.scheduled = true;
+    cx.spawn(async (cx) => {
+      await cx.sleep(r.delay);
+      r.scheduled = false;
+      await this.refreshVisible(cx);
+    });
+  }
+
+  async refreshVisible(cx) {
+    const r = this.refresh, ws = this.ws;
+    if (!ws.root || !ws.tree.open) return;
+    r.running = true;
+    try {
+      for (const dir of visibleDirs(ws.tree.expanded, ws.tree.entries.keys())) {
+        // An earlier read in this round may have pruned it; reading it now would write an empty orphan back.
+        if (dir !== "" && !ws.tree.expanded.has(dir)) continue;
+        ws.tree.loading.delete(dir);
+        await this.loadDir(dir, cx, ws);
+      }
+    } finally {
+      r.running = false;
+      r.lastEnd = Date.now();
+      const pending = r.again;
+      r.again = false;
+      if (pending) this.requestRefresh(cx);
+      cx.notify();
+    }
+  }
+
   loadDir(dir, cx, ws = this.ws) {
     const root = ws.root, tree = ws.tree;
     if (!root || tree.loading.has(dir)) return Promise.resolve();
@@ -898,10 +973,28 @@ export class EditorView {
         try {
           const r = await exec("ls", ["-1Ap", dir ? `${root}/${dir}` : root], { timeout: 8000 }).catch(() => null);
           if (tree.seq.get(dir) !== seq) return;
+          // A timeout or failed exec says nothing about the folder; blanking it would empty the tree until the next change.
+          if (r === null && tree.entries.has(dir)) {
+            tree.loading.delete(dir);
+            return;
+          }
           const rows = (r?.stdout ?? "").split("\n").filter((n) => n && n !== ".git/" && n !== ".DS_Store").slice(0, 800)
             .map((n) => (n.endsWith("/") ? { name: n.slice(0, -1), dir: true } : { name: n, dir: false }))
             .sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name));
+          const ok = r !== null && r.code === 0;
+          // Every round re-reads every visible folder; repainting for unchanged listings would redraw while the user types.
+          if (ok && sameRows(tree.entries.get(dir), rows)) {
+            tree.loading.delete(dir);
+            return;
+          }
           tree.entries.set(dir, rows);
+          if (ok) {
+            const names = rows.filter((e) => e.dir).map((e) => e.name);
+            for (const gone of goneDirs(dir, names, tree.expanded, tree.entries.keys())) {
+              tree.expanded.delete(gone);
+              tree.entries.delete(gone);
+            }
+          }
           tree.loading.delete(dir);
           cx.notify();
         } finally {
@@ -923,7 +1016,12 @@ export class EditorView {
         .on_click((_e, cx) => {
           if (!entry.dir) this.open(path, null, null, cx);
           else if (open) this.tree.expanded.delete(path);
-          else { this.tree.expanded.add(path); if (!this.tree.entries.has(path)) this.loadDir(path, cx); }
+          else {
+            this.tree.expanded.add(path);
+            this.loadDir(path, cx);
+            // Nested folders left expanded reappear with it and were not refreshed while hidden.
+            this.requestRefresh(cx);
+          }
           cx.notify();
         })
         .child(div().w(10).flex_none().text_size(9).text_color(t.dim).child(entry.dir ? (open ? "▾" : "▸") : ""))
@@ -1110,7 +1208,7 @@ export class EditorView {
     for (const [, name] of KEYS) root = root.on_action(`aidea::${name}`, (_e, cx) => { this.command(name, cx); cx.notify(); });
 
     const body = h_flex().flex_1().min_h(0)
-      .when(this.tree.open, (el) => el.child(v_flex().id("aidea-tree").w(230).flex_none().h_full().overflow_y_scrollbar().py(4)
+      .when(this.tree.open, (el) => el.child(v_flex().id("aidea-tree").w(230).flex_none().h_full().overflow_y_scrollbar().track_scroll(this.tree.scroll).py(4)
         .border_r(1).border_color(t.border).bg(t.chrome).text_size(12)
         .on_mouse_down("right", () => { this.menuTarget ??= { path: "", dir: true }; })
         .children(this.treeRows(t, "", 0, []))))
