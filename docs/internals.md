@@ -569,7 +569,7 @@ herdr-app do pane.close '{"pane":"<測試窗格 id>"}'
 ### 12.4 重新整理與輪詢
 
 - `GitView.init()` 開頭 `if (checking()) return;`：`herdr-app check` 會真的執行 `init()`。
-- 兩個計時器：250ms 的 `tick`（跟隨專案、分批載入、從隱藏回到顯示時重新整理）與 3 秒的 `poll`。畫面隱藏時計時器仍然在跑，所以每個計時器的開頭都先看 `visible()`：`panelState(layout(), "aidea-git-panel") === "shown"` 且 `window().active !== false`。視窗在背景也不做事；這比 design 只限制輪詢更嚴，兩個計時器都適用，視窗回到前景時 `tick` 看到 `resumed` 會重新整理一次。
+- 兩個計時器：250ms 的 `tick`（跟隨專案、分批載入、從隱藏回到顯示時重新整理）與 3 秒的 `poll`。畫面隱藏時計時器仍然在跑，所以每個計時器的開頭都先看面板是不是顯示中。`shown()` 是 `panelState(layout(), "aidea-git-panel") === "shown"`；`visible()` 另外要求 `window().active !== false`。`tick` 只看 `shown()`：視窗在背景時打開面板（例如從命令列切換）也要載入一次，否則會停在空白。`poll` 與 `finish()` 之後的重新整理看 `visible()`，視窗在背景時不重複執行 git。視窗回到前景時 `tick` 看到 `resumed` 會重新整理一次。
 - 所在專案：`follow()` 用 `dock.js` 的 `nextContext` 決定情境，再用 `L.gitRoot` 找 repo；規則與右側面板相同（見 1.5）。`gitRoot` 回傳 `null` 顯示 `Not a git repository`。
 - 重新整理（`refresh`）：同時讀 refs、remotes、symbolic-ref、rev-parse，每次帶遞增的 `repo.seq`，結果回來時序號已經不同就丟掉。觸發的時機：面板從隱藏變顯示、視窗回到前景、換專案、自己的操作結束（`finish()`，不帶 `force`：提交清單只在位置變了時重載，Fetch 或切換失敗之後捲動位置不跳；只在 `visible()` 時重新整理，隱藏或視窗在背景時不執行 git，等下一次從隱藏變顯示或視窗回到前景時 `tick` 的 `resumed` 那次重新整理）、`⟳` 按鈕。
 - 輪詢（`poll`）：顯示中、有載入過（或上一次讀取失敗、`repo.error` 有值）、沒有操作在跑、上一次輪詢已經回來時，讀 `for-each-ref` 與 `rev-parse HEAD`；讀完再看一次 `visible()`（讀取期間面板可能被隱藏），與 `repo.fingerprint` 不同或 `repo.error` 有值才呼叫 `refresh`。第一次讀 refs 就失敗時 `loaded` 一直是假，靠這條才會重試。在終端機裡切分支、提交之後面板靠它跟上。它只讀 ref、不走歷史；大 repo 的耗時還沒量過（design Risks：超過 200 毫秒就拉長間隔）。

@@ -19,7 +19,7 @@ const commandText = (args) => `git ${args.join(" ")}`;
 export function gitRunner(root, { env = [], timeout = OP_TIMEOUT } = {}) {
   return async (args, opts = {}) => {
     try {
-      return await exec("env", ["LC_ALL=C", ...env, "git", ...args], { cwd: root, timeout: opts.timeout ?? timeout });
+        return await exec("env", ["LC_ALL=C", ...env, "git", ...args], { cwd: root, timeout: opts.timeout ?? timeout });
     } catch (e) {
       return { code: -1, stdout: "", stderr: String(e?.message ?? e) };
     }
@@ -105,6 +105,12 @@ function crashNotice(view, repo, e) {
   // The conflict choice is still open: its buttons and the backup's ref and hash must stay on screen.
   const conflict = conflictNotice(view, repo, pending.plan, pending.res);
   return { ...conflict, lines: [...lines, ...conflict.lines] };
+}
+
+// The action already ran, so its buttons must not come back; the backup's ref and hash still have to be on screen.
+function actedNotice(action, backup, e) {
+  return notice("error", `${action} ran, but its result could not be shown. Check the repository.`,
+    [`Internal error: ${String(e?.message ?? e)}`, ...backupLines(backup)]);
 }
 
 // ---- context menu ---------------------------------------------------
@@ -370,17 +376,21 @@ async function keep(view, cx, repo) {
   begin(view, repo, "Keep Changes", cx);
   await guarded(view, repo, cx, async () => {
     const r = await keepChanges(gitRunner(repo.root), res.backup, { target: label });
-    // Cleared only once the result notice exists: if building it throws, the crash notice still shows the backup.
-    if (r.ok) {
-      const entry = r.storedAs ?? `the entry for commit ${res.backup.hash}`;
-      const lines = [`Run git stash drop on it once the conflicts are resolved.`];
-      if (!r.refRemoved) lines.push(`The backup ref ${r.ref} could not be removed:`, ...failureLines(r.failed));
-      repo.notice = notice("info", `On ${where(r.head)}. Your changes from before the switch are saved in the stash list as ${entry}.`, lines);
-    } else {
-      repo.notice = notice("error", `Saving your changes to the stash list failed. On ${where(r.head)}.`,
-        [...failureLines(r.failed), ...backupLines(res.backup)]);
-    }
+    // The choice has been acted on: left open, a failure below would bring both buttons back for a second run.
     repo.smart = null;
+    try {
+      if (r.ok) {
+        const entry = r.storedAs ?? `the entry for commit ${res.backup.hash}`;
+        const lines = [`Run git stash drop on it once the conflicts are resolved.`];
+        if (!r.refRemoved) lines.push(`The backup ref ${r.ref} could not be removed:`, ...failureLines(r.failed));
+        repo.notice = notice("info", `On ${where(r.head)}. Your changes from before the switch are saved in the stash list as ${entry}.`, lines);
+      } else {
+        repo.notice = notice("error", `Saving your changes to the stash list failed. On ${where(r.head)}.`,
+          [...failureLines(r.failed), ...backupLines(res.backup)]);
+      }
+    } catch (e) {
+      repo.notice = actedNotice("Keep Changes", res.backup, e);
+    }
   });
 }
 
@@ -391,23 +401,27 @@ async function roll(view, cx, repo) {
   begin(view, repo, "Roll Back", cx);
   await guarded(view, repo, cx, async () => {
     const r = await rollBack(gitRunner(repo.root), res.backup, res.origin);
-    // Cleared only once the result notice exists: if building it throws, the crash notice still shows the backup.
-    if (r.ok) {
-      const here = where(r.head);
-      const created = createdBranch(plan);
-      const lines = created ? [`The branch ${created} that Smart Checkout created is still there; delete it if you do not need it.`] : [];
-      repo.status = `Rolled back to ${here}`;
-      if (!r.backupRemoved) {
-        repo.notice = notice("info", `Rolled back to ${here}, but the backup ref could not be removed.`,
-          [...lines, ...failureLines(r.cleanupFailed), ...backupLines(res.backup)]);
-      } else if (created) {
-        repo.notice = notice("info", `Rolled back to ${here}.`, lines);
-      }
-    } else {
-      repo.notice = notice("error", `Roll Back stopped at step ${r.failedAt + 1} of 4. On ${where(r.head)}.`,
-        [...outputLines(r.command, r.result), ...backupLines(res.backup)]);
-    }
+    // The choice has been acted on: a second Roll Back would reset whatever was edited since.
     repo.smart = null;
+    try {
+      if (r.ok) {
+        const here = where(r.head);
+        const created = createdBranch(plan);
+        const lines = created ? [`The branch ${created} that Smart Checkout created is still there; delete it if you do not need it.`] : [];
+        repo.status = `Rolled back to ${here}`;
+        if (!r.backupRemoved) {
+          repo.notice = notice("info", `Rolled back to ${here}, but the backup ref could not be removed.`,
+            [...lines, ...failureLines(r.cleanupFailed), ...backupLines(res.backup)]);
+        } else if (created) {
+          repo.notice = notice("info", `Rolled back to ${here}.`, lines);
+        }
+      } else {
+        repo.notice = notice("error", `Roll Back stopped at step ${r.failedAt + 1} of 4. On ${where(r.head)}.`,
+          [...outputLines(r.command, r.result), ...backupLines(res.backup)]);
+      }
+    } catch (e) {
+      repo.notice = actedNotice("Roll Back", res.backup, e);
+    }
   });
 }
 

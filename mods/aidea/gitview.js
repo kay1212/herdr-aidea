@@ -93,16 +93,22 @@ export class GitView {
     cx.timer.every(3000, (cx) => this.poll(cx));
   }
 
-  // Timers keep running while the panel is hidden or the window is in the background; neither may run git then.
+  shown() {
+    return panelState(layout(), PANEL) === "shown";
+  }
+
+  // Timers keep running while the panel is hidden or the window is in the background; nothing may keep running git then.
   visible() {
-    return panelState(layout(), PANEL) === "shown" && window()?.active !== false;
+    return this.shown() && window()?.active !== false;
   }
 
   tick(cx) {
+    const shown = this.shown();
     const visible = this.visible();
     const resumed = visible && !this.wasVisible;
     this.wasVisible = visible;
-    if (!visible) return;
+    // A panel opened while the window is in the background still has to load once, or it sits there empty.
+    if (!shown) return;
     if (resumed && this.repo) this.refresh(cx, this.repo);
     if (this.follow(cx)) return;
     this.pageCheck(cx);
@@ -521,7 +527,7 @@ export class GitView {
     if (!repo) {
       return root
         .child(v_flex().flex_1().min_h(0).items_center().justify_center().gap(6).text_size(12).text_color(t.dim)
-          .child(this.dir ? "Not a git repository" : "No folder")
+          .child(this.dir ? "Not a git repository" : this.context ? "No folder" : "")
           .when(Boolean(this.dir), (el) => el.child(div().text_color(t.muted).child(this.dir))))
         .child(this.renderStatus(t));
     }
