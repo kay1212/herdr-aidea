@@ -1,0 +1,318 @@
+// Git argument builders, output parsers, the branch tree and checkout plans for the git panel.
+// Free of Herdr imports so it runs under `node --test`. Every builder returns the array that goes after `git`.
+
+export const PAGE = 200;
+const NEAR_END = 50;
+export const DIFF_MAX_LINES = 1500;
+export const DIFF_MAX_LINE_LENGTH = 4000;
+
+// Read commands must not take the index lock: the user may be running git in a terminal at the same time.
+const READ = ["--no-optional-locks"];
+const REFS_FORMAT = "%(refname)%00%(objectname)%00%(*objectname)%00%(upstream:short)%00%(upstream:track)%00%(HEAD)";
+const LOG_FORMAT = "%H%x00%P%x00%an%x00%at%x00%s%x1e";
+const SHOW_FORMAT = "%H%x00%P%x00%an%x00%ae%x00%at%x00%B";
+const FIRST_PARENT = "--diff-merges=first-parent";
+
+export const refsArgs = () => [...READ, "for-each-ref", `--format=${REFS_FORMAT}`, "refs/heads", "refs/remotes", "refs/tags"];
+export const remotesArgs = () => [...READ, "remote"];
+export const headArgs = () => [
+  [...READ, "symbolic-ref", "-q", "--short", "HEAD"],
+  [...READ, "rev-parse", "-q", "--verify", "HEAD"],
+];
+export const logArgs = (ref, skip) => [...READ, "log", `--format=${LOG_FORMAT}`, "-n", String(PAGE), `--skip=${skip}`, ref, "--"];
+export const showArgs = (hash) => [...READ, "show", "-s", `--format=${SHOW_FORMAT}`, hash];
+export const filesArgs = (hash) => [...READ, "show", "--format=", "--numstat", "-z", "--no-renames", FIRST_PARENT, hash];
+export const fileDiffArgs = (hash, path) => [...READ, "show", "--format=", "--no-ext-diff", "--no-textconv", "--no-color", FIRST_PARENT, hash, "--", path];
+export const aheadArgs = (remoteRef, localRef) => [...READ, "rev-list", "--count", `${remoteRef}..${localRef}`];
+export const fetchArgs = () => ["fetch", "--all", "--prune"];
+
+const PREFIX = { local: "refs/heads/", remote: "refs/remotes/", tag: "refs/tags/" };
+
+function trackCounts(track) {
+  return {
+    ahead: Number(/ahead (\d+)/.exec(track)?.[1] ?? 0),
+    behind: Number(/behind (\d+)/.exec(track)?.[1] ?? 0),
+    gone: track.includes("gone"),
+  };
+}
+
+export function parseRefs(stdout) {
+  const refs = [];
+  for (const line of stdout.split("\n")) {
+    if (!line) continue;
+    const [name, object, deref, upstream, track, head] = line.split("\0");
+    const kind = Object.keys(PREFIX).find((k) => name.startsWith(PREFIX[k]));
+    if (!kind) continue;
+    if (kind === "remote" && name.endsWith("/HEAD")) continue;
+    refs.push({
+      kind,
+      name,
+      short: name.slice(PREFIX[kind].length),
+      // An annotated tag's own object id is the tag object, not the commit it points at.
+      hash: deref || object,
+      upstream: upstream ?? "",
+      ...trackCounts(track ?? ""),
+      current: head === "*",
+    });
+  }
+  return refs;
+}
+
+export function splitRemote(shortName, remotes) {
+  let best = null;
+  for (const remote of remotes) {
+    if (shortName.startsWith(`${remote}/`) && (best === null || remote.length > best.length)) best = remote;
+  }
+  return best === null ? null : { remote: best, branch: shortName.slice(best.length + 1) };
+}
+
+const KIND_ORDER = { local: 0, remote: 1, tag: 2 };
+
+export function refsByCommit(refs) {
+  const byCommit = new Map();
+  const ordered = refs
+    .map((ref, index) => ({ ref, index }))
+    .sort((a, b) => KIND_ORDER[a.ref.kind] - KIND_ORDER[b.ref.kind] || a.index - b.index);
+  for (const { ref } of ordered) {
+    if (!byCommit.has(ref.hash)) byCommit.set(ref.hash, []);
+    byCommit.get(ref.hash).push({ short: ref.short, kind: ref.kind, current: ref.current });
+  }
+  return byCommit;
+}
+
+export function headState(symref, revparse) {
+  const branch = symref.code === 0 ? symref.stdout.trim() : "";
+  if (revparse.code !== 0) return { kind: "unborn", branch: branch || null };
+  const hash = revparse.stdout.trim();
+  return branch ? { kind: "branch", branch, hash } : { kind: "detached", hash };
+}
+
+const parents = (field) => field.split(" ").filter(Boolean);
+
+export function parseLog(stdout) {
+  const commits = [];
+  for (const record of stdout.split("\x1e")) {
+    const body = record.replace(/^\n+/, "");
+    if (!body) continue;
+    const [hash, parentField, author, time, subject] = body.split("\0");
+    commits.push({ hash, parents: parents(parentField), author, time: Number(time), subject });
+  }
+  return commits;
+}
+
+export function parseShow(stdout) {
+  const fields = stdout.split("\0");
+  const [hash, parentField, author, email, time] = fields;
+  return { hash, parents: parents(parentField), author, email, time: Number(time), message: fields.slice(5).join("\0").replace(/\s+$/, "") };
+}
+
+export function parseNumstat(stdout) {
+  const files = [];
+  for (const entry of stdout.split("\0")) {
+    const body = entry.replace(/^\n+/, "");
+    if (!body) continue;
+    const first = body.indexOf("\t");
+    const second = body.indexOf("\t", first + 1);
+    const add = body.slice(0, first);
+    const del = body.slice(first + 1, second);
+    const binary = add === "-" && del === "-";
+    files.push({ path: body.slice(second + 1), add: binary ? 0 : Number(add), del: binary ? 0 : Number(del), binary });
+  }
+  return files;
+}
+
+// Text draws a tab as nothing: pad each to the next 4-column stop.
+const untab = (text) => text.replace(/[^\t]*\t/g, (s) => s.slice(0, -1).padEnd((s.length - 1) - ((s.length - 1) % 4) + 4));
+
+export function diffRows(lines) {
+  const first = lines.findIndex((line) => line.startsWith("@@"));
+  if (first < 0) return [{ kind: "", text: "Binary file changed" }];
+
+  let body = lines.slice(first);
+  while (body.length && body[body.length - 1] === "") body = body.slice(0, -1);
+  let cut = body.length > DIFF_MAX_LINES;
+  body = body.slice(0, DIFF_MAX_LINES);
+
+  let old = 0;
+  let next = 0;
+  const rows = body.map((raw) => {
+    let line = raw;
+    if (line.length > DIFF_MAX_LINE_LENGTH) {
+      line = `${line.slice(0, DIFF_MAX_LINE_LENGTH)}… (line truncated)`;
+      cut = true;
+    }
+    const match = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line);
+    if (match) {
+      old = Number(match[1]);
+      next = Number(match[2]);
+      return { kind: "@", text: line };
+    }
+    const kind = line[0];
+    if (kind === "-") return { kind, number: old++, text: untab(line.slice(1)) || " " };
+    if (kind === "+") return { kind, number: next++, text: untab(line.slice(1)) || " " };
+    if (kind === " ") {
+      old++;
+      return { kind, number: next++, text: untab(line.slice(1)) || " " };
+    }
+    return { kind: "", text: line };
+  });
+  if (cut) rows.push({ kind: "", text: "… diff truncated" });
+  return rows;
+}
+
+const two = (n) => String(n).padStart(2, "0");
+
+export function formatDate(seconds) {
+  const d = new Date(seconds * 1000);
+  return `${d.getFullYear()}/${two(d.getMonth() + 1)}/${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
+}
+
+function insertBranch(nodes, segments, ref, scope, trail = []) {
+  if (segments.length === 1) {
+    nodes.push({ type: "branch", name: segments[0], ref });
+    return;
+  }
+  const [dir, ...rest] = segments;
+  const path = [...trail, dir];
+  let folder = nodes.find((n) => n.type === "folder" && n.name === dir);
+  if (!folder) {
+    folder = { type: "folder", name: dir, key: `folder:${scope}:${path.join("/")}`, children: [] };
+    nodes.push(folder);
+  }
+  insertBranch(folder.children, rest, ref, scope, path);
+}
+
+function sortNodes(nodes) {
+  nodes.sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === "folder" ? -1 : 1));
+  for (const node of nodes) if (node.type === "folder") sortNodes(node.children);
+}
+
+export function buildTree(refs, remotes) {
+  const local = [];
+  const byRemote = new Map();
+  for (const ref of refs) {
+    if (ref.kind === "local") {
+      insertBranch(local, ref.short.split("/"), ref, "local");
+    } else if (ref.kind === "remote") {
+      const [first, ...tail] = ref.short.split("/");
+      const split = splitRemote(ref.short, remotes) ?? { remote: first, branch: tail.join("/") };
+      if (!byRemote.has(split.remote)) byRemote.set(split.remote, []);
+      insertBranch(byRemote.get(split.remote), split.branch.split("/"), ref, `remote:${split.remote}`);
+    }
+  }
+  sortNodes(local);
+  const remoteNodes = [...byRemote].sort(([a], [b]) => a.localeCompare(b)).map(([name, children]) => {
+    sortNodes(children);
+    return { name, children };
+  });
+  return { local, remotes: remoteNodes };
+}
+
+function branchRows(nodes, depth, closed, filter, rows) {
+  for (const node of nodes) {
+    if (node.type === "branch") {
+      if (filter && !filter(node.ref)) continue;
+      rows.push({ kind: "branch", key: `branch:${node.ref.name}`, label: node.name, depth, ref: node.ref, current: node.ref.current });
+      continue;
+    }
+    const inner = [];
+    branchRows(node.children, depth + 1, closed, filter, inner);
+    if (filter && inner.length === 0) continue;
+    const isCollapsed = !filter && closed.has(node.key);
+    rows.push({ kind: "folder", key: node.key, label: node.name, depth, collapsed: isCollapsed });
+    if (!isCollapsed) rows.push(...inner);
+  }
+}
+
+export function flattenTree(tree, { collapsed = [], query = "" } = {}) {
+  const closed = new Set(collapsed);
+  const needle = query.trim().toLowerCase();
+  const filter = needle ? (ref) => ref.short.toLowerCase().includes(needle) : null;
+  const rows = [];
+  if (!filter) rows.push({ kind: "head", key: "head", label: "HEAD", depth: 0 });
+
+  const localRows = [];
+  branchRows(tree.local, 1, closed, filter, localRows);
+  if (!filter || localRows.length) {
+    const isCollapsed = !filter && closed.has("group:local");
+    rows.push({ kind: "group", key: "group:local", label: "Local", depth: 0, collapsed: isCollapsed });
+    if (!isCollapsed) rows.push(...localRows);
+  }
+
+  const remoteRows = [];
+  for (const remote of tree.remotes) {
+    const inner = [];
+    branchRows(remote.children, 2, closed, filter, inner);
+    if (filter && inner.length === 0) continue;
+    const key = `remote:${remote.name}`;
+    const isCollapsed = !filter && closed.has(key);
+    remoteRows.push({ kind: "remote", key, label: remote.name, depth: 1, collapsed: isCollapsed });
+    if (!isCollapsed) remoteRows.push(...inner);
+  }
+  if (!filter || remoteRows.length) {
+    const isCollapsed = !filter && closed.has("group:remote");
+    rows.push({ kind: "group", key: "group:remote", label: "Remote", depth: 0, collapsed: isCollapsed });
+    if (!isCollapsed) rows.push(...remoteRows);
+  }
+  return rows;
+}
+
+export const nextPage = ({ loaded, visibleEnd, done, loading }) => !done && !loading && visibleEnd >= loaded - NEAR_END;
+
+const shortHash = (hash) => hash.slice(0, 7);
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+export const detachPlan = (hash) => ({ steps: [["switch", "--detach", hash]], note: `Checked out ${shortHash(hash)}` });
+
+export function newBranchPlan(name, start) {
+  const branch = name.trim();
+  if (!branch) return { disabled: true };
+  return { steps: [["switch", "-c", branch, start]], note: `Created and switched to ${branch}` };
+}
+
+function remoteCheckoutPlan(target, { refs, remotes, ahead }) {
+  const split = splitRemote(target.short, remotes);
+  if (!split) return { disabled: true };
+  const { branch } = split;
+  const local = refs.find((r) => r.kind === "local" && r.short === branch);
+  if (!local) {
+    return { steps: [["switch", "-c", branch, "--track", target.name]], note: `Switched to new branch ${branch} tracking ${target.short}` };
+  }
+  if (local.hash === target.hash) {
+    return local.current ? { disabled: true } : { steps: [["switch", branch]], note: `Switched to ${branch}` };
+  }
+  if (ahead === undefined || ahead === null) return { needsAhead: { remoteRef: target.name, localRef: local.name } };
+  if (ahead === 0) {
+    return {
+      steps: [["switch", branch], ["merge", "--ff-only", target.name]],
+      note: `Switched to ${branch} and updated it to ${target.short}`,
+    };
+  }
+  return {
+    steps: [["switch", branch]],
+    note: `Switched to ${branch}. It has ${plural(ahead, "commit")} not on ${target.short} and was left where it is`,
+  };
+}
+
+export function checkoutPlan(target, { refs = [], remotes = [], ahead = null } = {}) {
+  if (target.kind === "commit") return detachPlan(target.hash);
+  if (target.kind === "local") {
+    return target.current ? { disabled: true } : { steps: [["switch", target.short]], note: `Switched to ${target.short}` };
+  }
+  if (target.kind === "remote") return remoteCheckoutPlan(target, { refs, remotes, ahead });
+  return { disabled: true };
+}
+
+// Git prints both messages when both problems exist, so the untracked one is checked first: Smart Checkout cannot move those files.
+export function blockedBy(stderr) {
+  if (stderr.includes("untracked working tree files would be overwritten by checkout")) return "untracked";
+  if (stderr.includes("Your local changes to the following files would be overwritten by checkout")) return "tracked";
+  return "other";
+}
+
+const names = (list) => (typeof list === "string" ? list.split("\0").filter(Boolean) : list);
+
+export function indexOnly(cachedNames, worktreeNames) {
+  const worktree = new Set(names(worktreeNames));
+  return names(cachedNames).filter((name) => worktree.has(name));
+}
