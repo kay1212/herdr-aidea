@@ -18,6 +18,6 @@
 
 ## 5. 安裝與確認
 
-- [ ] 5.1 `node --test` 全部通過；對暫存副本跑 `herdr-app check`；`scripts/install.sh --dry-run`；問過 Kay 後安裝；`herdr-app status` 無錯誤
-- [ ] 5.2 交給 Kay 確認：檔案與資料夾的選單上 Rename… 與 Delete… 之間有分隔線、Delete… 在最後；空白處選單結尾沒有多餘分隔線；刪除成功後狀態列出現 `Moved … to the Trash`，刪除被拒絕（有未存檔修改）時沒有出現；選單靠近底部時仍然整個在範圍內
-- [ ] 5.3 把 `docs/spec.md` 裡確認過的條目改成已驗證
+- [x] 5.1 `node --test` 全部通過；對暫存副本跑 `herdr-app check`；`scripts/install.sh --dry-run`；問過 Kay 後安裝；`herdr-app status` 無錯誤
+- [x] 5.2 交給 Kay 確認：檔案與資料夾的選單上 Rename… 與 Delete… 之間有分隔線、Delete… 在最後；空白處選單結尾沒有多餘分隔線；刪除成功後狀態列出現 `Moved … to the Trash`，刪除被拒絕（有未存檔修改）時沒有出現；選單靠近底部時仍然整個在範圍內
+- [x] 5.3 把 `docs/spec.md` 裡確認過的條目改成已驗證
