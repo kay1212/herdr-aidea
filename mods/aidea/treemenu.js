@@ -141,6 +141,8 @@ export function submitName(view, cx) {
 }
 
 const isDirty = (tab) => Boolean(tab.state) && (tab.dirty || tab.state.value() !== tab.disk);
+// A diff tab has no path; an empty one is never under a moved or deleted path, so such a tab stays as it is.
+const pathOf = (tab) => tab.path ?? "";
 
 export function takeConfirm(view, cx) {
   const pending = view.pendingDelete;
@@ -157,7 +159,7 @@ async function runDelete(view, cx, pending) {
   const ws = view.ws;
   if (ws !== pending.ws) return;
   const blocker = deleteBlocker(
-    ws.tabs.map((tab) => ({ path: tab.path, dirty: isDirty(tab), saving: Boolean(tab.saving) })),
+    ws.tabs.map((tab) => ({ path: pathOf(tab), dirty: isDirty(tab), saving: Boolean(tab.saving) })),
     `${ws.root}/${pending.target.path}`,
   );
   if (blocker) { view.say(blocker); return; }
@@ -244,6 +246,7 @@ export function applyMove(view, root, from, to) {
   const rewriteHistory = (entries) => entries.map((e) => ({ ...e, path: rewritePath(e.path, absFrom, absTo) }));
   for (const ws of targets) {
     for (const tab of ws.tabs) {
+      if (!tab.path) continue;
       const next = rewritePath(tab.path, absFrom, absTo);
       if (next === tab.path) continue;
       tab.path = next;
@@ -267,11 +270,11 @@ function applyRemoval(view, root, from) {
   const dropKeys = (keys) => [...keys].filter((key) => !removedBy(key, from));
   for (const ws of targets) {
     const before = ws.tabs[ws.active] ?? null;
-    const plan = afterRemoval(ws.tabs.map((tab) => ({ path: tab.path, dirty: isDirty(tab) })), ws.active, gone);
+    const plan = afterRemoval(ws.tabs.map((tab) => ({ path: pathOf(tab), dirty: isDirty(tab) })), ws.active, gone);
     const kept = new Set(plan.keep);
     ws.tabs.forEach((tab, i) => {
       if (!kept.has(i)) tab.state?.release();
-      else if (removedBy(tab.path, gone)) tab.missing = true;
+      else if (removedBy(pathOf(tab), gone)) tab.missing = true;
     });
     ws.tabs = plan.keep.map((i) => ws.tabs[i]);
     ws.active = plan.active;

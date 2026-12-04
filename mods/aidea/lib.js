@@ -3,6 +3,7 @@ import { PANEL_ID, panelState } from "./dock.js";
 import { declarationPattern } from "./decl.js";
 
 export const OPEN_KEY = "aidea.open";
+export const DIFF_KEY = "aidea.diff";
 export const PANES_KEY = "aidea.panes";
 export const RECENT_KEY = "aidea.recent";
 
@@ -56,11 +57,17 @@ export function rootOfPane(paneId) {
 }
 
 export function openFile(root, file, line, column) {
+  request(OPEN_KEY, { root, file, line: line ?? null, column: column ?? null });
+}
+
+export function openDiff(root, { hash, path, binary }) {
+  request(DIFF_KEY, { root, hash, path, binary: Boolean(binary) });
+}
+
+function request(key, fields) {
+  const { root } = fields;
   const docked = panelState(layout()) !== "missing";
-  setShared(OPEN_KEY, {
-    root, file, line: line ?? null, column: column ?? null, n: `${Date.now()}-${Math.random()}`, at: Date.now(),
-    target: docked ? "dock" : "pane",
-  });
+  setShared(key, { ...fields, n: `${Date.now()}-${Math.random()}`, at: Date.now(), target: docked ? "dock" : "pane" });
   if (docked) {
     run("layout.show", { id: PANEL_ID });
     return;

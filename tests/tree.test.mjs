@@ -329,3 +329,10 @@ test("nextDelay：持續有變動就加倍到上限，沒有就回到基本值",
   assert.equal(nextDelay(500, false), 500);
   assert.equal(nextDelay(2000, false), 500);
 });
+
+test("沒有路徑的分頁（diff 分頁以空字串代表）不受刪除影響", () => {
+  const tabs = [{ path: "", dirty: false, saving: false }, { path: "/path/to/project/src/a.js", dirty: false, saving: false }];
+  assert.equal(deleteBlocker(tabs, "/path/to/project/src"), null);
+  assert.deepEqual(afterRemoval(tabs, 0, "/path/to/project/src"), { keep: [0], active: 0 });
+  assert.deepEqual(afterRemoval(tabs, 1, "/path/to/project"), { keep: [0], active: 0 });
+});

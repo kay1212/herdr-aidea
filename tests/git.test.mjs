@@ -1,0 +1,473 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  PAGE, refsArgs, remotesArgs, headArgs, logArgs, showArgs, filesArgs, fileDiffArgs,
+  parseRefs, splitRemote, refsByCommit, headState, parseLog, parseShow, parseNumstat, diffRows, fileDiffRows, diffFailure, diffTitle, formatDate,
+  buildTree, flattenTree, nextPage,
+  checkoutPlan, aheadArgs, newBranchPlan, detachPlan, fetchArgs, blockedBy, indexOnly,
+  fileAtArgs, fileRows, absentAt, revisionTitle, FILE_MAX_LINES,
+} from "../mods/aidea/git.js";
+
+const H1 = "1".repeat(40);
+const H2 = "2".repeat(40);
+const H3 = "3".repeat(40);
+const H4 = "4".repeat(40);
+const refLine = (name, obj, deref = "", upstream = "", track = "", head = "") =>
+  [name, obj, deref, upstream, track, head].join("\0");
+const refOut = (...lines) => lines.join("\n") + "\n";
+
+test("讀取用的參數都以 --no-optional-locks 開頭", () => {
+  const all = [refsArgs(), remotesArgs(), ...headArgs(), logArgs("HEAD", 0), showArgs(H1), filesArgs(H1), fileDiffArgs(H1, "a.js"), aheadArgs("refs/remotes/o/x", "refs/heads/x")];
+  for (const args of all) assert.equal(args[0], "--no-optional-locks");
+});
+
+test("參數的內容", () => {
+  assert.equal(PAGE, 200);
+  assert.deepEqual(refsArgs().slice(1, 3), ["for-each-ref", "--format=%(refname)%00%(objectname)%00%(*objectname)%00%(upstream:short)%00%(upstream:track)%00%(HEAD)"]);
+  assert.deepEqual(refsArgs().slice(3), ["refs/heads", "refs/remotes", "refs/tags"]);
+  assert.deepEqual(remotesArgs(), ["--no-optional-locks", "remote"]);
+  const [sym, rev] = headArgs();
+  assert.deepEqual(sym, ["--no-optional-locks", "symbolic-ref", "-q", "--short", "HEAD"]);
+  assert.deepEqual(rev, ["--no-optional-locks", "rev-parse", "-q", "--verify", "HEAD"]);
+  assert.deepEqual(logArgs("refs/heads/main", 400), ["--no-optional-locks", "log", "--format=%H%x00%P%x00%an%x00%at%x00%s%x1e", "-n", "200", "--skip=400", "refs/heads/main", "--"]);
+  assert.deepEqual(showArgs(H1), ["--no-optional-locks", "show", "-s", "--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%B", H1]);
+  assert.deepEqual(filesArgs(H1), ["--no-optional-locks", "show", "--format=", "--numstat", "-z", "--no-renames", "--diff-merges=first-parent", H1]);
+  assert.deepEqual(fileDiffArgs(H1, "src/a b.js"), ["--no-optional-locks", "show", "--format=", "--no-ext-diff", "--no-textconv", "--no-color", "--diff-merges=first-parent", H1, "--", "src/a b.js"]);
+  assert.deepEqual(aheadArgs("refs/remotes/origin/x", "refs/heads/x"), ["--no-optional-locks", "rev-list", "--count", "refs/remotes/origin/x..refs/heads/x"]);
+  assert.deepEqual(fetchArgs(), ["fetch", "--all", "--prune"]);
+});
+
+test("parseRefs：本地、遠端、輕量標籤、目前分支", () => {
+  const refs = parseRefs(refOut(
+    refLine("refs/heads/main", H1, "", "origin/main", "", "*"),
+    refLine("refs/heads/feature/x", H2),
+    refLine("refs/remotes/origin/main", H1),
+    refLine("refs/tags/v1", H3),
+  ));
+  assert.deepEqual(refs, [
+    { kind: "local", name: "refs/heads/main", short: "main", hash: H1, upstream: "origin/main", ahead: 0, behind: 0, gone: false, current: true },
+    { kind: "local", name: "refs/heads/feature/x", short: "feature/x", hash: H2, upstream: "", ahead: 0, behind: 0, gone: false, current: false },
+    { kind: "remote", name: "refs/remotes/origin/main", short: "origin/main", hash: H1, upstream: "", ahead: 0, behind: 0, gone: false, current: false },
+    { kind: "tag", name: "refs/tags/v1", short: "v1", hash: H3, upstream: "", ahead: 0, behind: 0, gone: false, current: false },
+  ]);
+});
+
+test("parseRefs：附註標籤取它指向的提交，不是 tag 物件", () => {
+  const [tag] = parseRefs(refOut(refLine("refs/tags/v2", H4, H1)));
+  assert.equal(tag.hash, H1);
+});
+
+test("parseRefs：上游的領先與落後", () => {
+  const out = refOut(
+    refLine("refs/heads/a", H1, "", "origin/a", "[ahead 2, behind 3]"),
+    refLine("refs/heads/b", H1, "", "origin/b", "[ahead 4]"),
+    refLine("refs/heads/c", H1, "", "origin/c", "[behind 5]"),
+    refLine("refs/heads/d", H1, "", "origin/d", "[gone]"),
+    refLine("refs/heads/e", H1, "", "origin/e", ""),
+  );
+  const [a, b, c, d, e] = parseRefs(out);
+  assert.deepEqual([a.ahead, a.behind], [2, 3]);
+  assert.deepEqual([b.ahead, b.behind], [4, 0]);
+  assert.deepEqual([c.ahead, c.behind], [0, 5]);
+  assert.deepEqual([d.gone, d.ahead, d.behind], [true, 0, 0]);
+  assert.deepEqual([e.gone, e.ahead, e.behind], [false, 0, 0]);
+});
+
+test("parseRefs：遠端的 HEAD 指標不列出，空輸出是空陣列", () => {
+  const refs = parseRefs(refOut(refLine("refs/remotes/origin/HEAD", H1), refLine("refs/remotes/origin/main", H1)));
+  assert.deepEqual(refs.map((r) => r.short), ["origin/main"]);
+  assert.deepEqual(parseRefs(""), []);
+});
+
+test("splitRemote：遠端名稱有斜線、一個遠端是另一個的前綴", () => {
+  assert.deepEqual(splitRemote("origin/feature/x", ["origin"]), { remote: "origin", branch: "feature/x" });
+  assert.deepEqual(splitRemote("team/origin/feature/y", ["origin", "team/origin"]), { remote: "team/origin", branch: "feature/y" });
+  assert.deepEqual(splitRemote("team/origin/x", ["team", "team/origin"]), { remote: "team/origin", branch: "x" });
+  assert.deepEqual(splitRemote("team/x", ["team", "team/origin"]), { remote: "team", branch: "x" });
+  assert.equal(splitRemote("other/x", ["origin"]), null);
+});
+
+test("refsByCommit：同一個提交的分支與標籤，本地在前、再遠端、再標籤", () => {
+  const refs = parseRefs(refOut(
+    refLine("refs/tags/v1", H4, H1),
+    refLine("refs/remotes/origin/main", H1),
+    refLine("refs/heads/main", H1, "", "", "", "*"),
+    refLine("refs/heads/other", H2),
+  ));
+  const map = refsByCommit(refs);
+  assert.deepEqual(map.get(H1), [
+    { short: "main", kind: "local", current: true },
+    { short: "origin/main", kind: "remote", current: false },
+    { short: "v1", kind: "tag", current: false },
+  ]);
+  assert.deepEqual(map.get(H2), [{ short: "other", kind: "local", current: false }]);
+  assert.equal(map.get(H3), undefined);
+});
+
+test("headState：在分支上、分離 HEAD、還沒有任何提交", () => {
+  assert.deepEqual(headState({ code: 0, stdout: "main\n" }, { code: 0, stdout: `${H1}\n` }), { kind: "branch", branch: "main", hash: H1 });
+  assert.deepEqual(headState({ code: 1, stdout: "" }, { code: 0, stdout: `${H1}\n` }), { kind: "detached", hash: H1 });
+  assert.deepEqual(headState({ code: 0, stdout: "main\n" }, { code: 1, stdout: "" }), { kind: "unborn", branch: "main" });
+});
+
+test("parseLog：一般、tab 與引號與非 ASCII、沒有父提交、多個父提交", () => {
+  const rec = (h, p, a, t, s) => [h, p, a, t, s].join("\0") + "\x1e";
+  const out = [
+    rec(H1, `${H2} ${H3}`, "kay", "1700000000", "Merge \"x\"\tand 中文"),
+    rec(H2, H4, "mia", "1700000100", "fix: a"),
+    rec(H4, "", "sam", "1700000200", "root"),
+  ].join("\n") + "\n";
+  assert.deepEqual(parseLog(out), [
+    { hash: H1, parents: [H2, H3], author: "kay", time: 1700000000, subject: "Merge \"x\"\tand 中文" },
+    { hash: H2, parents: [H4], author: "mia", time: 1700000100, subject: "fix: a" },
+    { hash: H4, parents: [], author: "sam", time: 1700000200, subject: "root" },
+  ]);
+});
+
+test("parseLog：空輸出、最後一筆後面沒有換行", () => {
+  assert.deepEqual(parseLog(""), []);
+  assert.deepEqual(parseLog("\n"), []);
+  const one = [H1, "", "kay", "5", "s"].join("\0") + "\x1e";
+  assert.equal(parseLog(one).length, 1);
+});
+
+test("parseShow：訊息有多行與 NUL 以外的任何字元", () => {
+  const out = [H1, `${H2}`, "kay", "kay@example.com", "1700000000", "subject\n\nbody line\twith tab\n"].join("\0");
+  assert.deepEqual(parseShow(out), { hash: H1, parents: [H2], author: "kay", email: "kay@example.com", time: 1700000000, message: "subject\n\nbody line\twith tab" });
+});
+
+test("parseNumstat：一般檔、二進位檔、路徑有空白與非 ASCII、空輸出", () => {
+  const out = "3\t1\tsrc/a b.js\0-\t-\timg/圖.png\0" + "20\t0\tnew.txt\0";
+  assert.deepEqual(parseNumstat(out), [
+    { path: "src/a b.js", add: 3, del: 1, binary: false },
+    { path: "img/圖.png", add: 0, del: 0, binary: true },
+    { path: "new.txt", add: 20, del: 0, binary: false },
+  ]);
+  assert.deepEqual(parseNumstat(""), []);
+});
+
+test("diffRows：行號、@@、換行提示、tab", () => {
+  const rows = diffRows([
+    "diff --git a/a.js b/a.js",
+    "index 1..2 100644",
+    "--- a/a.js",
+    "+++ b/a.js",
+    "@@ -10,3 +10,4 @@ fn",
+    " keep",
+    "-gone",
+    "+new\tx",
+    "+more",
+    "\\ No newline at end of file",
+  ]);
+  assert.deepEqual(rows, [
+    { kind: "@", text: "@@ -10,3 +10,4 @@ fn" },
+    { kind: " ", old: 10, new: 10, text: "keep" },
+    { kind: "-", old: 11, text: "gone" },
+    { kind: "+", new: 11, text: "new x" },
+    { kind: "+", new: 12, text: "more" },
+    { kind: "", text: "\\ No newline at end of file" },
+  ]);
+});
+
+test("diffRows：第二個 hunk 的行號重新開始，空白的內容用一個空白撐住", () => {
+  const rows = diffRows(["@@ -1 +1 @@", "+", "@@ -50,2 +60,2 @@", " x"]);
+  assert.deepEqual(rows.map((r) => [r.old, r.new]), [[undefined, undefined], [undefined, 1], [undefined, undefined], [50, 60]]);
+  assert.equal(rows[1].text, " ");
+});
+
+test("diffRows：舊行號與新行號各自往下數", () => {
+  const rows = diffRows(["@@ -3,3 +7,3 @@", " a", "-b", "-c", "+d", " e"]);
+  assert.deepEqual(rows.slice(1).map((r) => [r.kind, r.old, r.new]), [
+    [" ", 3, 7], ["-", 4, undefined], ["-", 5, undefined], ["+", undefined, 8], [" ", 6, 9],
+  ]);
+});
+
+test("fileDiffRows：有 hunk 時交給 diffRows", () => {
+  const rows = fileDiffRows({ code: 0, stdout: "diff --git a/a b/a\n@@ -1 +1 @@\n-x\n+y\n", stderr: "" }, false);
+  assert.deepEqual(rows, [{ kind: "@", text: "@@ -1 +1 @@" }, { kind: "-", old: 1, text: "x" }, { kind: "+", new: 1, text: "y" }]);
+});
+
+test("fileDiffRows：沒有 hunk 時，二進位檔與其他情況的說明不同", () => {
+  const binary = "diff --git a/x.png b/x.png\nBinary files a/x.png and b/x.png differ\n";
+  assert.deepEqual(fileDiffRows({ code: 0, stdout: binary, stderr: "" }, true), [{ kind: "", text: "Binary file changed" }]);
+  assert.deepEqual(fileDiffRows({ code: 0, stdout: "", stderr: "" }, false), [{ kind: "", text: "No text diff" }]);
+  assert.deepEqual(fileDiffRows({ code: 0, stdout: "diff --git a/s b/s\nold mode 100644\nnew mode 100755\n", stderr: "" }, false), [{ kind: "", text: "No text diff" }]);
+});
+
+test("fileDiffRows：git 失敗時顯示它的錯誤", () => {
+  assert.deepEqual(fileDiffRows({ code: 128, stdout: "", stderr: "fatal: bad object\n" }, false), [{ kind: "", text: "fatal: bad object" }]);
+  assert.deepEqual(fileDiffRows({ code: 1, stdout: "", stderr: "" }, false), [{ kind: "", text: "git exited with code 1" }]);
+});
+
+test("diffFailure：輸出超過上限的訊息改成一句話，其他原樣顯示", () => {
+  assert.equal(diffFailure("output exceeds 8 MiB"), "Diff is too large to show");
+  assert.equal(diffFailure("Output too large"), "Diff is too large to show");
+  assert.equal(diffFailure("no such folder: /path/to/project"), "no such folder: /path/to/project");
+});
+
+test("diffTitle：檔名加上 7 碼雜湊", () => {
+  assert.equal(diffTitle("src/app/main.js", H1), "main.js @ 1111111");
+  assert.equal(diffTitle("README.md", H2), "README.md @ 2222222");
+});
+
+test("diffRows：沒有 @@ 的輸出（二進位檔）", () => {
+  assert.deepEqual(diffRows(["diff --git a/x.png b/x.png", "Binary files a/x.png and b/x.png differ"]), [{ kind: "", text: "Binary file changed" }]);
+  assert.deepEqual(diffRows([]), [{ kind: "", text: "Binary file changed" }]);
+});
+
+test("diffRows：超過 1500 行就截斷並在最後說明", () => {
+  const lines = ["@@ -1,0 +1,2000 @@"];
+  for (let i = 0; i < 2000; i++) lines.push(`+l${i}`);
+  const rows = diffRows(lines);
+  assert.equal(rows.length, 1501);
+  assert.equal(rows[1499].text, "l1498");
+  assert.equal(rows[1500].kind, "");
+  assert.match(rows[1500].text, /truncated/i);
+});
+
+test("diffRows：剛好 1500 行不截斷；單行超過 4000 字元會被截斷並說明", () => {
+  const exact = ["@@ -1 +1,1499 @@"];
+  for (let i = 0; i < 1499; i++) exact.push(`+l${i}`);
+  assert.equal(diffRows(exact).length, 1500);
+
+  const rows = diffRows(["@@ -1 +1 @@", `+${"x".repeat(5000)}`]);
+  assert.equal(rows.length, 3);
+  assert.equal(rows[1].text.startsWith("x".repeat(3999)), true);
+  assert.equal(rows[1].text.length < 4100, true);
+  assert.match(rows[2].text, /truncated/i);
+});
+
+test("formatDate：本機時區的 YYYY/MM/DD HH:mm", () => {
+  const d = new Date(2026, 0, 5, 3, 7);
+  assert.equal(formatDate(d.getTime() / 1000), "2026/01/05 03:07");
+});
+
+const remoteRefs = () => parseRefs(refOut(
+  refLine("refs/heads/main", H1, "", "origin/main", "[ahead 2]", "*"),
+  refLine("refs/heads/feature/x", H2),
+  refLine("refs/heads/a", H2),
+  refLine("refs/heads/a/b", H2),
+  refLine("refs/remotes/origin/main", H1),
+  refLine("refs/remotes/origin/feature/y", H3),
+  refLine("refs/remotes/team/origin/feature/y", H3),
+));
+
+test("buildTree：/ 分成資料夾，資料夾在前，同名的資料夾與分支並存", () => {
+  const tree = buildTree(remoteRefs(), ["origin", "team/origin"]);
+  const names = (nodes) => nodes.map((n) => `${n.type}:${n.name}`);
+  assert.deepEqual(names(tree.local), ["folder:a", "folder:feature", "branch:a", "branch:main"]);
+  const a = tree.local.find((n) => n.type === "folder" && n.name === "a");
+  assert.deepEqual(names(a.children), ["branch:b"]);
+  assert.deepEqual(tree.remotes.map((r) => r.name), ["origin", "team/origin"]);
+  assert.deepEqual(names(tree.remotes[0].children), ["folder:feature", "branch:main"]);
+  assert.equal(tree.remotes[1].children[0].children[0].ref.short, "team/origin/feature/y");
+});
+
+test("buildTree：標籤不進分支樹，遠端沒有分支時不列出", () => {
+  const refs = parseRefs(refOut(refLine("refs/tags/v1", H1), refLine("refs/heads/main", H1)));
+  const tree = buildTree(refs, ["origin"]);
+  assert.equal(tree.local.length, 1);
+  assert.deepEqual(tree.remotes, []);
+});
+
+const keys = (rows) => rows.map((r) => r.key);
+const labels = (rows) => rows.map((r) => `${"  ".repeat(r.depth)}${r.label}`);
+
+test("flattenTree：固定順序 HEAD、Local、Remote，帶深度與目前分支", () => {
+  const rows = flattenTree(buildTree(remoteRefs(), ["origin", "team/origin"]));
+  assert.deepEqual(labels(rows), [
+    "HEAD", "Local",
+    "  a", "    b", "  feature", "    x", "  a", "  main",
+    "Remote",
+    "  origin", "    feature", "      y", "    main",
+    "  team/origin", "    feature", "      y",
+  ]);
+  assert.equal(rows[0].kind, "head");
+  assert.equal(rows.find((r) => r.label === "main" && r.kind === "branch").current, true);
+  assert.equal(rows.find((r) => r.kind === "branch" && r.label === "x").ref.name, "refs/heads/feature/x");
+  assert.equal(new Set(keys(rows)).size, rows.length);
+});
+
+test("flattenTree：收合資料夾、群組與遠端", () => {
+  const tree = buildTree(remoteRefs(), ["origin", "team/origin"]);
+  const all = flattenTree(tree);
+  const folder = all.find((r) => r.kind === "folder" && r.label === "feature");
+  const remote = all.find((r) => r.kind === "remote" && r.label === "origin");
+  const group = all.find((r) => r.kind === "group" && r.label === "Remote");
+  const collapsedRows = flattenTree(tree, { collapsed: new Set([folder.key, remote.key]) });
+  assert.equal(collapsedRows.find((r) => r.key === folder.key).collapsed, true);
+  assert.equal(collapsedRows.some((r) => r.label === "x"), false);
+  assert.equal(collapsedRows.some((r) => r.label === "main" && r.depth === 2 && r.ref.kind === "remote"), false);
+  assert.equal(collapsedRows.some((r) => r.label === "team/origin"), true);
+  const noRemote = flattenTree(tree, { collapsed: [group.key] });
+  assert.equal(noRemote.some((r) => r.kind === "remote"), false);
+});
+
+test("flattenTree：搜尋不分大小寫、忽略收合、保留上層資料夾、沒有符合的群組不顯示", () => {
+  const tree = buildTree(remoteRefs(), ["origin", "team/origin"]);
+  const folder = flattenTree(tree).find((r) => r.kind === "folder" && r.label === "feature");
+  const rows = flattenTree(tree, { collapsed: new Set([folder.key]), query: "FEATURE/X" });
+  assert.deepEqual(labels(rows), ["Local", "  feature", "    x"]);
+  const remoteHit = flattenTree(tree, { query: "team/origin/feature" });
+  assert.deepEqual(labels(remoteHit), ["Remote", "  team/origin", "    feature", "      y"]);
+  assert.deepEqual(flattenTree(tree, { query: "zzz" }), []);
+  assert.equal(flattenTree(tree, { query: "   " })[0].kind, "head");
+});
+
+test("nextPage：離尾端 50 列內才要，到底了與載入中不要", () => {
+  assert.equal(nextPage({ loaded: 200, visibleEnd: 150, done: false, loading: false }), true);
+  assert.equal(nextPage({ loaded: 200, visibleEnd: 149, done: false, loading: false }), false);
+  assert.equal(nextPage({ loaded: 200, visibleEnd: 200, done: true, loading: false }), false);
+  assert.equal(nextPage({ loaded: 200, visibleEnd: 200, done: false, loading: true }), false);
+  assert.equal(nextPage({ loaded: 20, visibleEnd: 10, done: false, loading: false }), true);
+});
+
+const refsFor = () => parseRefs(refOut(
+  refLine("refs/heads/main", H1, "", "", "", "*"),
+  refLine("refs/heads/feature/x", H2),
+  refLine("refs/heads/same", H3),
+  refLine("refs/heads/behind", H1),
+  refLine("refs/heads/diverged", H2),
+  refLine("refs/remotes/origin/feature/y", H3),
+  refLine("refs/remotes/origin/same", H3),
+  refLine("refs/remotes/origin/behind", H4),
+  refLine("refs/remotes/origin/diverged", H4),
+  refLine("refs/remotes/origin/main", H1),
+  refLine("refs/remotes/team/origin/feature/y", H3),
+));
+const byName = (refs, name) => refs.find((r) => r.name === name);
+
+test("checkoutPlan：本地分支用短名稱，目前分支不能按", () => {
+  const refs = refsFor();
+  const plan = checkoutPlan(byName(refs, "refs/heads/feature/x"), { refs, remotes: ["origin"] });
+  assert.deepEqual(plan.steps, [["switch", "feature/x"]]);
+  assert.match(plan.note, /feature\/x/);
+  assert.deepEqual(checkoutPlan(byName(refs, "refs/heads/main"), { refs, remotes: ["origin"] }), { disabled: true });
+});
+
+test("checkoutPlan：遠端分支而本地沒有，用 -c 與完整的追蹤對象", () => {
+  const refs = refsFor();
+  const plan = checkoutPlan(byName(refs, "refs/remotes/origin/feature/y"), { refs, remotes: ["origin", "team/origin"] });
+  assert.deepEqual(plan.steps, [["switch", "-c", "feature/y", "--track", "refs/remotes/origin/feature/y"]]);
+  const team = checkoutPlan(byName(refs, "refs/remotes/team/origin/feature/y"), { refs, remotes: ["origin", "team/origin"] });
+  assert.deepEqual(team.steps, [["switch", "-c", "feature/y", "--track", "refs/remotes/team/origin/feature/y"]]);
+});
+
+test("checkoutPlan：遠端分支而本地有同名、同一個提交", () => {
+  const refs = refsFor();
+  const plan = checkoutPlan(byName(refs, "refs/remotes/origin/same"), { refs, remotes: ["origin"] });
+  assert.deepEqual(plan.steps, [["switch", "same"]]);
+  assert.doesNotMatch(plan.note, /updated|not on/i);
+});
+
+test("checkoutPlan：同名本地分支雜湊不同又沒給 ahead 時，回報需要先問", () => {
+  const refs = refsFor();
+  const plan = checkoutPlan(byName(refs, "refs/remotes/origin/behind"), { refs, remotes: ["origin"] });
+  assert.deepEqual(plan, { needsAhead: { remoteRef: "refs/remotes/origin/behind", localRef: "refs/heads/behind" } });
+  assert.equal(checkoutPlan(byName(refs, "refs/remotes/origin/behind"), { refs, remotes: ["origin"], ahead: null }).needsAhead.localRef, "refs/heads/behind");
+});
+
+test("checkoutPlan：ahead 是 0 就快轉到遠端的位置", () => {
+  const refs = refsFor();
+  const plan = checkoutPlan(byName(refs, "refs/remotes/origin/behind"), { refs, remotes: ["origin"], ahead: 0 });
+  assert.deepEqual(plan.steps, [["switch", "behind"], ["merge", "--ff-only", "refs/remotes/origin/behind"]]);
+  assert.match(plan.note, /updated/i);
+});
+
+test("checkoutPlan：ahead 大於 0 只切過去並說明有幾個提交", () => {
+  const refs = refsFor();
+  const plan = checkoutPlan(byName(refs, "refs/remotes/origin/diverged"), { refs, remotes: ["origin"], ahead: 3 });
+  assert.deepEqual(plan.steps, [["switch", "diverged"]]);
+  assert.match(plan.note, /3 commits/);
+  assert.match(plan.note, /origin\/diverged/);
+  const one = checkoutPlan(byName(refs, "refs/remotes/origin/diverged"), { refs, remotes: ["origin"], ahead: 1 });
+  assert.match(one.note, /1 commit(?!s)/);
+});
+
+test("checkoutPlan：目前分支對應的遠端分支，同一個提交時不能按；不同時仍可更新", () => {
+  const refs = refsFor();
+  assert.deepEqual(checkoutPlan(byName(refs, "refs/remotes/origin/main"), { refs, remotes: ["origin"] }), { disabled: true });
+  const moved = refsFor().map((r) => (r.name === "refs/remotes/origin/main" ? { ...r, hash: H4 } : r));
+  const plan = checkoutPlan(byName(moved, "refs/remotes/origin/main"), { refs: moved, remotes: ["origin"], ahead: 0 });
+  assert.deepEqual(plan.steps, [["switch", "main"], ["merge", "--ff-only", "refs/remotes/origin/main"]]);
+});
+
+test("checkoutPlan：提交、無法處理的種類", () => {
+  const refs = refsFor();
+  const plan = checkoutPlan({ kind: "commit", hash: H2 }, { refs, remotes: [] });
+  assert.deepEqual(plan, detachPlan(H2));
+  assert.deepEqual(plan.steps, [["switch", "--detach", H2]]);
+  assert.match(plan.note, /2222222/);
+  assert.deepEqual(checkoutPlan({ kind: "tag", name: "refs/tags/v1" }, { refs, remotes: [] }), { disabled: true });
+});
+
+test("newBranchPlan：起點是完整 ref 或雜湊，名稱去掉頭尾空白，空白不執行", () => {
+  assert.deepEqual(newBranchPlan("fix/abc", H2).steps, [["switch", "-c", "fix/abc", H2]]);
+  assert.deepEqual(newBranchPlan("  topic ", "refs/remotes/origin/main").steps, [["switch", "-c", "topic", "refs/remotes/origin/main"]]);
+  assert.match(newBranchPlan("fix/abc", H2).note, /fix\/abc/);
+  assert.deepEqual(newBranchPlan("   ", H2), { disabled: true });
+  assert.deepEqual(newBranchPlan("", H2), { disabled: true });
+});
+
+test("blockedBy：只被已追蹤的修改擋住、只被未追蹤的檔案擋住、兩者同時、其他原因", () => {
+  const tracked = "error: Your local changes to the following files would be overwritten by checkout:\n\ta.txt\nPlease commit your changes or stash them before you switch branches.\nAborting\n";
+  const untracked = "error: The following untracked working tree files would be overwritten by checkout:\n\tb.txt\nPlease move or remove them before you switch branches.\nAborting\n";
+  assert.equal(blockedBy(tracked), "tracked");
+  assert.equal(blockedBy(untracked), "untracked");
+  assert.equal(blockedBy(`${tracked}${untracked}`), "untracked");
+  assert.equal(blockedBy(`${untracked}${tracked}`), "untracked");
+  assert.equal(blockedBy("fatal: invalid reference: nope\n"), "other");
+  assert.equal(blockedBy(""), "other");
+});
+
+test("indexOnly：沒有交集、有交集、路徑有空白與非 ASCII、空輸出", () => {
+  assert.deepEqual(indexOnly(["a.txt"], ["b.txt"]), []);
+  assert.deepEqual(indexOnly(["a.txt", "b.txt", "c.txt"], ["c.txt", "a.txt"]), ["a.txt", "c.txt"]);
+  assert.deepEqual(indexOnly(["dir/a b.txt", "文件.txt"], ["文件.txt", "dir/a b.txt", "x"]), ["dir/a b.txt", "文件.txt"]);
+  assert.deepEqual(indexOnly([], []), []);
+  assert.deepEqual(indexOnly(["a"], []), []);
+});
+
+test("indexOnly：也接受 -z 的原始輸出", () => {
+  assert.deepEqual(indexOnly("a b.txt\0文件.txt\0", "文件.txt\0"), ["文件.txt"]);
+  assert.deepEqual(indexOnly("", ""), []);
+});
+
+test("fileAtArgs：讀某個提交當時的檔案內容", () => {
+  assert.deepEqual(fileAtArgs(H1, "src/a b.js"), ["--no-optional-locks", "show", "--no-textconv", `${H1}:src/a b.js`]);
+});
+
+test("fileRows：每行一列，只有新的行號，結尾的換行不多出一列", () => {
+  assert.deepEqual(fileRows({ code: 0, stdout: "a\n\tb\n", stderr: "" }), [
+    { kind: " ", new: 1, text: "a" },
+    { kind: " ", new: 2, text: "    b" },
+  ]);
+});
+
+test("fileRows：空檔、二進位、失敗、過長的行", () => {
+  assert.deepEqual(fileRows({ code: 0, stdout: "", stderr: "" }), [{ kind: "", text: "Empty file" }]);
+  assert.deepEqual(fileRows({ code: 0, stdout: "a\0b", stderr: "" }), [{ kind: "", text: "Binary file" }]);
+  assert.deepEqual(fileRows({ code: 128, stdout: "", stderr: "fatal: bad object\n" }), [{ kind: "", text: "fatal: bad object" }]);
+  const [row] = fileRows({ code: 0, stdout: "x".repeat(5000), stderr: "" });
+  assert.equal(row.text.length, 4001);
+  assert.ok(row.text.endsWith("…"));
+});
+
+test("absentAt：檔案在那個提交裡不存在（被該提交刪除）", () => {
+  assert.equal(absentAt("fatal: path 'a.txt' exists on disk, but not in '1111111'"), true);
+  assert.equal(absentAt("fatal: path 'a.txt' does not exist in '1111111'"), true);
+  assert.equal(absentAt("fatal: bad object 1111111"), false);
+  assert.equal(absentAt(""), false);
+});
+
+test("revisionTitle：檔名加上括號裡的 7 碼雜湊，與 diff 分頁的標題不同", () => {
+  assert.equal(revisionTitle("src/app/main.js", H1), "main.js (1111111)");
+  assert.notEqual(revisionTitle("a.js", H1), diffTitle("a.js", H1));
+});
+
+test("fileRows：超過行數上限時截斷，最後一列說明還有幾行", () => {
+  const rows = fileRows({ code: 0, stdout: "x\n".repeat(FILE_MAX_LINES + 5), stderr: "" });
+  assert.equal(rows.length, FILE_MAX_LINES + 1);
+  assert.equal(rows[FILE_MAX_LINES - 1].new, FILE_MAX_LINES);
+  assert.deepEqual(rows[FILE_MAX_LINES], { kind: "", text: "… 5 more lines not shown" });
+});

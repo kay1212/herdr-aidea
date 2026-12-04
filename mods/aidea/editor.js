@@ -10,6 +10,7 @@ import { MATCH_LIMIT, PANEL_ROWS, findMatches, matchRows, windowStart, stepIndex
 import { clickTarget, pressCollapse, atLineStart } from "./click.js";
 import { lockedBy, worthRefresh, visibleDirs, goneDirs, nextDelay, REFRESH_DELAY, REFRESH_DELAY_MAX } from "./tree.js";
 import { openTreeMenu, closeTreeMenu, renderTreeMenu, submitName, takeConfirm } from "./treemenu.js";
+import { openDiffTab, releaseDiff, renderDiffTab, tabTitle } from "./difftab.js";
 
 const CTX = "HerdrAidea";
 const CODE_CTX = "HerdrAideaCode";
@@ -124,7 +125,10 @@ export class EditorView {
   storeKey(root = this.root) { return `${this.dock ? "aidea.dock" : "aidea.tabs"}:${root}`; }
   persist(ws = this.ws) {
     if (!ws.root) return;
-    localStorage.setItem(this.storeKey(ws.root), JSON.stringify({ files: ws.tabs.map((t) => t.path), active: ws.active, tree: ws.tree.open }));
+    // Diff tabs are not kept across restarts, so the saved index counts file tabs only.
+    const files = ws.tabs.filter((t) => !t.diff);
+    const active = Math.max(0, files.indexOf(ws.tabs[ws.active]));
+    localStorage.setItem(this.storeKey(ws.root), JSON.stringify({ files: files.map((t) => t.path), active, tree: ws.tree.open }));
   }
   restore(cx) {
     if (!this.root) return;
@@ -200,7 +204,7 @@ export class EditorView {
     if (fresh) this.restore(cx);
     const dirty = new Set([...this.workspaces].filter(([, w]) => w.tabs.some((t) => t.dirty)).map(([r]) => r));
     for (let victim = pickEviction(this.order, dirty); victim; victim = pickEviction(this.order, dirty)) {
-      for (const tab of this.workspaces.get(victim).tabs) tab.state?.release();
+      for (const tab of this.workspaces.get(victim).tabs) { tab.state?.release(); releaseDiff(tab); }
       this.workspaces.delete(victim);
       this.order = this.order.filter((r) => r !== victim);
     }
@@ -444,6 +448,7 @@ export class EditorView {
       return;
     }
     tab.state?.release();
+    releaseDiff(tab);
     this.tabs.splice(index, 1);
     if (this.active >= this.tabs.length) this.active = this.tabs.length - 1;
     else if (index < this.active) this.active--;
@@ -525,7 +530,7 @@ export class EditorView {
       case "tree": return this.toggleTree(cx);
       case "files": case "symbols": case "text": case "recent": return this.openSearch(name);
       case "copyPath":
-        if (!tab) return;
+        if (!tab?.path) return;
         cx.write_to_clipboard(`${this.rel(tab.path)}${this.cursor ? `:${this.cursor.line}` : ""}`);
         return this.say("Copied path:line");
       case "escape":
@@ -1043,7 +1048,7 @@ export class EditorView {
   }
 
   renderTabs(t) {
-    const names = this.tabs.map((tab) => L.basename(tab.path));
+    const names = this.tabs.map((tab) => (tab.diff ? tabTitle(tab) : L.basename(tab.path)));
     return h_flex().h(32).flex_none().items_center().border_b(1).border_color(t.border).bg(t.chrome)
       .child(h_flex().id("aidea-tabs").flex_1().min_w(0).h_full().overflow_x_scroll().children(this.tabs.map((tab, i) => {
         const on = i === this.active, twin = names.filter((n) => n === names[i]).length > 1;
@@ -1052,7 +1057,7 @@ export class EditorView {
           .on_click((_e, cx) => { this.active = i; this.cursor = null; this.persist(); this.focusEditor(); cx.notify(); })
           .on_mouse_down("middle", (_e, cx) => { this.closeTab(i, cx); cx.notify(); })
           .child(div().text_size(12).text_color(on ? t.foreground : t.muted).whitespace_nowrap()
-            .child(twin ? `${L.basename(L.dirname(tab.path))}/${names[i]}` : names[i]))
+            .child(twin ? `${L.basename(L.dirname(tab.path ?? tab.diff.file))}/${names[i]}` : names[i]))
           .child(div().id(`aidea-tab-x-${i}`).w(14).text_size(11).text_color(tab.dirty ? t.accent : t.dim)
             .hover((s) => s.text_color(t.foreground))
             .on_click((_e, cx) => { cx.stop_propagation(); this.closeTab(i, cx); cx.notify(); })
@@ -1181,14 +1186,25 @@ export class EditorView {
   }
 
   render(cx) {
+    const role = this.dock ? "dock" : "pane";
     const req = shared(L.OPEN_KEY);
-    if (requestFor(req, { role: this.dock ? "dock" : "pane", root: this.root, seen: this.seen, now: Date.now() })) {
+    if (requestFor(req, { role, root: this.root, seen: this.seen, now: Date.now() })) {
       this.seen = req.n;
       // Opening a tab that is already loaded moves its selection, which the host refuses during render.
       cx.spawn(async (cx) => {
         await cx.sleep(1);
         if (this.dock) this.switchTo(req.root, cx);
         this.open(req.file, req.line, req.column, cx);
+        cx.notify();
+      });
+    }
+    const diffReq = shared(L.DIFF_KEY);
+    if (requestFor(diffReq, { role, root: this.root, seen: this.seenDiff, now: Date.now() })) {
+      this.seenDiff = diffReq.n;
+      cx.spawn(async (cx) => {
+        await cx.sleep(1);
+        if (this.dock) this.switchTo(diffReq.root, cx);
+        openDiffTab(this, diffReq, cx);
         cx.notify();
       });
     }
@@ -1213,6 +1229,7 @@ export class EditorView {
         .on_mouse_down("right", () => { this.menuTarget ??= { path: "", dir: true }; })
         .children(this.treeRows(t, "", 0, []))))
       .child(!tab ? this.renderEmpty(t)
+        : tab.diff ? renderDiffTab(this, t, tab, mono)
         : tab.state ? div().id("aidea-editor").key_context(CODE_CTX).flex_1().min_w(0).h_full()
           .on_mouse_down("left", (e) => {
             this.focusOn = "editor";
@@ -1235,7 +1252,7 @@ export class EditorView {
     const banner = tab?.conflict || tab?.missing;
     return root
       .child(this.renderTabs(t))
-      .when(Boolean(tab), (el) => el.child(this.renderCrumbs(t, tab)))
+      .when(Boolean(tab) && !tab.diff, (el) => el.child(this.renderCrumbs(t, tab)))
       .when(Boolean(this.bar), (el) => el.child(this.renderBar(t, mono)))
       .when(Boolean(banner), (el) => el.child(h_flex().flex_none().px(10).py(4).gap(8).items_center().bg(t.raised).text_size(11).text_color(t.blocked)
         .child(tab.missing ? "This file was deleted on disk." : "This file changed on disk while you have unsaved edits.")

@@ -15,7 +15,7 @@ Herdr 內的 JetBrains 風格程式編輯器。2026-11-27 建立，Kay 自用。
 ```
 mods/aidea/
   mod.json     manifest：focusable、連結處理規則、命令面板項目
-  main.js      進入點，依 props().view 選擇畫面（編輯窗格、search、setup、confirm，另有 toggle 與 dock）
+  main.js      進入點，依 props().view 選擇畫面（編輯窗格、search、setup、confirm，另有 toggle、dock 與 git）
   editor.js    編輯窗格（EditorView）
   search.js    搜尋彈窗（SearchView）
   lib.js       共用函式：檔案清單、rg、CodeGraph、大綱解析、文字位置換算
@@ -28,6 +28,12 @@ mods/aidea/
   tree.js      專案樹右鍵選單的判斷（項目、名稱檢查、貼上目的、路徑改寫、刪除的判斷、位置、鎖），不匯入 Herdr 模組（測試在 tests/tree.test.mjs）
   fsops.js     檔案操作（建立、精確搬移、複製、丟進垃圾桶），完全沒有 import，exec 由呼叫的人傳入（測試在 tests/fsops.test.mjs，對暫存資料夾的真實檔案執行）
   treemenu.js  右鍵選單的畫面、各項目的動作、操作後的同步（見 1.7）
+  difftab.js   編輯窗格裡的 diff 分頁：開分頁、讀 diff、畫 diff、釋放捲動 handle（見 3 的「diff 分頁」與 12.11）
+  gitview.js   底部 git 面板（GitView）：畫面、每個 repo 的狀態、重新整理與輪詢（見 12）
+  gitactions.js git 面板的右鍵選單、新分支輸入列、訊息區與會改動 repo 的操作；把 Herdr 的 exec 包成執行函式（見 12）
+  gitscript.js git-script 命令：照 .git/aidea-script.json 走面板的點擊路徑，把畫面狀態寫進 .git/aidea-script.out.json（見 12.12）
+  git.js       git 面板的純邏輯：組參數、解析輸出、分支樹、diff 列、切換計畫、git-script 的步驟檢查與畫面狀態；完全沒有 import（測試在 tests/git.test.mjs 與 tests/gitscript.test.mjs）
+  gitflow.js   切換與 Smart Checkout 的流程（runPlan、smartCheckout、keepChanges、rollBack），只匯入 git.js（測試在 tests/gitflow.test.mjs，對暫存目錄的真 repo 執行）
   confirmview.js 刪除的確認彈窗（ConfirmView）：只顯示訊息與兩個按鈕，把回覆寫進 shared 狀態，不碰檔案（見 1.7 的「刪除」）
 
 mods/aidea-files/  mods/aidea-symbols/  mods/aidea-text/  mods/aidea-recent/
@@ -373,6 +379,23 @@ mod 無法得知自己的窗格 id，所以：
 
 已知弱點：背景建立但從未顯示過的分頁不會登記（mod 在第一次顯示時才 `init`）。
 
+### diff 分頁
+
+git 面板要看某個提交的某個檔案時，編輯器開一個 diff 分頁（`difftab.js` 的 `openDiffTab`）。分頁物件是 `{ path: null, state: null, diff, dirty: false, ... }`，`diff` 存 `root`、`hash`、`path`（repo 內的相對路徑）、`file`（工作目錄裡的絕對路徑）、讀到的列、`canOpen`，以及這個分頁自己的兩個捲動 handle（`VirtualListScrollHandle` 給縱向的虛擬清單、`ScrollHandle` 給橫向捲動），關分頁或工作區被丟掉時 `releaseDiff` 釋放。同一個 `hash` 加 `path` 只開一個。
+
+它沒有 `state`，所以編輯器裡以 `tab.state` 把關的地方都自然跳過它：存檔、尋找取代、跳到行、結構、補全、定義、引用、行操作、`tick` 的游標、`pollDisk`、點擊跳轉（編輯器元素根本不畫）、`here()`／`record()`（不進歷史）。另外明確排除的地方：
+
+- `persist`：只存沒有 `diff` 的分頁，`active` 換算成在檔案分頁裡的位置（作用中的是 diff 分頁時存 0）。
+- 分頁列：標題用 `diffTitle`；同名時的上一層資料夾取 `diff.file`。
+- 麵包屑列：diff 分頁不畫（標題列已經有完整路徑）。
+- `copyPath`：沒有 `path` 就不做事。
+- `treemenu.js`：搬移時跳過沒有 `path` 的分頁；刪除時以空字串代替，`removedBy` 對空字串一律是假，所以 diff 分頁不會被關掉也不會被標成已刪除（`tests/tree.test.mjs` 有一條測這個前提）。
+- 狀態列不顯示存檔狀態與語言；`open` 不會因為 diff 分頁而找錯分頁（比對的是 `path`）。
+
+`Open File` 直接呼叫 `view.open(diff.file)`，在同一個工作區開一般分頁；能不能按是讀 diff 時以 `test -f` 判斷一次的結果，不能按時用 tooltip 說明檔案不在工作目錄。
+
+`Open Repository Version` 用同一個 `openDiffTab`，帶 `mode: "file"`：分頁的 `tab.diff.mode` 是 `"diff"` 或 `"file"`，去重的鍵是雜湊、路徑、mode 三者。`file` 模式用 `git show <雜湊>:<路徑>`（`git.js` 的 `fileAtArgs`、`fileRows`），git 回報該提交裡沒有這個檔案（`absentAt`）時改讀 `<雜湊>^`，`diff.shown` 記下實際顯示的版本。判斷靠 git 的訊息文字，所以這裡的讀取也用 `env LC_ALL=C`。兩種模式共用同一個繪製函式，`file` 模式只畫新行號一欄、不畫 `+`/`-` 欄。增刪底色的透明度是 `TINT`（`55`）：內建 `changes` mod 用的 `18` 實測太淡。
+
 ### 窗格標題
 
 Herdr 的窗格標題取 `pane.name`，沒有名字時取 `pane.title`；mod 窗格的 `title` 是 mod 資料夾名稱。資料夾叫 `aidea`，所以編輯窗格一出現標題就是 `aidea`，編輯器不需要也不會替窗格命名（`pane.rename`）。要換顯示的名稱就得改資料夾名稱，連帶所有識別碼都要跟著改。
@@ -408,7 +431,7 @@ Herdr 會在第一次看到時把 `aidea` 加進個人 layout 的 `link_handlers
 
 要改的是本 repo 根目錄的 `keys.json`（只含編輯器的鍵），再用 `scripts/install.sh` 合併進 Herdr 的 `keys.json`。
 
-- `global`：`cmd-shift-e` → `pane.split { direction: "right", mod: "aidea" }`（在目前窗格右邊開編輯器，root 取該窗格 `cwd` 的 git toplevel）、`cmd-shift-o` → `mod.open:aidea-files`、`cmd-o` → `mod.open:aidea-symbols`、`cmd-shift-f` → `mod.open:aidea-text`、`cmd-e` → `mod.open:aidea-recent`、`cmd-alt-e` → `layout.toggle:aidea-panel`（顯示或隱藏停靠面板）。分頁列按鈕在 layout 沒有面板節點時不呼叫指令；按鍵沒有這層檢查，會照樣執行並由 Herdr 回報找不到節點。
+- `global`：`cmd-shift-e` → `pane.split { direction: "right", mod: "aidea" }`（在目前窗格右邊開編輯器，root 取該窗格 `cwd` 的 git toplevel）、`cmd-shift-o` → `mod.open:aidea-files`、`cmd-o` → `mod.open:aidea-symbols`、`cmd-shift-f` → `mod.open:aidea-text`、`cmd-e` → `mod.open:aidea-recent`、`cmd-alt-e` → `layout.toggle:aidea-panel`（顯示或隱藏停靠面板）、`cmd-alt-g` → `layout.toggle:aidea-git-panel`（顯示或隱藏底部 git 面板）。分頁列按鈕在 layout 沒有面板節點時不呼叫指令；按鍵沒有這層檢查，會照樣執行並由 Herdr 回報找不到節點。
 - `mod:aidea`：24 個鍵對應 `aidea.<指令>`，目的是蓋過全域的 `cmd-w`（關 Herdr 分頁）、`cmd-d`、`cmd-b`、`cmd-[`、`cmd-]`、`cmd-1`、`cmd-/`。
 
 安裝腳本不寫死區段名稱：repo 的 `keys.json` 裡除了 `global` 以外的每個區段都整段比對、整段寫入，安裝紀錄（`.install-state/<hash>/keys.json`）記下 `global` 與所有這些區段。紀錄裡有、repo 已經沒有的區段會從 Herdr 的 `keys.json` 移除（Herdr 那邊改過就回報 drift，結束碼 2）。
@@ -445,7 +468,7 @@ mod 資料夾也一樣跟著安裝紀錄走：`files.sha256` 裡出現過、repo
 | --- | --- | --- |
 | `rg` | 檔案清單、全文搜尋、無索引時找定義 | 檔案清單退回 `git ls-files`，全文搜尋無結果 |
 | `codegraph` 加專案內 `.codegraph/` | 符號搜尋、定義、呼叫者 | 退回 `rg` 文字比對，引用只剩全文結果 |
-| `git` | 找專案根目錄 | 用目錄本身當根 |
+| `git` | 找專案根目錄；git 面板的讀取與操作（見 12） | 用目錄本身當根；git 面板顯示 git 的錯誤訊息 |
 | `ls` | 專案樹 | 專案樹為空；已經讀過的資料夾在 `ls` 逾時或執行失敗時保留原本的清單（見 1.8） |
 | Herdr 的 `watchFolder` | 專案樹自動更新（見 1.8） | 監看不啟動，專案樹靠回到視窗與展開時的重讀更新 |
 | `perl`、`mkdir`、`cp`、`rm`、`rmdir`、`sh` | 右鍵選單的建立、搬移、複製（見 1.7） | 對應的選單動作回報失敗，其餘功能不受影響 |
@@ -504,3 +527,263 @@ herdr-app do pane.close '{"pane":"<測試窗格 id>"}'
 | 右鍵選單的尺寸 | `tree.js` 開頭的 `MENU_WIDTH`、`ITEM_HEIGHT`、`SEPARATOR_HEIGHT`、`MENU_PADDING` |
 | 專案樹更新的等待與上限 | `tree.js` 的 `REFRESH_DELAY`（500）與 `REFRESH_DELAY_MAX`（2000） |
 | 輪詢頻率 | `editor.js` `init` 的兩個 `cx.timer.every` |
+| git 面板的輪詢與分批載入的間隔 | `gitview.js` `init` 的兩個 `cx.timer.every`（3000 與 250） |
+| 提交清單每批的筆數、離尾端多近就載入 | `git.js` 的 `PAGE`（200）與 `NEAR_END`（50） |
+| diff 的行數與單行長度上限 | `git.js` 的 `DIFF_MAX_LINES`（1500）與 `DIFF_MAX_LINE_LENGTH`（4000） |
+| 會改動 repo 的指令的逾時 | `gitactions.js` 的 `OP_TIMEOUT`（60 秒）與 `FETCH_TIMEOUT`（120 秒） |
+| git 面板的右鍵選單項目與文字 | `gitactions.js` 的 `menuItems`；選單尺寸是同檔開頭的 `MENU_WIDTH`、`ITEM_HEIGHT`、`MENU_PADDING` |
+| git 面板的欄寬、列高 | `gitview.js` 的 `DEFAULT_COLS`（240、360）、`ROW`（22）與 `renderBody` 的 `size_range` |
+| 底部面板的初始高度與位置 | `setup.js` 的 `gitPanel()` 與 `belowWork()`；`RECIPE.md` 的節點要同步 |
+
+## 12. git 面板（2026-12-04 新增）
+
+底部 git 視窗：分支樹、提交清單、提交詳情與 diff；切分支、checkout 提交、新分支、fetch、Smart Checkout。行為見 `docs/spec.md` 的 GP 章。change 的設計在 `openspec/changes/git-log-panel/design.md`，這一節記的是實作與取捨。
+
+### 12.1 原則：以 JetBrains 為準
+
+行為、用詞、預設值能對齊 JetBrains 的 Git 視窗就對齊，之後幾批也適用；拿不準時先查 JetBrains 怎麼做，不自己發明。已經對齊的：切分支與建分支都從右鍵選單、選單用詞（`Checkout`、`New Branch from '<name>'…`、`Checkout Revision`）、新分支建立後切過去、fetch 固定帶 `--prune`、切遠端分支時把落後的同名本地分支更新到遠端的位置、分支樹分成 `HEAD`／`Local`／`Remote`、提交的檔案 diff 開在編輯區（原本試過整個詳情欄換成 diff，太窄）。
+
+刻意沒對齊的（design D0）：
+
+| JetBrains | 這裡 | 原因 |
+| --- | --- | --- |
+| 被未提交修改擋住時有 Smart Checkout、Force Checkout、Don't Checkout，在對話框 | 只有 Smart Checkout 與 Don't Checkout，顯示在面板的訊息區 | Force Checkout 會永久丟掉修改，與之後其他會丟東西的操作一起做；訊息區放得下 git 列出的完整檔案清單 |
+| Smart Checkout 是 stash、切換、unstash | `git switch --merge` 帶著修改切換，另留備份 | 結果相同；不必從使用者共用的 stash 清單移除東西（12.9） |
+| 還原修改時衝突，開合併對話框 | 列出衝突的檔案，提供 `Keep Changes` 與 `Roll Back`，衝突在編輯器裡改 | 沒有三欄式合併工具 |
+| 同名本地分支有自己的提交時問 Drop Local Commits 或 Rebase onto Remote | 只切過去並說明 | 這兩個動作留到之後 |
+| 新分支對話框有 Checkout branch 與 Overwrite existing branch | 一律建立後切過去，不覆蓋 | 輸入只有一列名稱 |
+| 分支樹有最愛、線圖、篩選 | 沒有 | 之後的批次 |
+
+### 12.2 檔案與角色
+
+- `git.js`：沒有任何 import。每個 `*Args()` 回傳 `git` 後面的參數陣列；`parseRefs`、`parseLog`、`parseShow`、`parseNumstat` 解析輸出；`buildTree`／`flattenTree` 把分支攤平成列；`diffRows`、`fileDiffRows`、`diffFailure`、`diffTitle`（diff 分頁用）、`formatDate`、`nextPage`；`checkoutPlan`、`detachPlan`、`newBranchPlan` 產生計畫；`blockedBy`、`indexOnly`、`headState` 是 Smart Checkout 的判斷；`treeRowText`、`commitLabels` 是分支樹與提交清單每列顯示的文字（畫面與 git-script 共用）；`parseScript`、`pickLabel`、`pickCommit`、`scriptSnapshot` 是 git-script 的部分（12.12）。
+- `gitflow.js`：只匯入 `git.js`。四個流程 `runPlan`、`smartCheckout`、`keepChanges`、`rollBack`，執行 git 的函式由呼叫者傳入。design D1 原本把它們寫在 `git.js`，實作時拆出來，讓 `git.js` 維持「沒有任何 import」。
+- `gitactions.js`：右鍵選單（`menuItems`、`renderGitMenu`）、新分支輸入列、訊息區（`renderNotice`）、`checkout`／`smart`／`keep`／`roll`／`fetchAll` 這些把流程的結果翻成訊息的函式，以及把 `exec` 包成執行函式的 `gitRunner`。匯入 Herdr，不能單元測。
+- `gitview.js`：`GitView`，畫面、每個 repo 的狀態、重新整理、輪詢、分批載入；點檔案時用 `lib.js` 的 `openDiff` 請編輯器開 diff 分頁，自己不畫 diff。匯入 `lib.js`（`gitRoot`、`openDiff`、`basename`）與 `dock.js`（`panelState`、`nextContext`、`touch`、`pickEviction`）。
+- `main.js`：`p.role === "git"` 時用 `GitView`。`mod.json` 的 `palette` 多一條 `aidea: Toggle Git Panel`，根目錄 `keys.json` 的 `global` 多 `cmd-alt-g`。
+- `setup.js`：多一個節點 `gitPanel()` 與 `belowWork()` 找位置；`planSetup` 的 `added`、`missing` 各多 `git` 欄位（見 1.6）。
+
+### 12.3 讀取指令
+
+讀取都加 `--no-optional-locks`（不跟使用者在終端機裡的 git 搶鎖），`timeout` 10 秒，用 `gitview.js` 的 `read()` 執行：失敗或逾時回 `{ code: -1, … }`，不丟例外。
+
+| 用途 | 指令（`git.js` 的函式） |
+| --- | --- |
+| 分支與標籤 | `for-each-ref --format=<refname, objectname, *objectname, upstream:short, upstream:track, HEAD> refs/heads refs/remotes refs/tags`（`refsArgs`） |
+| 遠端名稱 | `remote`（`remotesArgs`） |
+| 目前位置 | `symbolic-ref -q --short HEAD` 與 `rev-parse -q --verify HEAD`（`headArgs`，兩個指令一組，`headState` 判斷三種狀態：分支、分離 HEAD、`unborn`） |
+| 提交清單 | `log --format=%H%x00%P%x00%an%x00%at%x00%s%x1e -n 200 --skip=<n> <ref> --`（`logArgs`；`<ref>` 是完整的 ref 名稱、`HEAD` 或雜湊） |
+| 提交詳情 | `show -s --format=… <hash>`（`showArgs`） |
+| 提交改的檔案 | `show --format= --numstat -z --no-renames --diff-merges=first-parent <hash>`（`filesArgs`） |
+| 某個檔案的 diff | `show --format= --no-ext-diff --no-textconv --no-color --diff-merges=first-parent <hash> -- <path>`（`fileDiffArgs`） |
+| 本地比遠端多幾個提交 | `rev-list --count <遠端>..<本地>`（`aheadArgs`，只有切同名遠端分支、兩邊雜湊不同時才問） |
+
+- 欄位用 NUL、紀錄用 `%x1e` 分隔，訊息裡的任何字元都不會破壞解析。`%P`（父提交）畫面上還用不到，先存著給之後的線圖。
+- 附註標籤的 `objectname` 是 tag 物件自己的雜湊，所以多取 `*objectname`，有值就用它。
+- `--diff-merges=first-parent` 需要 git 2.31 以上（本機 2.50.1）；舊版會在詳情欄與 diff 分頁顯示 git 的錯誤。
+- ref 的寫法：`git switch` 後面的分支名稱用短名稱（它拒絕完整的 `refs/heads/…`）；其餘位置一律完整的 ref 名稱或雜湊，分支與標籤同名時才沒有歧義。
+- 切遠端分支而本地沒有同名分支時用 `switch -c <名稱> --track refs/remotes/<遠端>/<名稱>`，不用 `switch --track <遠端>/<名稱>`：遠端名稱含 `/` 時 git 只去掉第一個 `/` 之前的部分，會建出名稱錯誤的分支。
+
+### 12.4 重新整理與輪詢
+
+- `GitView.init()` 開頭 `if (checking()) return;`：`herdr-app check` 會真的執行 `init()`。
+- 兩個計時器：250ms 的 `tick`（跟隨專案、分批載入、從隱藏回到顯示時重新整理）與 3 秒的 `poll`。畫面隱藏時計時器仍然在跑，所以每個計時器的開頭都先看面板是不是顯示中。`shown()` 是 `panelState(layout(), "aidea-git-panel") === "shown"`；`visible()` 另外要求 `window().active !== false`。`tick` 只看 `shown()`：視窗在背景時打開面板（例如從命令列切換）也要載入一次，否則會停在空白。`poll` 與 `finish()` 之後的重新整理看 `visible()`，視窗在背景時不重複執行 git。視窗回到前景時 `tick` 看到 `resumed` 會重新整理一次。
+- 所在專案：`follow()` 用 `dock.js` 的 `nextContext` 決定情境，再用 `L.gitRoot` 找 repo；規則與右側面板相同（見 1.5）。`gitRoot` 回傳 `null` 顯示 `Not a git repository`。
+- 重新整理（`refresh`）：同時讀 refs、remotes、symbolic-ref、rev-parse，每次帶遞增的 `repo.seq`，結果回來時序號已經不同就丟掉。觸發的時機：面板從隱藏變顯示、視窗回到前景、換專案、自己的操作結束（`finish()`，不帶 `force`：提交清單只在位置變了時重載，Fetch 或切換失敗之後捲動位置不跳；只在 `visible()` 時重新整理，隱藏或視窗在背景時不執行 git，等下一次從隱藏變顯示或視窗回到前景時 `tick` 的 `resumed` 那次重新整理）、`⟳` 按鈕。
+- 輪詢（`poll`）：顯示中、有載入過（或上一次讀取失敗、`repo.error` 有值）、沒有操作在跑、上一次輪詢已經回來時，讀 `for-each-ref` 與 `rev-parse HEAD`；讀完再看一次 `visible()`（讀取期間面板可能被隱藏），與 `repo.fingerprint` 不同或 `repo.error` 有值才呼叫 `refresh`。第一次讀 refs 就失敗時 `loaded` 一直是假，靠這條才會重試。在終端機裡切分支、提交之後面板靠它跟上。它只讀 ref、不走歷史；大 repo 的耗時還沒量過（design Risks：超過 200 毫秒就拉長間隔）。
+- 提交清單只在顯示的對象或對象的位置變了時重載（`syncLog`）；`⟳` 用 `force`。
+- 目前位置有三種：分支、分離 HEAD、`unborn`（剛 `git init`）。`unborn` 時不執行 `git log`，清單顯示 `No commits yet`。
+
+### 12.5 狀態與保存
+
+- 每個 repo 一份狀態（`newRepo()`）：選取的分支、收合的資料夾、搜尋字、refs 與樹、已載入的提交、選取的提交與詳情、選取的檔案（`repo.file`，只用來標出那一列）、訊息區、`smart`（等著 `Keep Changes`／`Roll Back` 的結果）、兩個捲動 handle。捲動 handle（`VirtualListScrollHandle`）沒有「設定位置」的方法，不能共用一個再設回去，所以每個 repo 各持有一個。
+- 最多保留 8 個 repo（`dock.js` 的 `touch`、`pickEviction`），超過時丟掉最久沒用的並呼叫兩個 handle 的 `release()`；有操作在跑或有 `smart` 在等的 repo 不丟。被丟掉的 repo 若還有非同步的結果回來，用 `repo.released` 擋掉，避免碰已經釋放的 handle。
+- 記憶體：上面全部。`localStorage`（Herdr 重開後還在）：`aidea.git.cols`（左右兩欄的寬度，`[左, 右]`）、`aidea.git:<根目錄>`（`{ selected, collapsed }`）。選取的提交、選取的檔案、捲動位置不存。
+- 欄寬：`h_resizable("aidea-git-cols")` 的 `on_resize` 回報三個數字，只存第一個與第三個，中間欄一律填滿。縮放比例不是 1 時回報的單位沒有確認過。
+- 選取的分支已經不存在時（`refresh` 裡檢查）退回 `HEAD` 並存回去。
+
+### 12.6 分批載入
+
+虛擬清單沒有捲動事件，列產生函式在排版階段執行、不能要求重畫。所以 `renderLog` 的列產生函式只把這次畫到的範圍寫進 `repo.lastVisibleEnd`（一個普通欄位），由 250ms 的 `tick` 呼叫 `pageCheck`，拿 `{ loaded, visibleEnd, done, loading }` 問 `G.nextPage`：還沒到底、沒有在載入、而且 `visibleEnd >= loaded - 50` 才載入下一批（`--skip=<已載入的筆數>`）。回來的筆數少於 200 就是到底。換對象時 `lastVisibleEnd` 歸零並捲回最上面。
+
+### 12.7 執行函式的約定（`gitview.js`／`gitactions.js` 與 `gitflow.js` 之間）
+
+`gitflow.js` 不知道 Herdr，它收一個 `run`：
+
+```
+run(args, opts?) => Promise<{ code, stdout, stderr }>
+```
+
+- `args` 是 `git` 後面的參數陣列。
+- 永遠 resolve，不丟例外：啟動不了或逾時回 `{ code: -1, stdout: "", stderr: <說明> }`。
+- 會改動 repo 的指令由呼叫端加上 `LC_ALL=C`：`gitactions.js` 的 `gitRunner(root, { env, timeout })` 把它包成 `exec("env", ["LC_ALL=C", ...env, "git", ...args], { cwd: root, timeout })`，`timeout` 預設 60 秒，fetch 傳 120 秒並多帶 `GIT_TERMINAL_PROMPT=0`。固定成英文是因為 `blockedBy` 要從訊息文字判斷失敗的原因；git 改了訊息文字時最壞的結果是不出現 `Smart Checkout`，退回只顯示訊息。測試（`tests/gitflow.test.mjs`）用 `child_process` 的 `env` 做同樣的事。
+- 流程的回傳值是純資料（`outcome`、`head`、`failed: { command, result }`、`backup: { ref, hash, kept }`、`conflicts`、`indexOnly`、`storedAs`…），畫面層（`gitactions.js` 的 `smart`、`keep`、`roll`）再把它翻成訊息。畫面層不重新判斷 git 的狀態。
+- 同一時間只跑一個會改動 repo 的操作：`view.busy` 是鎖；`repo.smart` 不是 `null`（等衝突的選擇）時也算鎖（`blocked()`），選單、`Fetch`、新分支的送出都擋掉。這比 design 寫的更嚴，原因是衝突的訊息必須留到 `Keep Changes` 或 `Roll Back` 為止。
+
+### 12.8 切換計畫
+
+`checkoutPlan(target, { refs, remotes, ahead })` 回傳 `{ steps, note }` 或 `{ disabled: true }`；`steps` 是 git 參數陣列的陣列：
+
+- 本地分支：`[["switch", name]]`；目前分支 `disabled`。
+- 遠端分支而本地沒有同名分支：`[["switch", "-c", name, "--track", <完整 ref>]]`。
+- 遠端分支而本地有：兩邊雜湊相同 → `[["switch", name]]`；不同就需要 `ahead`（回傳 `{ needsAhead }` 請畫面先問 `rev-list --count`）：0 → `switch` 加 `merge --ff-only <完整 ref>`；大於 0 → 只 `switch`，`note` 寫幾個提交。
+- 提交：`[["switch", "--detach", hash]]`；新分支：`[["switch", "-c", name, start]]`，空白名稱 `disabled`。
+
+`runPlan` 依序執行，第一個失敗就停，回傳 `failedAt`、`switched`（第一步之後的失敗代表已經切過去了）與結束時重讀的位置。畫面層依 `failedAt === 0` 且 `blockedBy(stderr) === "tracked"` 決定是否提供 `Smart Checkout`；`blockedBy` 先判斷未追蹤（`untracked working tree files would be overwritten by checkout`），再判斷已追蹤（`Your local changes to the following files would be overwritten by checkout`），因為 git 兩種都有時兩段訊息都印。
+
+### 12.9 Smart Checkout
+
+**為什麼是 `git switch --merge` 加備份 ref，不是 stash／pop。** 前兩版設計是「stash、切換、還原、移除 stash」。審查指出同一類問題：stash 清單是使用者與其他程式共用的，而 git 只能用位置移除 stash，「找位置」與「移除」之間清單一變就會移除到別筆，事後補救也有補不回來的情況。只要還要從共用的清單移除東西，這個問題就消不掉。所以不碰清單：
+
+- `git switch --merge` 對目前分支、工作目錄、目標分支做三方合併，一個指令完成。
+- 備份用 `git stash create`：只產生提交物件，不改工作目錄、索引，也不進 stash 清單；再用 `refs/aidea/smart-checkout/<代號>` 指著它（這個命名空間沒有別人會動）。
+- 移除備份用 `git update-ref -d <ref> <雜湊>`：只有 ref 仍然指著那個雜湊時才刪，以內容為準，不是以位置為準。
+
+**步驟（`smartCheckout`）**，全程佔用 `view.busy`：
+
+1. 記下出發點（`probeHead`）：分支名稱可以是空的（分離 HEAD），HEAD 的雜湊一定要有，沒有就 `aborted`。
+2. `git stash create "aidea: Smart Checkout from <出發點> to <目標>"`：**先看結束碼再看輸出**（repo 原本就有未解的衝突時，它以結束碼 1 失敗但 stdout 仍有文字）；輸出是空的是 `nothing-to-carry`。
+3. `git update-ref refs/aidea/smart-checkout/<代號> <雜湊>`，失敗就 `aborted`，repo 沒有變動。
+4. `git diff --cached --quiet`：0 沒有已暫存的修改，1 有，其他數字是 git 本身出錯（走失敗處理）。有已暫存的修改時，先用 `diff --cached --name-only -z` 與 `diff --name-only -z` 算 `indexOnly`（見下），再 `git reset -q`（`git switch --merge` 遇到已暫存的修改會拒絕）。
+5. 計畫的第一個指令在 `switch` 後面加 `--merge --no-overwrite-ignore`。失敗（結束碼不是 0）→ `not-switched`，見下面「步驟 5 失敗」。`--no-overwrite-ignore` 的原因：步驟 4 的 `reset -q` 會把已暫存的新檔案變成未追蹤；那個檔案若符合 `.gitignore`（用 `git add -f` 加入的），git 預設直接覆蓋被忽略的檔案而不拒絕，它的已暫存版本與工作目錄相同，`indexOnly` 是空的，備份會被移除，檔案就沒了。加了之後 git 拒絕（結束碼 128，檔案不動）。
+6. `git diff --name-only --diff-filter=U -z` 看有沒有衝突：`switch --merge` 有衝突時結束碼仍是 0，所以一定要做這一步；用 `-z` 而不是解析輸出，因為衝突訊息的格式依種類不同，非 ASCII 的檔名在一般輸出裡會被跳脫。有衝突 → `conflicts`，不做第 7 步（索引有未合併的檔案時 `merge --ff-only` 一定失敗）。這個列出衝突的指令本身失敗時也走 `conflicts`：`conflicts` 是空的、`failed` 是那個指令與結果、備份保留；訊息區顯示 `Could not list the conflicting files:` 與指令的輸出，照樣提供 `Keep Changes` 與 `Roll Back`。
+7. 執行計畫剩下的指令（目前只有 `merge --ff-only`）。失敗 → `switched-update-failed`，修改已經在第 5 步帶到新分支。
+8. 處理備份：沒有 `indexOnly` 就移除 ref；有就用 `keepChanges` 另存進 stash 清單（`git stash store -m "aidea: before Smart Checkout to <目標>" <雜湊>`）再移除 ref。結果是 `done`（或第 7 步失敗時的 `switched-update-failed`）。
+
+任何一步失敗都不重試。
+
+**各種結局**（`outcome`）：
+
+| outcome | 狀態 | 備份 |
+| --- | --- | --- |
+| `done` | 在目標，修改都在工作目錄 | 移除；有 `indexOnly` 時改存進 stash 清單，訊息寫存在哪一筆 |
+| `switched-update-failed` | 在目標，修改已帶過來，快轉失敗 | 同 `done` |
+| `conflicts` | 在目標，衝突的檔案有標記 | 保留，等 `Keep Changes` 或 `Roll Back` |
+| `not-switched` | 步驟 5 失敗，HEAD 沒有離開出發點；工作目錄不一定沒變 | 依 `state` 分，見下面「步驟 5 失敗」；只有 `unchanged` 移除備份 |
+| `nothing-to-carry` | 沒有東西可帶 | 沒有備份 |
+| `aborted` | 步驟 1–4 失敗 | 能還原的還原，備份移除；失敗了就保留並寫出 ref |
+
+**`indexOnly`（只存在索引裡的內容）。** 同一個檔案可以有 HEAD、已暫存、工作目錄三個版本。已暫存的版本若與工作目錄不同（`git add` 之後又改了，或 `git add` 新檔案之後把它刪掉），那個版本只存在索引裡；取消暫存會把它清掉，`git switch --merge` 帶走的是工作目錄的版本，這時再移除備份就沒有任何地方留著它了。`indexOnly(cachedNames, worktreeNames)` 回傳同時出現在「有已暫存修改的檔案」與「索引與工作目錄不同的檔案」兩個清單裡的路徑；有的時候，所有原本會移除備份的成功結局都改成另存進 stash 清單。「步驟 5 失敗」不受影響：那條路用 `read-tree` 把索引原樣還原，確認與備份相同才移除備份。不選擇「遇到這種情況就拒絕」：這是 `git add -p` 之後很常見的狀態。
+
+**步驟 5 失敗**（`not-switched` 的 `state`）。`git switch --merge` 不是只在動手之前拒絕：它先把工作目錄改成目標的內容，再把修改合併回去，最後才移動 HEAD。在這段期間結束（逾時被終止、git 當掉、磁碟滿）時 HEAD 沒動，工作目錄卻已經是目標的內容，本地的修改只剩備份裡有。所以 HEAD 沒動不能當成「什麼都沒變」：
+
+| `state` | 什麼時候 | 處理 |
+| --- | --- | --- |
+| `interrupted` | 步驟 5 的結果是 `code === -1`（啟動不了、逾時、被終止） | 什麼都不還原、不比對，保留備份 |
+| `unverified` | 重讀的位置與出發點不同（`headMoved`，別人動了 HEAD）；或 `read-tree` 還原索引失敗（`restoreFailed`）；或比對本身失敗（`checkFailed`） | 保留備份 |
+| `changed` | git 回報失敗，還原索引之後比對發現與備份不同 | 保留備份 |
+| `unchanged` | git 回報失敗，還原索引之後比對相同 | 移除備份；移除失敗時保留並設 `cleanupFailed` |
+
+比對（`sameAsBackup`）：用 `git stash create` 對目前的狀態另做一份快照，比較它與備份的工作目錄樹（`^{tree}`）與索引樹（`^2^{tree}`），兩者都相同才算相同；快照是空的（沒有任何修改了）算不同。快照與備份用同一個方法產生，相同表示工作目錄與索引擁有備份裡的一切。不用 `git diff --quiet <雜湊> --`：`git stash create` 會把「`git add` 之後又從工作目錄刪掉的新檔案」以已暫存的內容留在備份的工作目錄樹裡，這時 repo 明明與之前相同，`git diff` 卻回報不同（2.50.1 實測）。訊息區只有 `unchanged` 說「as before」；其餘都寫出備份的 ref、雜湊與 `git stash apply <雜湊>`。
+
+**`Keep Changes`**（`keepChanges`）：`git stash store` 放進清單（只新增一筆）、用雜湊在 `git stash list --format=%H` 裡找出它是第幾筆（別的程式可能在這之間又 push 了一筆，所以不假設是 `stash@{0}`）、再移除 ref。`stash store` 失敗時保留 ref。
+
+**`Roll Back`**（`rollBack`）：四個指令依序、全部成功才移除備份：`reset --hard`、`switch <出發的分支>`（分離 HEAD 用 `switch --detach <出發的雜湊>`）、`restore --source=<備份> --worktree -- .`、`read-tree <備份>^2`（備份提交的第二個父提交就是當時的索引）。任何一個失敗就停下，保留備份，訊息寫出 `Roll Back stopped at step n of 4` 與 ref。Smart Checkout 建立的分支（計畫第一個指令有 `-c`）不刪，成功的訊息寫出它的名稱（`createdBranch`）。
+
+### 12.10 備份 ref 與取回
+
+備份 ref 的命名空間是 `refs/aidea/smart-checkout/<代號>`（代號是時間加隨機字串，每次操作不同），指向一個 `git stash create` 產生的提交（第一個父提交是當時的 HEAD，第二個是當時的索引）。正常流程結束時會移除；Herdr 在中途被關掉、或清理失敗時會留下，不影響 repo 的運作，只是多一個 ref。訊息區在保留備份時會寫出 ref 名稱與雜湊。
+
+列出與取回：
+
+```sh
+git for-each-ref refs/aidea                      # 列出所有留下來的備份
+git stash apply <雜湊>                           # 把修改套回工作目錄
+git update-ref -d refs/aidea/smart-checkout/<代號>   # 確定不需要之後移除
+```
+
+操作途中丟出例外、又沒有在等 `Keep Changes`／`Roll Back` 時，訊息區多一行 `If Smart Checkout made a backup, git for-each-ref refs/aidea/smart-checkout lists it.`，因為這時不知道備份有沒有留下。
+
+`git stash apply <雜湊>` 可以直接用提交的雜湊，不需要它在 stash 清單裡。備份裡已暫存的狀態在第二個父提交（`<雜湊>^2`），`apply` 預設不還原索引；要連已暫存的狀態一起還原加 `--index`。
+
+### 12.11 其他
+
+- `Add to This Layout`：見 1.6；底部 git 面板放在「從顯示目前分頁的區塊往上找到的第一個 `column` 裡、包含該區塊的那個子節點」的正下方，右側面板先放、git 面板後放並重新找定位點（右側面板可能把工作區包進了新的 `row`）。
+- 右鍵選單：分支樹與提交清單的 `on_item_secondary_click` 只記下 `view.menuTarget`，根元素的 `on_mouse_down("right")` 才開選單（`openGitMenu`），因為列裡面的元素不能各自有 `on_click`／右鍵處理。選單自己畫，做法同 `treemenu.js`，位置換算用 `tree.js` 的 `menuPosition`。
+- diff 開在編輯器的分頁裡（`difftab.js`），不在 git 面板。面板點檔案時呼叫 `L.openDiff(root, { hash, path, binary })`，寫 shared `aidea.diff`（`{ root, hash, path, binary, n, at, target }`）；它與 `openFile` 共用 `lib.js` 的 `request`，所以接手的編輯器、`layout.show`／`tab.select`／`tab.new` 的規則都相同。編輯器在 `render` 裡用同一個 `requestFor` 判斷，另用 `this.seenDiff` 記住處理過的 `n`（與開檔的 `this.seen` 分開，兩種要求不會互相吃掉）。
+- diff 的畫法照 Herdr 內建 `changes` mod：`diffRows` 逐行轉成列（`@@`、`+`、`-` 各一種樣式，舊行號 `old` 與新行號 `new` 分開），用虛擬清單畫；mod 之間不能互相匯入，所以寫在 `git.js`。`diffRows` 對沒有 `@@` 的輸入回 `Binary file changed`，但 `fileDiffRows` 在呼叫它之前先擋掉沒有 `@@` 的輸出：檔案清單標了 `binary`（numstat 的 `-`）才顯示 `Binary file changed`，其他（空檔案、只改權限）顯示 `No text diff`。`exec` 被拒絕時由 `diffFailure` 判斷：訊息提到 `too large`、`exceed` 或 `MiB` 才當成超過 8 MiB 的上限（這個訊息的實際內容沒有確認過），其他照原文顯示。
+- 沒有做的（design Non-Goals）：線圖、篩選、cherry-pick、merge、revert、reset、squash、pull、push、暫存與提交、stash 管理、刪除或改名分支、Force Checkout、鍵盤上下鍵選取、遠端機器。
+- 已驗證與未驗證：`git.js` 與 `gitflow.js` 有單元與流程測試；畫面都還沒有在實機上看過。右鍵選單與點擊無法用指令送出，原本要靠 Kay 手動操作（清單在 change 的 tasks.md 7.4）；現在可以用 `git-script`（12.12）走同樣的點擊路徑。
+
+### 12.12 `git-script`：從腳本檔操作面板
+
+`herdr-app do aidea.git-script` 送一個沒有參數的命令給每個顯示中的 aidea。編輯器不認得它（`command()` 的 `switch` 走到 `default`），git 面板（`GitView` 的 `nextCommand()` 迴圈）收到後，在面板顯示中而且有目前 repo 時執行一次。這個迴圈只認 `git-script` 與 `"focus"`（取焦點），其他命令（編輯器的也會送到這裡）一律不理。`herdr-app check` 時 `init()` 提早結束，迴圈不會啟動。
+
+檔案（都在面板目前 repo 的根目錄底下）：
+
+- 輸入 `<repo>/.git/aidea-script.json`，用 Herdr 的 `readTextFile` 讀。
+- 輸出 `<repo>/.git/aidea-script.out.json`，用 `writeTextFile` 寫：先讀目前內容當 `expected`（沒有檔案時是 `null`，建立新檔）。寫入失敗（例如輸出超過 `readTextFile` 的 1 MiB 上限而讀不回來）時狀態列說明原因，刪掉輸出檔再跑一次即可。
+- linked worktree 的 `.git` 是檔案，讀不到腳本，狀態列顯示 `git-script: no .git/aidea-script.json (…)`。
+
+輸入的形狀是 `{ "steps": [ … ] }`。每一步只能有下表其中一種（`menu` 另帶 `item`），多出不認得的鍵就整份不執行：
+
+| 步驟 | 等於 | 失敗的情況 |
+| --- | --- | --- |
+| `{ "select": "refs/heads/main" }`、`{ "select": "HEAD" }` | 點分支樹那一列（`clickTree`） | 那一列不在目前看得到的樹上（被收合、被搜尋濾掉；搜尋時沒有 `HEAD` 列） |
+| `{ "commit": "abc1234" }` | 點提交清單那一列（`clickCommit`）；以開頭比對已載入的提交，4 到 40 個十六進位字元，不分大小寫 | 沒有相符或不只一個相符 |
+| `{ "file": "src/a.js" }` | 點提交詳情裡那個檔案（`clickFile`），會請編輯器開 diff 分頁 | 沒有選提交，或那個提交沒有這個檔案 |
+| `{ "menu": "branch", "item": "Checkout" }`、`{ "menu": "commit", "item": "Checkout Revision" }` | 在目前選取的分支（必須是樹上看得到的列）或提交上按右鍵、選那一項（`menuItems` 與 `chooseMenuItem`） | 沒有選取、選取的是 `HEAD` 列、項目不存在或不能按 |
+| `{ "name": "feature/x" }`、`{ "name": null }` | 在新分支輸入列填名稱按 Enter（`submitBranchName`）；`null` 是按 Esc（`closeBranchBar`） | 輸入列沒開；送出後輸入列還在（名稱是空的，或有操作擋住） |
+| `{ "button": "Smart Checkout" }` | 按訊息區的按鈕（`noticeButtons`：`Smart Checkout`、`Don't Checkout`、`Keep Changes`、`Roll Back`、關閉的 `✕`，也可寫 `Close`），或標題列的 `Fetch`、`⟳`（也可寫 `Refresh`） | 按鈕不存在或不能按 |
+| `{ "search": "fea" }` | 在分支搜尋框輸入（空字串是清掉） | 不會失敗 |
+
+`item` 與 `button` 的比對：文字完全相同的優先，否則看開頭，只能有一個相符（`New Branch` 對到 `New Branch from 'main'…`；分支選單的 `Checkout` 對到 `Checkout`，提交選單的 `Checkout` 對到 `Checkout Revision`）。訊息區的按鈕先找，再找標題列的。
+
+每一步都呼叫點擊時呼叫的同一個函式，`gitscript.js` 自己不執行 git、不讀寫 `.git/aidea-script*.json` 以外的檔案，所以只做得到選單與按鈕本來就做得到的事。原本寫在畫面裡的點擊處理改成具名函式，畫面與腳本共用：`gitview.js` 的 `clickCommit`、`clickFile`、`searchChanged`、`treeRows`、`headerButtons`、`headerText`、`statusText`，`gitactions.js` 的 `chooseMenuItem`、`noticeButtons`、`closeNotice`。
+
+等待：每一步之後每 100ms 看一次，連續兩次看到「沒有操作在執行（`view.busy`）、最後一次 `refresh` 已讀完（`repo.refreshed === repo.seq`）、提交清單不在載入、提交詳情不在載入」才算完成。要連續兩次是因為很多點擊的工作在 `cx.spawn` 裡下一刻才開始，剛點完那一下看起來是閒著的。超過 30 秒記成逾時（算失敗）。開始前也照同樣的條件等一次；開始時有操作在執行就不跑，狀態列說明。一個腳本在跑的時候再收到 `git-script`（按鍵可能送兩次）不理會。
+
+輸出的形狀：
+
+```json
+{
+  "script": ".git/aidea-script.json",
+  "ok": false,
+  "before": { "…": "同 snapshot" },
+  "steps": [
+    { "step": { "select": "refs/heads/feature/x" }, "ok": true, "snapshot": { "…": "…" } },
+    { "step": { "menu": "branch", "item": "Checkout" }, "ok": false, "error": "\"Checkout\" is disabled", "snapshot": { "…": "…" } },
+    { "step": { "button": "Fetch" }, "ok": false, "skipped": true }
+  ]
+}
+```
+
+失敗的那一步之後的步驟都記成 `skipped`，不執行。`snapshot` 從 `render()` 畫的同一份狀態取（同樣的 `flattenTree`、`treeRowText`、`commitLabels`、標題與狀態列的文字）：
+
+```json
+{
+  "visible": true,
+  "head": { "kind": "branch", "branch": "main", "hash": "…40 碼…" },
+  "selected": "refs/heads/feature/x",
+  "commit": "…40 碼…",
+  "file": null,
+  "header": "main",
+  "status": "Checked out feature/x",
+  "error": null,
+  "notice": { "level": "error", "title": "Checkout blocked by local changes. On main.", "lines": ["$ git switch feature/x", "…"], "buttons": ["Smart Checkout", "Don't Checkout", "✕"] },
+  "bar": null,
+  "busy": null,
+  "tree": [{ "label": "HEAD", "current": false }, { "label": "Local", "current": false }, { "label": "main", "current": true }],
+  "commits": [{ "subject": "…", "labels": ["main", "origin/main"], "hash": "…40 碼…" }]
+}
+```
+
+`selected` 是 `null` 表示選的是 `HEAD` 列；`bar` 開著時是 `{ "from": "'main'" }`；`busy` 是執行中的操作的說明；`error` 是讀 ref 或提交清單的錯誤；`commits` 只取前 20 筆；`notice.level` 是 `info`、`error` 或 `conflict`。結束時狀態列顯示 `git-script: <通過數> of <步數> steps ok, wrote .git/aidea-script.out.json`。
+
+`visible` 是 `false` 表示 Herdr 視窗在背景：操作結束時面板只在前景才重新整理（GP-08），所以之後的 `head`、`tree`、`commits` 可能還是舊的。從別的程式送命令時先讓 Herdr 在前景，或在操作後加一步 `{ "button": "Refresh" }`。
+
+實機檢查的用法（在丟棄式的 repo 上）：
+
+```sh
+cat > /path/to/scratch-repo/.git/aidea-script.json <<'JSON'
+{ "steps": [
+  { "select": "refs/heads/feature" },
+  { "menu": "branch", "item": "Checkout" },
+  { "button": "Smart Checkout" }
+] }
+JSON
+herdr-app do aidea.git-script      # 面板要顯示中，而且焦點終端機在這個 repo
+cat /path/to/scratch-repo/.git/aidea-script.out.json
+```
+
+命令是非同步的：`herdr-app do` 送出就返回，輸出檔在全部步驟結束後才寫，要等狀態列出現 `git-script:` 或輸出檔更新。

@@ -57,6 +57,14 @@
         "name": "aidea-setup"
       },
       "words": "install setup button panel dock layout"
+    },
+    {
+      "title": "aidea: Toggle Git Panel",
+      "command": "layout.toggle",
+      "args": {
+        "id": "aidea-git-panel"
+      },
+      "words": "git branch log history commits checkout"
     }
   ]
 }

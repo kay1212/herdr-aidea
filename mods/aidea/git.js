@@ -1,0 +1,446 @@
+// Git argument builders, output parsers, the branch tree and checkout plans for the git panel.
+// Free of Herdr imports so it runs under `node --test`. Every builder returns the array that goes after `git`.
+
+export const PAGE = 200;
+const NEAR_END = 50;
+export const DIFF_MAX_LINES = 1500;
+export const DIFF_MAX_LINE_LENGTH = 4000;
+export const FILE_MAX_LINES = 20000;
+
+// Read commands must not take the index lock: the user may be running git in a terminal at the same time.
+const READ = ["--no-optional-locks"];
+const REFS_FORMAT = "%(refname)%00%(objectname)%00%(*objectname)%00%(upstream:short)%00%(upstream:track)%00%(HEAD)";
+const LOG_FORMAT = "%H%x00%P%x00%an%x00%at%x00%s%x1e";
+const SHOW_FORMAT = "%H%x00%P%x00%an%x00%ae%x00%at%x00%B";
+const FIRST_PARENT = "--diff-merges=first-parent";
+
+export const refsArgs = () => [...READ, "for-each-ref", `--format=${REFS_FORMAT}`, "refs/heads", "refs/remotes", "refs/tags"];
+export const remotesArgs = () => [...READ, "remote"];
+export const headArgs = () => [
+  [...READ, "symbolic-ref", "-q", "--short", "HEAD"],
+  [...READ, "rev-parse", "-q", "--verify", "HEAD"],
+];
+export const logArgs = (ref, skip) => [...READ, "log", `--format=${LOG_FORMAT}`, "-n", String(PAGE), `--skip=${skip}`, ref, "--"];
+export const showArgs = (hash) => [...READ, "show", "-s", `--format=${SHOW_FORMAT}`, hash];
+export const filesArgs = (hash) => [...READ, "show", "--format=", "--numstat", "-z", "--no-renames", FIRST_PARENT, hash];
+export const fileDiffArgs = (hash, path) => [...READ, "show", "--format=", "--no-ext-diff", "--no-textconv", "--no-color", FIRST_PARENT, hash, "--", path];
+export const aheadArgs = (remoteRef, localRef) => [...READ, "rev-list", "--count", `${remoteRef}..${localRef}`];
+export const fetchArgs = () => ["fetch", "--all", "--prune"];
+
+const PREFIX = { local: "refs/heads/", remote: "refs/remotes/", tag: "refs/tags/" };
+
+function trackCounts(track) {
+  return {
+    ahead: Number(/ahead (\d+)/.exec(track)?.[1] ?? 0),
+    behind: Number(/behind (\d+)/.exec(track)?.[1] ?? 0),
+    gone: track.includes("gone"),
+  };
+}
+
+export function parseRefs(stdout) {
+  const refs = [];
+  for (const line of stdout.split("\n")) {
+    if (!line) continue;
+    const [name, object, deref, upstream, track, head] = line.split("\0");
+    const kind = Object.keys(PREFIX).find((k) => name.startsWith(PREFIX[k]));
+    if (!kind) continue;
+    if (kind === "remote" && name.endsWith("/HEAD")) continue;
+    refs.push({
+      kind,
+      name,
+      short: name.slice(PREFIX[kind].length),
+      // An annotated tag's own object id is the tag object, not the commit it points at.
+      hash: deref || object,
+      upstream: upstream ?? "",
+      ...trackCounts(track ?? ""),
+      current: head === "*",
+    });
+  }
+  return refs;
+}
+
+export function splitRemote(shortName, remotes) {
+  let best = null;
+  for (const remote of remotes) {
+    if (shortName.startsWith(`${remote}/`) && (best === null || remote.length > best.length)) best = remote;
+  }
+  return best === null ? null : { remote: best, branch: shortName.slice(best.length + 1) };
+}
+
+const KIND_ORDER = { local: 0, remote: 1, tag: 2 };
+
+export function refsByCommit(refs) {
+  const byCommit = new Map();
+  const ordered = refs
+    .map((ref, index) => ({ ref, index }))
+    .sort((a, b) => KIND_ORDER[a.ref.kind] - KIND_ORDER[b.ref.kind] || a.index - b.index);
+  for (const { ref } of ordered) {
+    if (!byCommit.has(ref.hash)) byCommit.set(ref.hash, []);
+    byCommit.get(ref.hash).push({ short: ref.short, kind: ref.kind, current: ref.current });
+  }
+  return byCommit;
+}
+
+export function headState(symref, revparse) {
+  const branch = symref.code === 0 ? symref.stdout.trim() : "";
+  if (revparse.code !== 0) return { kind: "unborn", branch: branch || null };
+  const hash = revparse.stdout.trim();
+  return branch ? { kind: "branch", branch, hash } : { kind: "detached", hash };
+}
+
+const parents = (field) => field.split(" ").filter(Boolean);
+
+export function parseLog(stdout) {
+  const commits = [];
+  for (const record of stdout.split("\x1e")) {
+    const body = record.replace(/^\n+/, "");
+    if (!body) continue;
+    const [hash, parentField, author, time, subject] = body.split("\0");
+    commits.push({ hash, parents: parents(parentField), author, time: Number(time), subject });
+  }
+  return commits;
+}
+
+export function parseShow(stdout) {
+  const fields = stdout.split("\0");
+  const [hash, parentField, author, email, time] = fields;
+  return { hash, parents: parents(parentField), author, email, time: Number(time), message: fields.slice(5).join("\0").replace(/\s+$/, "") };
+}
+
+export function parseNumstat(stdout) {
+  const files = [];
+  for (const entry of stdout.split("\0")) {
+    const body = entry.replace(/^\n+/, "");
+    if (!body) continue;
+    const first = body.indexOf("\t");
+    const second = body.indexOf("\t", first + 1);
+    const add = body.slice(0, first);
+    const del = body.slice(first + 1, second);
+    const binary = add === "-" && del === "-";
+    files.push({ path: body.slice(second + 1), add: binary ? 0 : Number(add), del: binary ? 0 : Number(del), binary });
+  }
+  return files;
+}
+
+// Text draws a tab as nothing: pad each to the next 4-column stop.
+const untab = (text) => text.replace(/[^\t]*\t/g, (s) => s.slice(0, -1).padEnd((s.length - 1) - ((s.length - 1) % 4) + 4));
+
+export function diffRows(lines) {
+  const first = lines.findIndex((line) => line.startsWith("@@"));
+  if (first < 0) return [{ kind: "", text: "Binary file changed" }];
+
+  let body = lines.slice(first);
+  while (body.length && body[body.length - 1] === "") body = body.slice(0, -1);
+  let cut = body.length > DIFF_MAX_LINES;
+  body = body.slice(0, DIFF_MAX_LINES);
+
+  let old = 0;
+  let next = 0;
+  const rows = body.map((raw) => {
+    let line = raw;
+    if (line.length > DIFF_MAX_LINE_LENGTH) {
+      line = `${line.slice(0, DIFF_MAX_LINE_LENGTH)}… (line truncated)`;
+      cut = true;
+    }
+    const match = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line);
+    if (match) {
+      old = Number(match[1]);
+      next = Number(match[2]);
+      return { kind: "@", text: line };
+    }
+    const kind = line[0];
+    if (kind === "-") return { kind, old: old++, text: untab(line.slice(1)) || " " };
+    if (kind === "+") return { kind, new: next++, text: untab(line.slice(1)) || " " };
+    if (kind === " ") return { kind, old: old++, new: next++, text: untab(line.slice(1)) || " " };
+    return { kind: "", text: line };
+  });
+  if (cut) rows.push({ kind: "", text: "… diff truncated" });
+  return rows;
+}
+
+export function fileDiffRows({ code, stdout, stderr }, binary) {
+  if (code !== 0) return [{ kind: "", text: (stderr || stdout).trim() || `git exited with code ${code}` }];
+  const lines = stdout.split("\n");
+  // diffRows calls anything without a hunk binary; an empty file or a mode change has no hunk either.
+  if (!lines.some((line) => line.startsWith("@@"))) return [{ kind: "", text: binary ? "Binary file changed" : "No text diff" }];
+  return diffRows(lines);
+}
+
+// exec rejects when the output passes its 8 MiB limit; any other rejection is shown as it came.
+export const diffFailure = (message) => (/too large|exceed|MiB/i.test(message) ? "Diff is too large to show" : message);
+
+export const diffTitle = (path, hash) => `${path.split("/").pop()} @ ${hash.slice(0, 7)}`;
+
+// The file as it was at a commit. `hash:path` resolves from the repo root, which is where every read runs.
+export const fileAtArgs = (hash, path) => [...READ, "show", "--no-textconv", `${hash}:${path}`];
+
+export function fileRows({ code, stdout, stderr }) {
+  if (code !== 0) return [{ kind: "", text: (stderr || stdout).trim() || `git exited with code ${code}` }];
+  if (stdout === "") return [{ kind: "", text: "Empty file" }];
+  if (stdout.includes("\0")) return [{ kind: "", text: "Binary file" }];
+  const lines = stdout.split("\n");
+  if (lines[lines.length - 1] === "") lines.pop();
+  const rows = lines.slice(0, FILE_MAX_LINES).map((raw, i) => {
+    const line = untab(raw);
+    return { kind: " ", new: i + 1, text: line.length > DIFF_MAX_LINE_LENGTH ? `${line.slice(0, DIFF_MAX_LINE_LENGTH)}…` : line };
+  });
+  if (lines.length > FILE_MAX_LINES) rows.push({ kind: "", text: `… ${lines.length - FILE_MAX_LINES} more lines not shown` });
+  return rows;
+}
+
+// A commit that deletes a file has no version of it; its parent does.
+export const absentAt = (stderr) => /exists on disk, but not in|does not exist in/.test(stderr);
+
+export const revisionTitle = (path, hash) => `${path.split("/").pop()} (${hash.slice(0, 7)})`;
+
+const two = (n) => String(n).padStart(2, "0");
+
+export function formatDate(seconds) {
+  const d = new Date(seconds * 1000);
+  return `${d.getFullYear()}/${two(d.getMonth() + 1)}/${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
+}
+
+function insertBranch(nodes, segments, ref, scope, trail = []) {
+  if (segments.length === 1) {
+    nodes.push({ type: "branch", name: segments[0], ref });
+    return;
+  }
+  const [dir, ...rest] = segments;
+  const path = [...trail, dir];
+  let folder = nodes.find((n) => n.type === "folder" && n.name === dir);
+  if (!folder) {
+    folder = { type: "folder", name: dir, key: `folder:${scope}:${path.join("/")}`, children: [] };
+    nodes.push(folder);
+  }
+  insertBranch(folder.children, rest, ref, scope, path);
+}
+
+function sortNodes(nodes) {
+  nodes.sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === "folder" ? -1 : 1));
+  for (const node of nodes) if (node.type === "folder") sortNodes(node.children);
+}
+
+export function buildTree(refs, remotes) {
+  const local = [];
+  const byRemote = new Map();
+  for (const ref of refs) {
+    if (ref.kind === "local") {
+      insertBranch(local, ref.short.split("/"), ref, "local");
+    } else if (ref.kind === "remote") {
+      const [first, ...tail] = ref.short.split("/");
+      const split = splitRemote(ref.short, remotes) ?? { remote: first, branch: tail.join("/") };
+      if (!byRemote.has(split.remote)) byRemote.set(split.remote, []);
+      insertBranch(byRemote.get(split.remote), split.branch.split("/"), ref, `remote:${split.remote}`);
+    }
+  }
+  sortNodes(local);
+  const remoteNodes = [...byRemote].sort(([a], [b]) => a.localeCompare(b)).map(([name, children]) => {
+    sortNodes(children);
+    return { name, children };
+  });
+  return { local, remotes: remoteNodes };
+}
+
+function branchRows(nodes, depth, closed, filter, rows) {
+  for (const node of nodes) {
+    if (node.type === "branch") {
+      if (filter && !filter(node.ref)) continue;
+      rows.push({ kind: "branch", key: `branch:${node.ref.name}`, label: node.name, depth, ref: node.ref, current: node.ref.current });
+      continue;
+    }
+    const inner = [];
+    branchRows(node.children, depth + 1, closed, filter, inner);
+    if (filter && inner.length === 0) continue;
+    const isCollapsed = !filter && closed.has(node.key);
+    rows.push({ kind: "folder", key: node.key, label: node.name, depth, collapsed: isCollapsed });
+    if (!isCollapsed) rows.push(...inner);
+  }
+}
+
+export function flattenTree(tree, { collapsed = [], query = "" } = {}) {
+  const closed = new Set(collapsed);
+  const needle = query.trim().toLowerCase();
+  const filter = needle ? (ref) => ref.short.toLowerCase().includes(needle) : null;
+  const rows = [];
+  if (!filter) rows.push({ kind: "head", key: "head", label: "HEAD", depth: 0 });
+
+  const localRows = [];
+  branchRows(tree.local, 1, closed, filter, localRows);
+  if (!filter || localRows.length) {
+    const isCollapsed = !filter && closed.has("group:local");
+    rows.push({ kind: "group", key: "group:local", label: "Local", depth: 0, collapsed: isCollapsed });
+    if (!isCollapsed) rows.push(...localRows);
+  }
+
+  const remoteRows = [];
+  for (const remote of tree.remotes) {
+    const inner = [];
+    branchRows(remote.children, 2, closed, filter, inner);
+    if (filter && inner.length === 0) continue;
+    const key = `remote:${remote.name}`;
+    const isCollapsed = !filter && closed.has(key);
+    remoteRows.push({ kind: "remote", key, label: remote.name, depth: 1, collapsed: isCollapsed });
+    if (!isCollapsed) remoteRows.push(...inner);
+  }
+  if (!filter || remoteRows.length) {
+    const isCollapsed = !filter && closed.has("group:remote");
+    rows.push({ kind: "group", key: "group:remote", label: "Remote", depth: 0, collapsed: isCollapsed });
+    if (!isCollapsed) rows.push(...remoteRows);
+  }
+  return rows;
+}
+
+export const nextPage = ({ loaded, visibleEnd, done, loading }) => !done && !loading && visibleEnd >= loaded - NEAR_END;
+
+export function treeRowText(row, head) {
+  const detached = row.kind === "head" && head?.kind === "detached";
+  const label = row.kind === "folder" ? `${row.label}/` : detached ? `${row.label} (detached at ${head.hash.slice(0, 7)})` : row.label;
+  return { label, current: Boolean(row.current || detached) };
+}
+
+// Detached, no branch label marks where the repo is, so the commit itself has to say it.
+export function commitLabels(commit, byCommit, head) {
+  const refLabels = byCommit.get(commit.hash) ?? [];
+  const here = head?.kind === "detached" && head.hash === commit.hash;
+  return here ? [{ kind: "head", short: "HEAD", current: true }, ...refLabels] : refLabels;
+}
+
+const shortHash = (hash) => hash.slice(0, 7);
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+export const detachPlan = (hash) => ({ steps: [["switch", "--detach", hash]], note: `Checked out ${shortHash(hash)}` });
+
+export function newBranchPlan(name, start) {
+  const branch = name.trim();
+  if (!branch) return { disabled: true };
+  return { steps: [["switch", "-c", branch, start]], note: `Created and switched to ${branch}` };
+}
+
+function remoteCheckoutPlan(target, { refs, remotes, ahead }) {
+  const split = splitRemote(target.short, remotes);
+  if (!split) return { disabled: true };
+  const { branch } = split;
+  const local = refs.find((r) => r.kind === "local" && r.short === branch);
+  if (!local) {
+    return { steps: [["switch", "-c", branch, "--track", target.name]], note: `Switched to new branch ${branch} tracking ${target.short}` };
+  }
+  if (local.hash === target.hash) {
+    return local.current ? { disabled: true } : { steps: [["switch", branch]], note: `Switched to ${branch}` };
+  }
+  if (ahead === undefined || ahead === null) return { needsAhead: { remoteRef: target.name, localRef: local.name } };
+  if (ahead === 0) {
+    return {
+      steps: [["switch", branch], ["merge", "--ff-only", target.name]],
+      note: `Switched to ${branch} and updated it to ${target.short}`,
+    };
+  }
+  return {
+    steps: [["switch", branch]],
+    note: `Switched to ${branch}. It has ${plural(ahead, "commit")} not on ${target.short} and was left where it is`,
+  };
+}
+
+export function checkoutPlan(target, { refs = [], remotes = [], ahead = null } = {}) {
+  if (target.kind === "commit") return detachPlan(target.hash);
+  if (target.kind === "local") {
+    return target.current ? { disabled: true } : { steps: [["switch", target.short]], note: `Switched to ${target.short}` };
+  }
+  if (target.kind === "remote") return remoteCheckoutPlan(target, { refs, remotes, ahead });
+  return { disabled: true };
+}
+
+// Git prints both messages when both problems exist, so the untracked one is checked first: Smart Checkout cannot move those files.
+export function blockedBy(stderr) {
+  if (stderr.includes("untracked working tree files would be overwritten by checkout")) return "untracked";
+  if (stderr.includes("Your local changes to the following files would be overwritten by checkout")) return "tracked";
+  return "other";
+}
+
+const names = (list) => (typeof list === "string" ? list.split("\0").filter(Boolean) : list);
+
+export function indexOnly(cachedNames, worktreeNames) {
+  const worktree = new Set(names(worktreeNames));
+  return names(cachedNames).filter((name) => worktree.has(name));
+}
+
+// ---- git-script: steps that replay clicks, and what the panel shows after each ----
+
+export const SNAPSHOT_COMMITS = 20;
+
+const nonEmpty = (v) => typeof v === "string" && v.length > 0;
+
+// Each kind lists the keys it takes; any other key makes the step invalid, so a typo cannot be silently ignored.
+const STEP_KINDS = {
+  select: { keys: ["select"], check: (s) => nonEmpty(s.select) || '"select" must be a full ref name or "HEAD"' },
+  commit: { keys: ["commit"], check: (s) => (typeof s.commit === "string" && /^[0-9a-f]{4,40}$/i.test(s.commit)) || '"commit" must be 4 to 40 hexadecimal characters' },
+  file: { keys: ["file"], check: (s) => nonEmpty(s.file) || '"file" must be a path' },
+  menu: {
+    keys: ["menu", "item"],
+    check: (s) => (s.menu !== "branch" && s.menu !== "commit" ? '"menu" must be "branch" or "commit"' : nonEmpty(s.item) || '"item" must be a menu label'),
+  },
+  name: { keys: ["name"], check: (s) => s.name === null || typeof s.name === "string" || '"name" must be text or null' },
+  button: { keys: ["button"], check: (s) => nonEmpty(s.button) || '"button" must be a button label' },
+  search: { keys: ["search"], check: (s) => typeof s.search === "string" || '"search" must be text' },
+};
+
+function stepError(step) {
+  if (!step || typeof step !== "object" || Array.isArray(step)) return "must be an object";
+  const kinds = Object.keys(STEP_KINDS).filter((k) => k in step);
+  if (kinds.length !== 1) return `must have exactly one of ${Object.keys(STEP_KINDS).join(", ")}`;
+  const kind = STEP_KINDS[kinds[0]];
+  const extra = Object.keys(step).filter((k) => !kind.keys.includes(k));
+  if (extra.length) return `has unknown key ${extra.map((k) => `"${k}"`).join(", ")}`;
+  const ok = kind.check(step);
+  return ok === true ? null : ok;
+}
+
+export function parseScript(text) {
+  let script;
+  try { script = JSON.parse(text); } catch (e) { return { error: `not valid JSON (${e.message})` }; }
+  if (!script || typeof script !== "object" || !Array.isArray(script.steps)) return { error: 'must be an object with a "steps" array' };
+  if (!script.steps.length) return { error: "has no steps" };
+  for (const [i, step] of script.steps.entries()) {
+    const error = stepError(step);
+    if (error) return { error: `step ${i + 1} ${error}` };
+  }
+  return { steps: script.steps };
+}
+
+// An exact label wins, so "Checkout" picks Checkout even where Checkout Revision is also on offer.
+export function pickLabel(items, wanted) {
+  const labelsOf = (item) => [item.label, item.alias].filter(Boolean);
+  const exact = items.filter((item) => labelsOf(item).includes(wanted));
+  const found = exact.length ? exact : items.filter((item) => labelsOf(item).some((l) => l.startsWith(wanted)));
+  if (found.length === 1) return { item: found[0] };
+  const offered = items.map((item) => item.label).join(", ") || "nothing";
+  return { error: found.length ? `more than one "${wanted}" (${offered})` : `no "${wanted}" (offered: ${offered})` };
+}
+
+export function pickCommit(commits, prefix) {
+  const want = prefix.toLowerCase();
+  const found = commits.filter((c) => c.hash.startsWith(want));
+  if (found.length === 1) return { hash: found[0].hash };
+  return { error: found.length ? `more than one loaded commit starts with ${prefix}` : `${prefix} is not among the ${commits.length} loaded commits` };
+}
+
+// `visible` false means the window was in the background: operations then skip their refresh, so refs may be stale.
+export function scriptSnapshot({ repo, rows, header, status, busy, bar, noticeButtons, visible }) {
+  const n = repo.notice;
+  return {
+    visible,
+    head: repo.head ? { ...repo.head } : null,
+    selected: repo.selected,
+    commit: repo.commit,
+    file: repo.file,
+    header,
+    status,
+    error: repo.error ?? repo.log.error ?? null,
+    notice: n ? { level: n.tone, title: n.title, lines: [...n.lines], buttons: [...noticeButtons] } : null,
+    bar: bar && bar.root === repo.root ? { from: bar.from } : null,
+    busy: busy && busy.root === repo.root ? busy.label : null,
+    tree: rows.map((row) => treeRowText(row, repo.head)),
+    commits: repo.log.commits.slice(0, SNAPSHOT_COMMITS).map((c) => ({
+      subject: c.subject, labels: commitLabels(c, repo.byCommit, repo.head).map((l) => l.short), hash: c.hash,
+    })),
+  };
+}
