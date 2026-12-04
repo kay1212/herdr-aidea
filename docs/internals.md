@@ -200,7 +200,7 @@ Herdr 裡同時有多個終端機與代理程式在動專案檔案，「先 `tes
 
 **`loadDir` 的清理（`goneDirs`）**
 
-`loadDir` 寫入新的清單之後，用 `goneDirs(dir, names, expanded, loaded)` 算出 `dir` 底下、但第一層子資料夾已經不在 `names` 的所有路徑（`expanded` 與 `loaded` 裡的），從 `tree.expanded` 與 `tree.entries` 刪掉。這樣被刪掉又重建的同名資料夾是收合的，不帶舊的展開狀態與內容。放在 `loadDir` 裡，所以選單操作後的重讀、展開時的重讀也都會清；右鍵選單的 `applyMove`、`applyRemoval` 處理它們知道的路徑，這裡補上編輯器不知道的變動，兩者不衝突。只在 `ls` 成功（有結果而且結束碼為 0）時清：`ls` 失敗或逾時時 `rows` 是空的，照著清會把所有子資料夾當成消失，丟掉使用者的展開狀態。
+`loadDir` 在 `ls` 成功之後，用 `goneDirs(dir, names, expanded, loaded)` 算出 `dir` 底下、但第一層子資料夾已經不在 `names` 的所有路徑（`expanded` 與 `loaded` 裡的），從 `tree.expanded` 與 `tree.entries` 刪掉。這樣被刪掉又重建的同名資料夾是收合的，不帶舊的展開狀態與內容。放在 `loadDir` 裡，所以選單操作後的重讀、展開時的重讀也都會清；右鍵選單的 `applyMove`、`applyRemoval` 處理它們知道的路徑，這裡補上編輯器不知道的變動，兩者不衝突。只在 `ls` 成功（有結果而且結束碼為 0）時清：`ls` 失敗或逾時時 `rows` 是空的，照著清會把所有子資料夾當成消失，丟掉使用者的展開狀態。
 
 `ls` 的結果分三種處理：
 

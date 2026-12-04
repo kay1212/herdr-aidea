@@ -50,7 +50,7 @@ test("menuItems：檔案、資料夾、根目錄的項目與分隔線", () => {
   assert.equal(ids(menuItems(ROOT, null)), "newFile newDir | copyPath copyRelPath | findInFiles");
   assert.equal(ids(menuItems(ROOT, { path: "a.js", dir: false, cut: false })), "newFile newDir | copyPath copyRelPath paste | findInFiles");
 });
-test("menuItems：資料夾的最後一組是 rename delete，根目錄沒有", () => {
+test("menuItems：資料夾結尾是 rename、delete 兩組，根目錄沒有", () => {
   assert.equal(ids(menuItems(dir("src"), null)), "newFile newDir | cut copy copyPath copyRelPath | findInFiles | rename | delete");
   assert.equal(ids(menuItems(ROOT, null)), "newFile newDir | copyPath copyRelPath | findInFiles");
 });
