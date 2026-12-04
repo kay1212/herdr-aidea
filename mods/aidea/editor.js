@@ -8,7 +8,7 @@ import * as L from "./lib.js";
 import { PANEL_ID, panelState, nextContext, touch, pickEviction, requestFor } from "./dock.js";
 import { MATCH_LIMIT, PANEL_ROWS, findMatches, matchRows, windowStart, stepIndex, keepsQuery, landingStart, firstFrom } from "./find.js";
 import { clickTarget, pressCollapse, atLineStart } from "./click.js";
-import { lockedBy, worthRefresh, visibleDirs, goneDirs, nextDelay, REFRESH_DELAY } from "./tree.js";
+import { lockedBy, worthRefresh, visibleDirs, goneDirs, nextDelay, REFRESH_DELAY, REFRESH_DELAY_MAX } from "./tree.js";
 import { openTreeMenu, closeTreeMenu, renderTreeMenu, submitName, takeConfirm } from "./treemenu.js";
 
 const CTX = "HerdrAidea";
@@ -26,6 +26,8 @@ const HINTS = [
 ];
 const findLast = (list, test) => { for (let i = list.length - 1; i >= 0; i--) if (test(list[i])) return list[i]; return undefined; };
 const findLastIndex = (list, test) => { for (let i = list.length - 1; i >= 0; i--) if (test(list[i])) return i; return -1; };
+const sameRows = (old, rows) => !!old && old.length === rows.length
+  && old.every((e, i) => e.name === rows[i].name && e.dir === rows[i].dir);
 const NOTICE_MS = 4000;
 const KIND_COLOR = { class: "#6897BB", interface: "#6897BB", trait: "#6897BB", enum: "#6897BB", function: "#FFC66D", method: "#FFC66D", const: "#9876AA" };
 
@@ -59,7 +61,7 @@ export class EditorView {
     this.pendingDelete = null;
     this.rootSize = null;
     this.watch = null;
-    this.refresh = { scheduled: false, running: false, again: false, delay: REFRESH_DELAY };
+    this.refresh = { scheduled: false, running: false, again: false, delay: REFRESH_DELAY, lastEnd: 0 };
     this.wasActive = true;
     this.handle = cx.focus_handle();
     this.listScroll = ScrollHandle.new();
@@ -925,6 +927,8 @@ export class EditorView {
     const r = this.refresh;
     if (r.running) { r.again = true; return; }
     if (r.scheduled) return;
+    // Judged at scheduling time so a burst that keeps arriving between short rounds still stretches the wait.
+    r.delay = nextDelay(r.delay, r.lastEnd > 0 && Date.now() - r.lastEnd < REFRESH_DELAY_MAX);
     r.scheduled = true;
     cx.spawn(async (cx) => {
       await cx.sleep(r.delay);
@@ -939,14 +943,16 @@ export class EditorView {
     r.running = true;
     try {
       for (const dir of visibleDirs(ws.tree.expanded, ws.tree.entries.keys())) {
+        // An earlier read in this round may have pruned it; reading it now would write an empty orphan back.
+        if (dir !== "" && !ws.tree.expanded.has(dir)) continue;
         ws.tree.loading.delete(dir);
         await this.loadDir(dir, cx, ws);
       }
     } finally {
       r.running = false;
+      r.lastEnd = Date.now();
       const pending = r.again;
       r.again = false;
-      r.delay = nextDelay(r.delay, pending);
       if (pending) this.requestRefresh(cx);
       cx.notify();
     }
@@ -965,11 +971,22 @@ export class EditorView {
         try {
           const r = await exec("ls", ["-1Ap", dir ? `${root}/${dir}` : root], { timeout: 8000 }).catch(() => null);
           if (tree.seq.get(dir) !== seq) return;
+          // A timeout or failed exec says nothing about the folder; blanking it would empty the tree until the next change.
+          if (r === null && tree.entries.has(dir)) {
+            tree.loading.delete(dir);
+            return;
+          }
           const rows = (r?.stdout ?? "").split("\n").filter((n) => n && n !== ".git/" && n !== ".DS_Store").slice(0, 800)
             .map((n) => (n.endsWith("/") ? { name: n.slice(0, -1), dir: true } : { name: n, dir: false }))
             .sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name));
+          const ok = r !== null && r.code === 0;
+          // Every round re-reads every visible folder; repainting for unchanged listings would redraw while the user types.
+          if (ok && sameRows(tree.entries.get(dir), rows)) {
+            tree.loading.delete(dir);
+            return;
+          }
           tree.entries.set(dir, rows);
-          if (r !== null && r.code === 0) {
+          if (ok) {
             const names = rows.filter((e) => e.dir).map((e) => e.name);
             for (const gone of goneDirs(dir, names, tree.expanded, tree.entries.keys())) {
               tree.expanded.delete(gone);
@@ -997,7 +1014,12 @@ export class EditorView {
         .on_click((_e, cx) => {
           if (!entry.dir) this.open(path, null, null, cx);
           else if (open) this.tree.expanded.delete(path);
-          else { this.tree.expanded.add(path); this.loadDir(path, cx); }
+          else {
+            this.tree.expanded.add(path);
+            this.loadDir(path, cx);
+            // Nested folders left expanded reappear with it and were not refreshed while hidden.
+            this.requestRefresh(cx);
+          }
           cx.notify();
         })
         .child(div().w(10).flex_none().text_size(9).text_color(t.dim).child(entry.dir ? (open ? "▾" : "▸") : ""))
