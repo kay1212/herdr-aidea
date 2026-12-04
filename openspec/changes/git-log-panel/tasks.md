@@ -16,27 +16,27 @@
 
 ## 3. 面板畫面（`mods/aidea/gitview.js`、`mods/aidea/main.js`）
 
-- [ ] 3.1 `main.js` 依 `role: "git"` 選 `GitView`；`GitView` 骨架：`checking()` 時不啟動、顯示中才做事、跟著專案、不是 repo 的畫面、每個 repo 的狀態（design D4、D8）
-- [ ] 3.2 讀取與重新整理：分支、目前位置、每 3 秒的比對、序號（design D4、D5）
-- [ ] 3.3 三欄與分支樹：可拖曳欄寬並保存、樹、收合、搜尋、目前分支與領先落後（design D7）
-- [ ] 3.4 提交清單：欄位、分支標籤、分批載入（列產生函式記範圍、計時器觸發）、每個 repo 各自的捲動 handle 與釋放、空 repo 的畫面
-- [ ] 3.5 提交詳情：訊息、檔案清單、檔案 diff、`← Files`、`Open`
-- [ ] 3.6 右鍵選單、新分支名稱輸入列、執行操作、執行中的鎖、成功與失敗的呈現（design D6、D7）
-- [ ] 3.6a Smart Checkout：訊息區的 `Smart Checkout`／`Don't Checkout`、把 `exec` 接到 `git.js` 的流程、每一種結束方式各自的訊息、衝突時的 `Keep Changes`／`Roll Back`（design D6a）
-- [ ] 3.7 fetch 與重新整理按鈕
-- [ ] 3.8 `herdr-app check` 通過（複製到 repo 外的暫存 Herdr home）
+- [x] 3.1 `main.js` 依 `role: "git"` 選 `GitView`；`GitView` 骨架：`checking()` 時不啟動、顯示中才做事、跟著專案、不是 repo 的畫面、每個 repo 的狀態（design D4、D8）
+- [x] 3.2 讀取與重新整理：分支、目前位置、每 3 秒的比對、序號（design D4、D5）
+- [x] 3.3 三欄與分支樹：可拖曳欄寬並保存、樹、收合、搜尋、目前分支與領先落後（design D7）
+- [x] 3.4 提交清單：欄位、分支標籤、分批載入（列產生函式記範圍、計時器觸發）、每個 repo 各自的捲動 handle 與釋放、空 repo 的畫面
+- [x] 3.5 提交詳情：訊息、檔案清單、檔案 diff、`← Files`、`Open`
+- [x] 3.6 右鍵選單、新分支名稱輸入列、執行操作、執行中的鎖、成功與失敗的呈現（design D6、D7）
+- [x] 3.6a Smart Checkout：訊息區的 `Smart Checkout`／`Don't Checkout`、把 `exec` 接到 `git.js` 的流程、每一種結束方式各自的訊息、衝突時的 `Keep Changes`／`Roll Back`（design D6a）
+- [x] 3.7 fetch 與重新整理按鈕
+- [x] 3.8 `herdr-app check` 通過（複製到 repo 外的暫存 Herdr home）
 
 ## 4. 命令與按鍵（`mods/aidea/mod.json`、`keys.json`）
 
-- [ ] 4.1 命令面板加 `aidea: Toggle Git Panel`
-- [ ] 4.2 `keys.json` 的 `global` 加 `cmd-alt-g`；`tests/install.test.sh` 裡寫死的全域按鍵數量若有就一併調整
+- [x] 4.1 命令面板加 `aidea: Toggle Git Panel`
+- [x] 4.2 `keys.json` 的 `global` 加 `cmd-alt-g`；`tests/install.test.sh` 裡寫死的全域按鍵數量若有就一併調整
 
 ## 5. 文件
 
-- [ ] 5.1 `RECIPE.md`：底部面板的節點與手動步驟、命令面板第七條、⌥⌘G
-- [ ] 5.2 `docs/spec.md`：新增 git 面板的章節（每條標〔未驗證〕），LS 章依規格更新，已知限制（fetch 的互動認證、不支援遠端機器、Smart Checkout 之後已暫存的修改變成未暫存而已暫存的新檔案變成未追蹤（已暫存的版本與工作目錄不同時會另存一筆 stash）、沒有 Force Checkout）
-- [ ] 5.3 `docs/internals.md`：git 面板的結構、指令、重新整理、狀態保存、Smart Checkout 的備份 ref 與 Herdr 中途關掉時怎麼取回
-- [ ] 5.4 `AGENTS.md`：測試指令加 `tests/git.test.mjs`、節點一致性那條加第三個節點
+- [x] 5.1 `RECIPE.md`：底部面板的節點與手動步驟、命令面板第七條、⌥⌘G
+- [x] 5.2 `docs/spec.md`：新增 git 面板的章節（每條標〔未驗證〕），LS 章依規格更新，已知限制（fetch 的互動認證、不支援遠端機器、Smart Checkout 之後已暫存的修改變成未暫存而已暫存的新檔案變成未追蹤（已暫存的版本與工作目錄不同時會另存一筆 stash）、沒有 Force Checkout）
+- [x] 5.3 `docs/internals.md`：git 面板的結構、指令、重新整理、狀態保存、Smart Checkout 的備份 ref 與 Herdr 中途關掉時怎麼取回
+- [x] 5.4 `AGENTS.md`：測試指令加 `tests/git.test.mjs`、節點一致性那條加第三個節點
 
 ## 6. 安裝到 Herdr（開始前停下來問 Kay）
 
