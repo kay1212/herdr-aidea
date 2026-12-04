@@ -49,7 +49,7 @@ function newRepo(root) {
     refs: [], remotes: [], head: null, tree: { local: [], remotes: [] }, byCommit: new Map(), rows: [],
     log: { target: null, commits: [], done: false, loading: false, error: null, seq: 0 },
     lastVisibleEnd: 0,
-    commit: null, detail: null, diff: null,
+    commit: null, detail: null, file: null,
     notice: null, status: null, smart: null,
     // A virtual list handle cannot be moved to a position, so each repo keeps its own to come back where it was.
     treeScroll: VirtualListScrollHandle.new(),
@@ -272,7 +272,7 @@ export class GitView {
 
   selectCommit(cx, repo, hash) {
     repo.commit = hash;
-    repo.diff = null;
+    repo.file = null;
     const detail = { hash, loading: true, show: null, files: [], error: null };
     repo.detail = detail;
     cx.spawn(async (cx) => {
@@ -288,32 +288,11 @@ export class GitView {
     });
   }
 
-  openDiff(cx, repo, file) {
-    const hash = repo.commit;
-    const diff = { path: file.path, loading: true, rows: [], longest: 0, canOpen: false };
-    repo.diff = diff;
-    cx.spawn(async (cx) => {
-      let rows;
-      try {
-        const args = G.fileDiffArgs(hash, file.path);
-        const r = await exec("git", args, { cwd: repo.root, timeout: READ_TIMEOUT });
-        const lines = r.stdout.split("\n");
-        if (r.code !== 0) rows = [{ kind: "", text: readError(args, r) }];
-        // diffRows calls anything without a hunk binary; an empty file or a mode change has no hunk either.
-        else if (!lines.some((line) => line.startsWith("@@"))) rows = [{ kind: "", text: file.binary ? "Binary file changed" : "No text diff" }];
-        else rows = G.diffRows(lines);
-      } catch (e) {
-        const message = String(e?.message ?? e);
-        rows = [{ kind: "", text: /time/i.test(message) ? message : "Diff is too large to show" }];
-      }
-      const exists = await exec("test", ["-f", `${repo.root}/${file.path}`]).catch(() => null);
-      if (repo.diff !== diff) return;
-      diff.rows = rows;
-      diff.longest = Math.max(0, ...rows.map((row) => row.text.length));
-      diff.canOpen = exists?.code === 0;
-      diff.loading = false;
-      cx.notify();
-    });
+  openDiff(repo, file) {
+    const hash = repo.detail?.hash;
+    if (!hash) return;
+    repo.file = file.path;
+    L.openDiff(repo.root, { hash, path: file.path, binary: file.binary });
   }
 
   clickTree(key, cx) {
@@ -425,10 +404,9 @@ export class GitView {
         .when(Boolean(log.error) && commits.length > 0, (el) => el.child(div().absolute().bottom(4).left(10).right(10).text_color(t.blocked).child(log.error))));
   }
 
-  renderDetail(t, repo, mono) {
+  renderDetail(t, repo) {
     const detail = repo.detail;
     if (!detail) return div().size_full().p(10).text_size(12).text_color(t.dim).child("Select a commit");
-    if (repo.diff) return this.renderDiff(t, repo, mono);
     if (detail.loading) return div().size_full().p(10).text_size(12).text_color(t.dim).child("Loading…");
     const show = detail.show;
     const files = detail.files;
@@ -442,50 +420,21 @@ export class GitView {
       .child(div().flex_1().min_h(0).relative()
         .child(v_virtual_list("aidea-git-files", files.length, ROW, (i) => files[i].path,
           (range) => files.slice(range.start, range.end).map((file) => h_flex().h(ROW).flex_none().px(10).gap(8).items_center().cursor_pointer()
+            .when(repo.file === file.path, (r) => r.bg(t.selected))
             .child(div().flex_1().min_w(0).truncate().child(file.path))
             .when(file.binary, (r) => r.child(div().flex_none().text_size(11).text_color(t.dim).child("binary")))
             .when(!file.binary && file.add > 0, (r) => r.child(div().flex_none().text_size(11).text_color(t.ansi2).child(`+${file.add}`)))
             .when(!file.binary && file.del > 0, (r) => r.child(div().flex_none().text_size(11).text_color(t.ansi1).child(`−${file.del}`)))))
           .on_item_click((path, cx) => {
             const file = files.find((f) => f.path === path);
-            if (file) this.openDiff(cx, repo, file);
+            if (file) this.openDiff(repo, file);
             cx.notify();
           })
           .size_full())
         .child(Scrollbar.vertical("aidea-git-files").absolute().inset_0()));
   }
 
-  renderDiff(t, repo, mono) {
-    const diff = repo.diff;
-    const size = settings().font_size ?? 12;
-    const height = Math.ceil(size * 1.8);
-    const charWidth = size * 0.64;
-    const gutter = 44;
-    const rows = diff.rows;
-    const diffRow = ({ kind, number, text }) => {
-      if (kind === "@") return div().w_full().h(height).flex_none().px(10).truncate().bg(t.raised).text_color(t.dim).child(text);
-      return h_flex().w_full().h(height).flex_none().gap(10)
-        .when(kind === "+", (el) => el.bg(`${t.ansi2}18`))
-        .when(kind === "-", (el) => el.bg(`${t.ansi1}18`))
-        .child(div().w(gutter).flex_none().text_right().text_color(t.dim).child(number === undefined ? "" : String(number)))
-        .child(div().flex_1().min_w(0).truncate().child(text));
-    };
-    return v_flex().size_full().min_h(0)
-      .child(h_flex().h(26).flex_none().px(6).gap(6).items_center().border_b(1).border_color(t.border).text_size(12)
-        .child(button(t, "aidea-git-files-back", "← Files", () => { repo.diff = null; }))
-        .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(diff.path))
-        .child(button(t, "aidea-git-open", "Open", () => L.openFile(repo.root, diff.path), { disabled: !diff.canOpen })))
-      .child(div().flex_1().min_h(0).relative().font_family(mono).text_size(size)
-        .when(diff.loading, (el) => el.child(div().p(10).text_color(t.dim).child("Loading…")))
-        .when(!diff.loading, (el) => el
-          .child(div().id("aidea-git-diff-x").size_full().overflow_x_scrollbar()
-            .child(div().w_full().min_w(Math.max(300, diff.longest * charWidth + gutter + 20)).h_full()
-              .child(v_virtual_list("aidea-git-diff", rows.length, height, (i) => String(i),
-                (range) => rows.slice(range.start, range.end).map(diffRow)).size_full())))
-          .child(Scrollbar.vertical("aidea-git-diff").viewport_from_layout().absolute().inset_0())));
-  }
-
-  renderBody(t, repo, mono) {
+  renderBody(t, repo) {
     if (repo.error) return div().flex_1().min_h(0).p(12).text_size(12).text_color(t.blocked).child(repo.error);
     const [left, right] = this.cols;
     return h_resizable("aidea-git-cols").flex_1().min_h(0)
@@ -497,7 +446,7 @@ export class GitView {
       })
       .child(resizable_panel().size(left).size_range(140, 600).child(div().size_full().border_r(1).border_color(t.border).child(this.renderTree(t, repo))))
       .child(resizable_panel().size_range(200).child(this.renderLog(t, repo)))
-      .child(resizable_panel().size(right).size_range(200, 900).child(div().size_full().border_l(1).border_color(t.border).child(this.renderDetail(t, repo, mono))));
+      .child(resizable_panel().size(right).size_range(200, 900).child(div().size_full().border_l(1).border_color(t.border).child(this.renderDetail(t, repo))));
   }
 
   renderStatus(t) {
@@ -537,7 +486,7 @@ export class GitView {
     return root
       .when(Boolean(notice), (el) => el.child(notice))
       .when(Boolean(bar), (el) => el.child(bar))
-      .child(this.renderBody(t, repo, mono))
+      .child(this.renderBody(t, repo))
       .child(this.renderStatus(t))
       .when(Boolean(menu), (el) => el.child(menu));
   }

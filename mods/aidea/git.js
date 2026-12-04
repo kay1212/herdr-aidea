@@ -148,17 +148,27 @@ export function diffRows(lines) {
       return { kind: "@", text: line };
     }
     const kind = line[0];
-    if (kind === "-") return { kind, number: old++, text: untab(line.slice(1)) || " " };
-    if (kind === "+") return { kind, number: next++, text: untab(line.slice(1)) || " " };
-    if (kind === " ") {
-      old++;
-      return { kind, number: next++, text: untab(line.slice(1)) || " " };
-    }
+    if (kind === "-") return { kind, old: old++, text: untab(line.slice(1)) || " " };
+    if (kind === "+") return { kind, new: next++, text: untab(line.slice(1)) || " " };
+    if (kind === " ") return { kind, old: old++, new: next++, text: untab(line.slice(1)) || " " };
     return { kind: "", text: line };
   });
   if (cut) rows.push({ kind: "", text: "… diff truncated" });
   return rows;
 }
+
+export function fileDiffRows({ code, stdout, stderr }, binary) {
+  if (code !== 0) return [{ kind: "", text: (stderr || stdout).trim() || `git exited with code ${code}` }];
+  const lines = stdout.split("\n");
+  // diffRows calls anything without a hunk binary; an empty file or a mode change has no hunk either.
+  if (!lines.some((line) => line.startsWith("@@"))) return [{ kind: "", text: binary ? "Binary file changed" : "No text diff" }];
+  return diffRows(lines);
+}
+
+// exec rejects when the output passes its 8 MiB limit; any other rejection is shown as it came.
+export const diffFailure = (message) => (/too large|exceed|MiB/i.test(message) ? "Diff is too large to show" : message);
+
+export const diffTitle = (path, hash) => `${path.split("/").pop()} @ ${hash.slice(0, 7)}`;
 
 const two = (n) => String(n).padStart(2, "0");
 

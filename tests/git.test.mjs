@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   PAGE, refsArgs, remotesArgs, headArgs, logArgs, showArgs, filesArgs, fileDiffArgs,
-  parseRefs, splitRemote, refsByCommit, headState, parseLog, parseShow, parseNumstat, diffRows, formatDate,
+  parseRefs, splitRemote, refsByCommit, headState, parseLog, parseShow, parseNumstat, diffRows, fileDiffRows, diffFailure, diffTitle, formatDate,
   buildTree, flattenTree, nextPage,
   checkoutPlan, aheadArgs, newBranchPlan, detachPlan, fetchArgs, blockedBy, indexOnly,
 } from "../mods/aidea/git.js";
@@ -160,18 +160,53 @@ test("diffRows：行號、@@、換行提示、tab", () => {
   ]);
   assert.deepEqual(rows, [
     { kind: "@", text: "@@ -10,3 +10,4 @@ fn" },
-    { kind: " ", number: 10, text: "keep" },
-    { kind: "-", number: 11, text: "gone" },
-    { kind: "+", number: 11, text: "new x" },
-    { kind: "+", number: 12, text: "more" },
+    { kind: " ", old: 10, new: 10, text: "keep" },
+    { kind: "-", old: 11, text: "gone" },
+    { kind: "+", new: 11, text: "new x" },
+    { kind: "+", new: 12, text: "more" },
     { kind: "", text: "\\ No newline at end of file" },
   ]);
 });
 
 test("diffRows：第二個 hunk 的行號重新開始，空白的內容用一個空白撐住", () => {
   const rows = diffRows(["@@ -1 +1 @@", "+", "@@ -50,2 +60,2 @@", " x"]);
-  assert.deepEqual(rows.map((r) => r.number), [undefined, 1, undefined, 60]);
+  assert.deepEqual(rows.map((r) => [r.old, r.new]), [[undefined, undefined], [undefined, 1], [undefined, undefined], [50, 60]]);
   assert.equal(rows[1].text, " ");
+});
+
+test("diffRows：舊行號與新行號各自往下數", () => {
+  const rows = diffRows(["@@ -3,3 +7,3 @@", " a", "-b", "-c", "+d", " e"]);
+  assert.deepEqual(rows.slice(1).map((r) => [r.kind, r.old, r.new]), [
+    [" ", 3, 7], ["-", 4, undefined], ["-", 5, undefined], ["+", undefined, 8], [" ", 6, 9],
+  ]);
+});
+
+test("fileDiffRows：有 hunk 時交給 diffRows", () => {
+  const rows = fileDiffRows({ code: 0, stdout: "diff --git a/a b/a\n@@ -1 +1 @@\n-x\n+y\n", stderr: "" }, false);
+  assert.deepEqual(rows, [{ kind: "@", text: "@@ -1 +1 @@" }, { kind: "-", old: 1, text: "x" }, { kind: "+", new: 1, text: "y" }]);
+});
+
+test("fileDiffRows：沒有 hunk 時，二進位檔與其他情況的說明不同", () => {
+  const binary = "diff --git a/x.png b/x.png\nBinary files a/x.png and b/x.png differ\n";
+  assert.deepEqual(fileDiffRows({ code: 0, stdout: binary, stderr: "" }, true), [{ kind: "", text: "Binary file changed" }]);
+  assert.deepEqual(fileDiffRows({ code: 0, stdout: "", stderr: "" }, false), [{ kind: "", text: "No text diff" }]);
+  assert.deepEqual(fileDiffRows({ code: 0, stdout: "diff --git a/s b/s\nold mode 100644\nnew mode 100755\n", stderr: "" }, false), [{ kind: "", text: "No text diff" }]);
+});
+
+test("fileDiffRows：git 失敗時顯示它的錯誤", () => {
+  assert.deepEqual(fileDiffRows({ code: 128, stdout: "", stderr: "fatal: bad object\n" }, false), [{ kind: "", text: "fatal: bad object" }]);
+  assert.deepEqual(fileDiffRows({ code: 1, stdout: "", stderr: "" }, false), [{ kind: "", text: "git exited with code 1" }]);
+});
+
+test("diffFailure：輸出超過上限的訊息改成一句話，其他原樣顯示", () => {
+  assert.equal(diffFailure("output exceeds 8 MiB"), "Diff is too large to show");
+  assert.equal(diffFailure("Output too large"), "Diff is too large to show");
+  assert.equal(diffFailure("no such folder: /path/to/project"), "no such folder: /path/to/project");
+});
+
+test("diffTitle：檔名加上 7 碼雜湊", () => {
+  assert.equal(diffTitle("src/app/main.js", H1), "main.js @ 1111111");
+  assert.equal(diffTitle("README.md", H2), "README.md @ 2222222");
 });
 
 test("diffRows：沒有 @@ 的輸出（二進位檔）", () => {
