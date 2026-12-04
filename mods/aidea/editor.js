@@ -38,7 +38,9 @@ const WORKSPACE_FIELDS = ["root", "tabs", "active", "bar", "panel", "back", "for
 function newWorkspace(root) {
   return {
     root, tabs: [], active: -1, bar: null, panel: null, back: [], forward: [], cursor: null, focusOn: undefined, clip: null,
-    tree: { open: false, entries: new Map(), expanded: new Set(), loading: new Set() },
+    // Without a handle the host keeps the scroll offset with the element, which is dropped whenever the tree
+    // is not drawn (another tab, a hidden panel), so the tree came back scrolled to the top.
+    tree: { open: false, entries: new Map(), expanded: new Set(), loading: new Set(), scroll: ScrollHandle.new() },
   };
 }
 
@@ -1206,7 +1208,7 @@ export class EditorView {
     for (const [, name] of KEYS) root = root.on_action(`aidea::${name}`, (_e, cx) => { this.command(name, cx); cx.notify(); });
 
     const body = h_flex().flex_1().min_h(0)
-      .when(this.tree.open, (el) => el.child(v_flex().id("aidea-tree").w(230).flex_none().h_full().overflow_y_scrollbar().py(4)
+      .when(this.tree.open, (el) => el.child(v_flex().id("aidea-tree").w(230).flex_none().h_full().overflow_y_scrollbar().track_scroll(this.tree.scroll).py(4)
         .border_r(1).border_color(t.border).bg(t.chrome).text_size(12)
         .on_mouse_down("right", () => { this.menuTarget ??= { path: "", dir: true }; })
         .children(this.treeRows(t, "", 0, []))))

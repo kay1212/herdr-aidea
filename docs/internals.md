@@ -426,6 +426,7 @@ mod 資料夾也一樣跟著安裝紀錄走：`files.sha256` 裡出現過、repo
 - `set_selected_range` 會把目標捲進可視範圍，但只捲到剛好看得見（貼在邊緣）。`jumpOffset` 先選目標下方 12 行，再隔 35ms 選上方 6 行，最後選目標，讓目標落在畫面內側。後兩步由 `settle()` 在 `render` 時排程。
 - 對 `InputState` 呼叫 `set_value` 不一定觸發 `change` 事件，所以 `findStep` 會比對 `bar.query` 與輸入框內容，不同就重算。
 - `overflow_y_scrollbar` 的清單需要明確高度，用 `max_h` 會塌成零高。
+- 可捲動的區域沒有接 `ScrollHandle`（`track_scroll`）時，捲動位置跟著畫面元素存在主機那邊；元素只要有一段時間沒被畫出來（切到別的分頁、面板收起），位置就丟了，回來時從頂端開始。要保留位置就接一個自己持有的 `ScrollHandle`。專案樹的放在工作區的 `tree.scroll`，在 `newWorkspace` 建立，所以停靠面板裡每個專案各記各的。`ScrollHandle.new()` 不能在 `render` 裡呼叫，主機會直接報錯；要在 `init` 或事件處理器裡建立。
 - `overflow_*_scrollbar` 和 `absolute()` 不能設在同一個元素：主機會把可捲動的元素包進一層照版面排列的容器，定位就失效，元素被排進一般的版面並把畫面撐開。要浮動又要捲動，就把可捲動的元素放進一個帶 `absolute()` 的普通 `div` 裡。
 - `render` 執行期間不能呼叫 `set_selected_range`，Herdr 會拒絕並顯示「This view could not be re-rendered」。開檔請求是在 `render` 裡偵測到的，所以實際的開檔（對已載入的分頁會立刻移動選取）要丟到 `cx.spawn` 的工作裡做。`findSync` 留在 `render` 裡是因為它只讀不寫編輯元件。
 - 程式呼叫 `EditorState.set_value` 是否觸發 `change` 沒有確認過，所以 dirty 用「目前內容是否等於 `disk`」判斷，不依賴旗標。
