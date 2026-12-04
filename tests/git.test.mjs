@@ -5,7 +5,7 @@ import {
   parseRefs, splitRemote, refsByCommit, headState, parseLog, parseShow, parseNumstat, diffRows, fileDiffRows, diffFailure, diffTitle, formatDate,
   buildTree, flattenTree, nextPage,
   checkoutPlan, aheadArgs, newBranchPlan, detachPlan, fetchArgs, blockedBy, indexOnly,
-  fileAtArgs, fileRows, absentAt, revisionTitle,
+  fileAtArgs, fileRows, absentAt, revisionTitle, FILE_MAX_LINES,
 } from "../mods/aidea/git.js";
 
 const H1 = "1".repeat(40);
@@ -463,4 +463,11 @@ test("absentAt：檔案在那個提交裡不存在（被該提交刪除）", () 
 test("revisionTitle：檔名加上括號裡的 7 碼雜湊，與 diff 分頁的標題不同", () => {
   assert.equal(revisionTitle("src/app/main.js", H1), "main.js (1111111)");
   assert.notEqual(revisionTitle("a.js", H1), diffTitle("a.js", H1));
+});
+
+test("fileRows：超過行數上限時截斷，最後一列說明還有幾行", () => {
+  const rows = fileRows({ code: 0, stdout: "x\n".repeat(FILE_MAX_LINES + 5), stderr: "" });
+  assert.equal(rows.length, FILE_MAX_LINES + 1);
+  assert.equal(rows[FILE_MAX_LINES - 1].new, FILE_MAX_LINES);
+  assert.deepEqual(rows[FILE_MAX_LINES], { kind: "", text: "… 5 more lines not shown" });
 });

@@ -149,6 +149,8 @@ export async function runGitScript(view, repo, cx) {
     let error;
     if (view.repo !== repo) error = "the panel now shows another repository";
     else if (view.busy) error = "an operation is running";
+    // A mouse cannot click a hidden panel, and hidden means no git: the script stops the same way.
+    else if (!view.shown()) error = "the panel was hidden";
     else {
       try {
         error = runStep(view, repo, step, cx);

@@ -5,6 +5,7 @@ export const PAGE = 200;
 const NEAR_END = 50;
 export const DIFF_MAX_LINES = 1500;
 export const DIFF_MAX_LINE_LENGTH = 4000;
+export const FILE_MAX_LINES = 20000;
 
 // Read commands must not take the index lock: the user may be running git in a terminal at the same time.
 const READ = ["--no-optional-locks"];
@@ -179,10 +180,12 @@ export function fileRows({ code, stdout, stderr }) {
   if (stdout.includes("\0")) return [{ kind: "", text: "Binary file" }];
   const lines = stdout.split("\n");
   if (lines[lines.length - 1] === "") lines.pop();
-  return lines.map((raw, i) => {
+  const rows = lines.slice(0, FILE_MAX_LINES).map((raw, i) => {
     const line = untab(raw);
     return { kind: " ", new: i + 1, text: line.length > DIFF_MAX_LINE_LENGTH ? `${line.slice(0, DIFF_MAX_LINE_LENGTH)}…` : line };
   });
+  if (lines.length > FILE_MAX_LINES) rows.push({ kind: "", text: `… ${lines.length - FILE_MAX_LINES} more lines not shown` });
+  return rows;
 }
 
 // A commit that deletes a file has no version of it; its parent does.

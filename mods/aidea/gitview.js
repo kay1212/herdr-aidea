@@ -93,9 +93,13 @@ export class GitView {
       for (;;) {
         const c = await nextCommand();
         // The editor's commands reach this copy too; anything else is not for the git panel.
-        if (c === "focus") this.handle.focus();
-        else if (c === "git-script") this.startScript(cx);
-        cx.notify();
+        // A throw here would end the loop and the panel would never see another command.
+        try {
+          if (c === "focus") this.handle.focus();
+          else if (c === "git-script") this.startScript(cx);
+          else continue;
+          cx.notify();
+        } catch {}
       }
     });
   }

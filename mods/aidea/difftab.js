@@ -58,14 +58,16 @@ function load(diff, cx) {
         rows = fileDiffRows(await git(fileDiffArgs(diff.hash, diff.path)), diff.binary);
       }
     } catch (e) {
-      rows = [{ kind: "", text: diffFailure(String(e?.message ?? e)) }];
+      const text = diffFailure(String(e?.message ?? e));
+      rows = [{ kind: "", text: diff.mode === "file" ? text.replace(/^Diff /, "File ") : text }];
     }
     const exists = await exec("test", ["-f", diff.file]).catch(() => null);
     if (diff.released) return;
     diff.rows = rows;
     diff.shown = shown;
-    diff.longest = Math.max(0, ...rows.map((row) => row.text.length));
-    diff.digits = String(Math.max(0, ...rows.map((row) => Math.max(row.old ?? 0, row.new ?? 0)))).length;
+    // Not Math.max(...rows): a whole file can have more rows than a call can take as arguments.
+    diff.longest = rows.reduce((max, row) => Math.max(max, row.text.length), 0);
+    diff.digits = String(rows.reduce((max, row) => Math.max(max, row.old ?? 0, row.new ?? 0), 0)).length;
     diff.canOpen = exists?.code === 0;
     diff.loading = false;
     cx.notify();

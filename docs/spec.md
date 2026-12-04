@@ -349,7 +349,7 @@ GP 章的每一條都是 2026-12-04 照程式與 change `git-log-panel` 的規�
 - **GP-26** 二進位檔在檔案清單裡顯示 `binary`、沒有行數（由 git 的 numstat 判斷），它的 diff 分頁顯示 `Binary file changed`；其他沒有 `@@` 的輸出（空檔案、只改權限）顯示 `No text diff`。〔未驗證〕（對應：git-panel「提交詳情與 diff」：二進位檔；`No text diff` 出自程式）
 - **GP-27** diff 最多顯示 1500 行，單行超過 4000 字元就截斷，被截掉時最後一列說明；`exec` 失敗而訊息提到輸出過大（`too large`、`exceed`、`MiB`）時顯示 `Diff is too large to show`，其他失敗顯示 `exec` 的訊息；`git show` 結束碼不是 0 時顯示 git 的訊息。〔未驗證〕（設計 D7；`exec` 超過 8 MiB 時的訊息內容沒有確認過）
 - **GP-28** diff 分頁上方一列的 `Open File` 在同一個編輯器以一般分頁打開工作目錄裡的該檔案；工作目錄裡沒有這個檔案（載入 diff 時以 `test -f` 判斷）時不能按，滑鼠移上去顯示 `This file is not in the working tree now`。看舊提交時常見：檔案後來被搬走或刪除。〔未驗證〕（對應：git-panel「提交詳情與 diff」：從 diff 打開檔案、工作目錄裡已經沒有這個檔案）
-- **GP-28a** diff 分頁上方的 `Open Repository Version` 另開一個唯讀分頁（標題 `<檔名> (<短雜湊>)`），顯示該檔案在那個提交當時的完整內容（`git show <雜湊>:<路徑>`），只有一欄行號，沒有語法上色；上方標 `at <短雜湊> · read-only`，並保留 `Open File`。該提交刪除了這個檔案時改顯示它的父提交裡的內容，上方標 `before <短雜湊>`。空檔顯示 `Empty file`，二進位檔顯示 `Binary file`。這種分頁與 diff 分頁一樣不能編輯、不存檔、不進分頁清單。〔未驗證〕（對應：git-panel「提交詳情與 diff」：看那個提交當時的整個檔案、該提交刪除了這個檔案）
+- **GP-28a** diff 分頁上方的 `Open Repository Version` 另開一個唯讀分頁（標題 `<檔名> (<短雜湊>)`），顯示該檔案在那個提交當時的完整內容（`git show <雜湊>:<路徑>`），只有一欄行號，沒有語法上色；上方標 `at <短雜湊> · read-only`，並保留 `Open File`。該提交刪除了這個檔案時改顯示它的父提交裡的內容，上方標 `before <短雜湊>`。空檔顯示 `Empty file`，二進位檔顯示 `Binary file`。最多顯示 20000 行，超過時最後一列說明還有幾行沒顯示。這種分頁與 diff 分頁一樣不能編輯、不存檔、不進分頁清單。〔未驗證〕（對應：git-panel「提交詳情與 diff」：看那個提交當時的整個檔案、該提交刪除了這個檔案）
 
 ### 隱藏再顯示之後的狀態
 
