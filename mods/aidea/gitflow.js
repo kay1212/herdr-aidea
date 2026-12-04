@@ -127,6 +127,21 @@ export async function smartCheckout(run, plan, { target, token }) {
     const restored = await run(args);
     return failed(restored) ? failure(args, restored) : null;
   };
+  // A second snapshot built the same way as the backup: equal trees mean the working tree and the index hold
+  // everything the backup holds. `git diff <hash>` cannot tell, because the backup keeps a staged new file that
+  // was deleted from the working tree.
+  const sameAsBackup = async () => {
+    const snapArgs = ["stash", "create", "aidea: Smart Checkout check"];
+    const snap = await run(snapArgs);
+    if (failed(snap)) return { failed: failure(snapArgs, snap) };
+    const now = snap.stdout.trim();
+    if (!now) return { same: false };
+    const treesArgs = ["rev-parse", `${now}^{tree}`, `${now}^2^{tree}`, `${hash}^{tree}`, `${hash}^2^{tree}`];
+    const trees = await run(treesArgs);
+    if (failed(trees)) return { failed: failure(treesArgs, trees) };
+    const [tree, index, backupTree, backupIndex] = trees.stdout.split("\n");
+    return { same: tree === backupTree && index === backupIndex };
+  };
   const abort = async (cause, { indexCleared = false } = {}) => {
     const restoreFailed = indexCleared ? await restoreIndex() : null;
     const dropFailed = restoreFailed ? null : await dropBackup();
@@ -160,22 +175,23 @@ export async function smartCheckout(run, plan, { target, token }) {
   }
 
   const [verb, ...rest] = plan.steps[0];
-  const switchArgs = [verb, "--merge", ...rest];
+  // Step 4 turned staged new files into untracked ones; one that is also ignored would otherwise be overwritten silently.
+  const switchArgs = [verb, "--merge", "--no-overwrite-ignore", ...rest];
   const switched = await run(switchArgs);
   if (failed(switched)) {
-    // git refuses before touching the working tree, so only the index can differ; a moved HEAD means someone else acted.
+    const notSwitched = (fields) => finish("not-switched", { origin, failed: failure(switchArgs, switched), ...fields });
+    // A killed or timed-out git may have stopped after rewriting the working tree, so nothing is touched.
+    if (switched.code === -1) return notSwitched({ state: "interrupted", backup: withBackup(true) });
     const now = await readHead(run);
-    if (!sameHead(now, origin)) {
-      return finish("not-switched", { origin, failed: failure(switchArgs, switched), headMoved: true, backup: withBackup(true) });
-    }
+    if (!sameHead(now, origin)) return notSwitched({ state: "unverified", headMoved: true, backup: withBackup(true) });
     const restoreFailed = indexCleared ? await restoreIndex() : null;
-    const dropFailed = restoreFailed ? null : await dropBackup();
-    return finish("not-switched", {
-      origin,
-      failed: failure(switchArgs, switched),
-      restoreFailed,
-      backup: withBackup(Boolean(restoreFailed || dropFailed)),
-    });
+    if (restoreFailed) return notSwitched({ state: "unverified", restoreFailed, backup: withBackup(true) });
+    // git resets the working tree before merging the changes back, so a failure can come after files were rewritten.
+    const check = await sameAsBackup();
+    if (check.failed) return notSwitched({ state: "unverified", checkFailed: check.failed, backup: withBackup(true) });
+    if (!check.same) return notSwitched({ state: "changed", backup: withBackup(true) });
+    const cleanupFailed = await dropBackup();
+    return notSwitched({ state: "unchanged", cleanupFailed, backup: withBackup(Boolean(cleanupFailed)) });
   }
 
   const conflictArgs = ["diff", "--name-only", "--diff-filter=U", "-z"];

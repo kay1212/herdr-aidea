@@ -252,8 +252,9 @@ test("Smart Checkout when switching fails for another reason restores everything
   const snap = snapshot(dir);
   const res = await smartCheckout(run, { steps: [["switch", "nosuch"]], note: "" }, { target: "nosuch", token: TOKEN });
   assert.equal(res.outcome, "not-switched");
-  assert.deepEqual(res.failed.command, ["switch", "--merge", "nosuch"]);
+  assert.deepEqual(res.failed.command, ["switch", "--merge", "--no-overwrite-ignore", "nosuch"]);
   assert.notEqual(res.failed.result.code, 0);
+  assert.equal(res.state, "unchanged");
   assert.equal(res.backup.kept, false);
   assert.equal(res.head.branch, "main");
   assert.deepEqual(snapshot(dir), snap);
@@ -272,8 +273,109 @@ test("Smart Checkout blocked by a staged new file that becomes untracked restore
   const res = await smartCheckout(run, { steps: [["switch", "withnew"]], note: "" }, { target: "withnew", token: TOKEN });
   assert.equal(res.outcome, "not-switched");
   assert.match(res.failed.result.stderr, /Untracked working tree file .new\.txt. would be overwritten/);
+  assert.equal(res.state, "unchanged");
   assert.deepEqual(snapshot(dir), snap);
   assert.equal(read(dir, "new.txt"), "mine\n");
+  assert.equal(aideaRefs(dir), "");
+  assert.deepEqual(stashes(dir), stashesBefore);
+});
+
+test("Smart Checkout with staged-only versions, when the switch is refused, verifies the repo is as before", async (t) => {
+  const { dir, run, stashesBefore } = fixture(t);
+  write(dir, "a.txt", numbered({ 10: "10-staged" }));
+  git(dir, "add", "a.txt");
+  write(dir, "a.txt", numbered());
+  write(dir, "ghost.txt", "ghost\n");
+  git(dir, "add", "ghost.txt");
+  fs.rmSync(path.join(dir, "ghost.txt"));
+  write(dir, "b.txt", numbered({ 10: "10-local" }));
+  const snap = snapshot(dir);
+  const res = await smartCheckout(run, { steps: [["switch", "nosuch"]], note: "" }, { target: "nosuch", token: TOKEN });
+  assert.equal(res.outcome, "not-switched");
+  assert.equal(res.state, "unchanged");
+  assert.equal(res.backup.kept, false);
+  assert.deepEqual(snapshot(dir), snap);
+  assert.equal(aideaRefs(dir), "");
+  assert.deepEqual(stashes(dir), stashesBefore);
+});
+
+test("Smart Checkout keeps the backup when the switch fails after rewriting the working tree", async (t) => {
+  const { dir, run, stashesBefore } = fixture(t);
+  dirtyOverlap(dir);
+  const partial = (args, opts) => {
+    if (args[0] === "switch" && args.includes("--merge")) {
+      write(dir, "a.txt", git(dir, "show", "top:a.txt"));
+      return Promise.resolve({ code: 128, stdout: "", stderr: "fatal: died midway" });
+    }
+    return run(args, opts);
+  };
+  const res = await smartCheckout(partial, toTop, { target: "top", token: TOKEN });
+  assert.equal(res.outcome, "not-switched");
+  assert.equal(res.head.branch, "main");
+  assert.equal(res.backup.kept, true);
+  assert.equal(git(dir, "rev-parse", REF).trim(), res.backup.hash);
+  assert.equal(res.state, "changed");
+  assert.equal(git(dir, "show", `${res.backup.hash}:a.txt`), numbered({ 10: "10-local" }));
+  assert.deepEqual(stashes(dir), stashesBefore);
+});
+
+test("Smart Checkout keeps the backup and restores nothing when the switch process did not finish", async (t) => {
+  const { dir, run, stashesBefore } = fixture(t);
+  write(dir, "a.txt", numbered({ 10: "10-staged" }));
+  git(dir, "add", "a.txt");
+  write(dir, "b.txt", numbered({ 10: "10-local" }));
+  const spy = record((args, opts) => (args[0] === "switch" && args.includes("--merge")
+    ? Promise.resolve({ code: -1, stdout: "", stderr: "timed out" })
+    : run(args, opts)));
+  const res = await smartCheckout(spy, toTop, { target: "top", token: TOKEN });
+  assert.equal(res.outcome, "not-switched");
+  assert.equal(res.backup.kept, true);
+  assert.equal(git(dir, "rev-parse", REF).trim(), res.backup.hash);
+  assert.equal(res.state, "interrupted");
+  assert.equal(spy.calls.some((a) => a[0] === "read-tree"), false);
+  assert.deepEqual(stashes(dir), stashesBefore);
+});
+
+test("Smart Checkout keeps the backup when checking the repo after a refused switch fails", async (t) => {
+  const { dir, run, stashesBefore } = fixture(t);
+  dirtyOverlap(dir);
+  let creates = 0;
+  const broken = (args, opts) => {
+    if (args[0] === "stash" && args[1] === "create" && ++creates === 2) {
+      return Promise.resolve({ code: 1, stdout: "", stderr: "broken" });
+    }
+    return run(args, opts);
+  };
+  const res = await smartCheckout(broken, { steps: [["switch", "nosuch"]], note: "" }, { target: "nosuch", token: TOKEN });
+  assert.equal(res.outcome, "not-switched");
+  assert.equal(res.state, "unverified");
+  assert.equal(res.checkFailed.result.stderr, "broken");
+  assert.equal(res.backup.kept, true);
+  assert.equal(git(dir, "rev-parse", REF).trim(), res.backup.hash);
+  assert.deepEqual(stashes(dir), stashesBefore);
+});
+
+test("Smart Checkout does not overwrite a staged new file that is also ignored", async (t) => {
+  const { dir, run, stashesBefore } = fixture(t);
+  write(dir, ".gitignore", "gen.txt\n");
+  commitAll(dir, "ignore gen.txt");
+  git(dir, "switch", "-q", "-c", "gen");
+  write(dir, "gen.txt", "theirs\n");
+  git(dir, "add", "-f", "gen.txt");
+  git(dir, "commit", "-q", "-m", "gen");
+  git(dir, "switch", "-q", "main");
+  write(dir, "gen.txt", "mine\n");
+  git(dir, "add", "-f", "gen.txt");
+  const plan = { steps: [["switch", "gen"]], note: "" };
+  const plain = await runPlan(run, plan);
+  assert.equal(blockedBy(plain.result.stderr), "tracked");
+  const snap = snapshot(dir);
+  const res = await smartCheckout(run, plan, { target: "gen", token: TOKEN });
+  assert.equal(res.outcome, "not-switched");
+  assert.equal(res.state, "unchanged");
+  assert.equal(res.head.branch, "main");
+  assert.equal(read(dir, "gen.txt"), "mine\n");
+  assert.deepEqual(snapshot(dir), snap);
   assert.equal(aideaRefs(dir), "");
   assert.deepEqual(stashes(dir), stashesBefore);
 });
@@ -526,6 +628,7 @@ test("Smart Checkout keeps the backup when restoring the index fails after the s
   assert.equal(res.outcome, "not-switched");
   assert.equal(res.backup.kept, true);
   assert.equal(res.restoreFailed.result.stderr, "nope");
+  assert.equal(res.state, "unverified");
   assert.equal(git(dir, "rev-parse", REF).trim(), res.backup.hash);
   assert.deepEqual(stashes(dir), stashesBefore);
 });
@@ -543,6 +646,7 @@ test("Smart Checkout keeps the backup and says so when HEAD moved before the fai
   const res = await smartCheckout(moved, toTop, { target: "top", token: TOKEN });
   assert.equal(res.outcome, "not-switched");
   assert.equal(res.headMoved, true);
+  assert.equal(res.state, "unverified");
   assert.equal(res.backup.kept, true);
   assert.equal(git(dir, "rev-parse", REF).trim(), res.backup.hash);
   assert.deepEqual(stashes(dir), stashesBefore);

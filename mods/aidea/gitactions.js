@@ -310,17 +310,9 @@ async function smartOutcome(view, repo, plan, label) {
     case "nothing-to-carry":
       repo.notice = notice("info", `Smart Checkout found no changes to carry. On ${here}.`);
       break;
-    case "not-switched": {
-      const lines = [...failureLines(res.failed)];
-      if (res.restoreFailed) lines.push("Restoring the staged state failed:", ...failureLines(res.restoreFailed));
-      if (res.backup?.kept) lines.push(...backupLines(res.backup));
-      const title = res.headMoved
-        ? `HEAD moved while Smart Checkout was running: now on ${here}. Nothing was restored.`
-        : res.restoreFailed ? `Smart Checkout could not switch. On ${here}.`
-          : `Smart Checkout could not switch. On ${here}, with your changes and staged state as before.`;
-      repo.notice = notice("error", title, lines);
+    case "not-switched":
+      repo.notice = notice("error", notSwitchedTitle(res, here), notSwitchedLines(res));
       break;
-    }
     default: {
       const lines = [...(res.failed ? failureLines(res.failed) : [])];
       if (res.restoreFailed) lines.push("Restoring the staged state failed:", ...failureLines(res.restoreFailed));
@@ -328,6 +320,23 @@ async function smartOutcome(view, repo, plan, label) {
       repo.notice = notice("error", `Smart Checkout stopped before switching. On ${here}.`, lines);
     }
   }
+}
+
+// "As before" only when gitflow compared the repo with the backup and found them equal.
+function notSwitchedTitle(res, here) {
+  if (res.state === "interrupted") return `Smart Checkout's switch did not finish. On ${here}; files may be partly switched. Nothing was restored.`;
+  if (res.headMoved) return `HEAD moved while Smart Checkout was running: now on ${here}. Nothing was restored.`;
+  if (res.restoreFailed) return `Smart Checkout could not switch, and restoring the staged state failed. On ${here}.`;
+  if (res.state === "unchanged") return `Smart Checkout could not switch. On ${here}, with your changes and staged state as before.`;
+  if (res.state === "changed") return `Smart Checkout could not switch. On ${here}, but your files or staged state no longer match the backup.`;
+  return `Smart Checkout could not switch. On ${here}. Could not check that your changes are as before.`;
+}
+
+function notSwitchedLines(res) {
+  const lines = [...failureLines(res.failed)];
+  if (res.restoreFailed) lines.push("Restoring the staged state failed:", ...failureLines(res.restoreFailed));
+  if (res.checkFailed) lines.push("Comparing the repository with the backup failed:", ...failureLines(res.checkFailed));
+  return [...lines, ...cleanupLines(res)];
 }
 
 function conflictNotice(view, repo, plan, res) {
