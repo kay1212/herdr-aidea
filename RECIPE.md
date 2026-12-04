@@ -138,7 +138,7 @@ Esc 先關右鍵選單，再關指令列，最後關結果面板。
 
 - 分支樹：`HEAD`、`Local`、`Remote` 三組，名稱裡的 `/` 是可收合的資料夾；目前分支有 `●`，有上游時顯示 `↑n ↓m`；上方的搜尋框不分大小寫比對分支名稱。點分支改變提交清單顯示的對象。
 - 提交清單：由新到舊，每列有訊息第一行、指向它的分支與標籤、作者、日期；捲到接近尾端時載入下一批（每批 200 筆）。
-- 詳情：點一列看完整訊息、雜湊、作者、日期與變更的檔案（新增與刪除的行數）；點檔案看它的 diff，`← Files` 回到清單，`Open` 在編輯器打開該檔。合併提交與第一個父提交比較。
+- 詳情：點一列看完整訊息、雜湊、作者、日期與變更的檔案（新增與刪除的行數）；點檔案時在 `aidea` 編輯器開一個 diff 分頁（標題 `<檔名> @ <短雜湊>`，唯讀，不會存進分頁清單），分頁上方的 `Open File` 打開工作目錄裡的該檔。合併提交與第一個父提交比較。
 
 標題列右邊有 `Fetch`（`git fetch --all --prune`）與 `⟳`（重新整理）。面板顯示時每 3 秒檢查一次分支與 HEAD，在終端機裡切分支或提交之後會跟上。
 
@@ -161,8 +161,8 @@ Esc 先關右鍵選單，再關指令列，最後關結果面板。
 - 來自 `gpui-base`：`Editor`、`EditorState`、`Input`、`InputState`、`ScrollHandle`、`Scrollbar`、`v_virtual_list`、`VirtualListScrollHandle`、`h_resizable`、`resizable_panel`、`v_flex`、`h_flex`。
 - 來自 `herdr`：`exec`、`readTextFile`、`writeTextFile`、`nextCommand`、`openOverlay`、`closeOverlay`、`panes`、`focused`、`spaces`、`shared`、`setShared`、`run`、`props`、`theme`、`settings`、`window`、`checking`、`watchFolder`、`layout`、`layouts`、`notify`。
 - 執行的 app 指令：`tab.new`、`tab.select`、`pane.focus`、`layout.toggle`（命令面板的 `aidea: Toggle Git Panel` 與 cmd-alt-g 也用它）、`layout.show`、`layout.hide`、`layout.set`、`layout.clone`。
-- 執行的外部程式：`git`（git 面板：讀取用 `for-each-ref`、`remote`、`symbolic-ref`、`rev-parse`、`rev-list --count`、`log`、`show`，都加 `--no-optional-locks`；改動用 `switch`、`merge --ff-only`、`fetch --all --prune`，Smart Checkout 另用 `stash create`、`stash store`、`stash list`、`update-ref`、`diff`（`--cached --quiet`、`--name-only`）、`reset`、`restore`、`read-tree`、`rev-parse`，並以 `env LC_ALL=C` 執行）、`rg`、`codegraph`（`query`、`callers`，帶 `--json`）、`git rev-parse --show-toplevel`、`git ls-files`、`ls -1Ap`、`test -d`、`test -f`（git 面板詳情欄的 `Open`）、`sh -c`（把 `rg` 接到 `head`；建立檔案時用 noclobber）、`perl -e`（精確搬移：只用 `rename`，目的已存在就拒絕）、`mkdir`、`cp -R`、`rm -rf`、`rmdir`（右鍵選單的建立、複製與清理暫存資料夾）、`/usr/bin/trash -s`（右鍵選單的 Delete…）。
-- shared 狀態：`aidea.panes`（根目錄 → 窗格 id）、`aidea.open`（最近一次開檔要求）、`aidea.recent`（根目錄 → 最多 40 個路徑）。localStorage：`aidea.tabs:<根目錄>`；git 面板另有 `aidea.git.cols`（左右兩欄的寬度）與 `aidea.git:<根目錄>`（選到的分支與收合的資料夾）。Smart Checkout 進行中會在 repo 裡留一個 `refs/aidea/smart-checkout/<代號>` 的備份 ref，結束時移除（怎麼取回見 `docs/internals.md`）。
+- 執行的外部程式：`git`（git 面板：讀取用 `for-each-ref`、`remote`、`symbolic-ref`、`rev-parse`、`rev-list --count`、`log`、`show`，都加 `--no-optional-locks`；改動用 `switch`、`merge --ff-only`、`fetch --all --prune`，Smart Checkout 另用 `stash create`、`stash store`、`stash list`、`update-ref`、`diff`（`--cached --quiet`、`--name-only`）、`reset`、`restore`、`read-tree`、`rev-parse`，並以 `env LC_ALL=C` 執行）、`rg`、`codegraph`（`query`、`callers`，帶 `--json`）、`git rev-parse --show-toplevel`、`git ls-files`、`ls -1Ap`、`test -d`、`test -f`（diff 分頁的 `Open File`）、`sh -c`（把 `rg` 接到 `head`；建立檔案時用 noclobber）、`perl -e`（精確搬移：只用 `rename`，目的已存在就拒絕）、`mkdir`、`cp -R`、`rm -rf`、`rmdir`（右鍵選單的建立、複製與清理暫存資料夾）、`/usr/bin/trash -s`（右鍵選單的 Delete…）。
+- shared 狀態：`aidea.panes`（根目錄 → 窗格 id）、`aidea.open`（最近一次開檔要求）、`aidea.diff`（最近一次開 diff 分頁的要求）、`aidea.recent`（根目錄 → 最多 40 個路徑）。localStorage：`aidea.tabs:<根目錄>`；git 面板另有 `aidea.git.cols`（左右兩欄的寬度）與 `aidea.git:<根目錄>`（選到的分支與收合的資料夾）。Smart Checkout 進行中會在 repo 裡留一個 `refs/aidea/smart-checkout/<代號>` 的備份 ref，結束時移除（怎麼取回見 `docs/internals.md`）。
 - `keys.json`：`global` 七個鍵，以及與 `editor.js` 的 `KEYS` 陣列一致的 `mod:aidea` 區段 24 個鍵。
 - 圖檔：`mods/aidea/open-aidea.svg`（按鈕圖示，16×16 全彩）。不連網路。
 

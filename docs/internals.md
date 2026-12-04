@@ -28,6 +28,7 @@ mods/aidea/
   tree.js      專案樹右鍵選單的判斷（項目、名稱檢查、貼上目的、路徑改寫、刪除的判斷、位置、鎖），不匯入 Herdr 模組（測試在 tests/tree.test.mjs）
   fsops.js     檔案操作（建立、精確搬移、複製、丟進垃圾桶），完全沒有 import，exec 由呼叫的人傳入（測試在 tests/fsops.test.mjs，對暫存資料夾的真實檔案執行）
   treemenu.js  右鍵選單的畫面、各項目的動作、操作後的同步（見 1.7）
+  difftab.js   編輯窗格裡的 diff 分頁：開分頁、讀 diff、畫 diff、釋放捲動 handle（見 3 的「diff 分頁」與 12.11）
   gitview.js   底部 git 面板（GitView）：畫面、每個 repo 的狀態、重新整理與輪詢（見 12）
   gitactions.js git 面板的右鍵選單、新分支輸入列、訊息區與會改動 repo 的操作；把 Herdr 的 exec 包成執行函式（見 12）
   git.js       git 面板的純邏輯：組參數、解析輸出、分支樹、diff 列、切換計畫；完全沒有 import（測試在 tests/git.test.mjs）
@@ -377,6 +378,21 @@ mod 無法得知自己的窗格 id，所以：
 
 已知弱點：背景建立但從未顯示過的分頁不會登記（mod 在第一次顯示時才 `init`）。
 
+### diff 分頁
+
+git 面板要看某個提交的某個檔案時，編輯器開一個 diff 分頁（`difftab.js` 的 `openDiffTab`）。分頁物件是 `{ path: null, state: null, diff, dirty: false, ... }`，`diff` 存 `root`、`hash`、`path`（repo 內的相對路徑）、`file`（工作目錄裡的絕對路徑）、讀到的列、`canOpen`，以及這個分頁自己的兩個捲動 handle（`VirtualListScrollHandle` 給縱向的虛擬清單、`ScrollHandle` 給橫向捲動），關分頁或工作區被丟掉時 `releaseDiff` 釋放。同一個 `hash` 加 `path` 只開一個。
+
+它沒有 `state`，所以編輯器裡以 `tab.state` 把關的地方都自然跳過它：存檔、尋找取代、跳到行、結構、補全、定義、引用、行操作、`tick` 的游標、`pollDisk`、點擊跳轉（編輯器元素根本不畫）、`here()`／`record()`（不進歷史）。另外明確排除的地方：
+
+- `persist`：只存沒有 `diff` 的分頁，`active` 換算成在檔案分頁裡的位置（作用中的是 diff 分頁時存 0）。
+- 分頁列：標題用 `diffTitle`；同名時的上一層資料夾取 `diff.file`。
+- 麵包屑列：diff 分頁不畫（標題列已經有完整路徑）。
+- `copyPath`：沒有 `path` 就不做事。
+- `treemenu.js`：搬移時跳過沒有 `path` 的分頁；刪除時以空字串代替，`removedBy` 對空字串一律是假，所以 diff 分頁不會被關掉也不會被標成已刪除（`tests/tree.test.mjs` 有一條測這個前提）。
+- 狀態列不顯示存檔狀態與語言；`open` 不會因為 diff 分頁而找錯分頁（比對的是 `path`）。
+
+`Open File` 直接呼叫 `view.open(diff.file)`，在同一個工作區開一般分頁；能不能按是讀 diff 時以 `test -f` 判斷一次的結果。
+
 ### 窗格標題
 
 Herdr 的窗格標題取 `pane.name`，沒有名字時取 `pane.title`；mod 窗格的 `title` 是 mod 資料夾名稱。資料夾叫 `aidea`，所以編輯窗格一出現標題就是 `aidea`，編輯器不需要也不會替窗格命名（`pane.rename`）。要換顯示的名稱就得改資料夾名稱，連帶所有識別碼都要跟著改。
@@ -522,7 +538,7 @@ herdr-app do pane.close '{"pane":"<測試窗格 id>"}'
 
 ### 12.1 原則：以 JetBrains 為準
 
-行為、用詞、預設值能對齊 JetBrains 的 Git 視窗就對齊，之後幾批也適用；拿不準時先查 JetBrains 怎麼做，不自己發明。已經對齊的：切分支與建分支都從右鍵選單、選單用詞（`Checkout`、`New Branch from '<name>'…`、`Checkout Revision`）、新分支建立後切過去、fetch 固定帶 `--prune`、切遠端分支時把落後的同名本地分支更新到遠端的位置、分支樹分成 `HEAD`／`Local`／`Remote`。
+行為、用詞、預設值能對齊 JetBrains 的 Git 視窗就對齊，之後幾批也適用；拿不準時先查 JetBrains 怎麼做，不自己發明。已經對齊的：切分支與建分支都從右鍵選單、選單用詞（`Checkout`、`New Branch from '<name>'…`、`Checkout Revision`）、新分支建立後切過去、fetch 固定帶 `--prune`、切遠端分支時把落後的同名本地分支更新到遠端的位置、分支樹分成 `HEAD`／`Local`／`Remote`、提交的檔案 diff 開在編輯區（原本試過整個詳情欄換成 diff，太窄）。
 
 刻意沒對齊的（design D0）：
 
@@ -533,15 +549,14 @@ herdr-app do pane.close '{"pane":"<測試窗格 id>"}'
 | 還原修改時衝突，開合併對話框 | 列出衝突的檔案，提供 `Keep Changes` 與 `Roll Back`，衝突在編輯器裡改 | 沒有三欄式合併工具 |
 | 同名本地分支有自己的提交時問 Drop Local Commits 或 Rebase onto Remote | 只切過去並說明 | 這兩個動作留到之後 |
 | 新分支對話框有 Checkout branch 與 Overwrite existing branch | 一律建立後切過去，不覆蓋 | 輸入只有一列名稱 |
-| 檔案的 diff 開在編輯區 | 開在詳情欄裡，整欄換成 diff | 編輯器元件畫不了 diff |
 | 分支樹有最愛、線圖、篩選 | 沒有 | 之後的批次 |
 
 ### 12.2 檔案與角色
 
-- `git.js`：沒有任何 import。每個 `*Args()` 回傳 `git` 後面的參數陣列；`parseRefs`、`parseLog`、`parseShow`、`parseNumstat` 解析輸出；`buildTree`／`flattenTree` 把分支攤平成列；`diffRows`、`formatDate`、`nextPage`；`checkoutPlan`、`detachPlan`、`newBranchPlan` 產生計畫；`blockedBy`、`indexOnly`、`headState` 是 Smart Checkout 的判斷。
+- `git.js`：沒有任何 import。每個 `*Args()` 回傳 `git` 後面的參數陣列；`parseRefs`、`parseLog`、`parseShow`、`parseNumstat` 解析輸出；`buildTree`／`flattenTree` 把分支攤平成列；`diffRows`、`fileDiffRows`、`diffFailure`、`diffTitle`（diff 分頁用）、`formatDate`、`nextPage`；`checkoutPlan`、`detachPlan`、`newBranchPlan` 產生計畫；`blockedBy`、`indexOnly`、`headState` 是 Smart Checkout 的判斷。
 - `gitflow.js`：只匯入 `git.js`。四個流程 `runPlan`、`smartCheckout`、`keepChanges`、`rollBack`，執行 git 的函式由呼叫者傳入。design D1 原本把它們寫在 `git.js`，實作時拆出來，讓 `git.js` 維持「沒有任何 import」。
 - `gitactions.js`：右鍵選單（`menuItems`、`renderGitMenu`）、新分支輸入列、訊息區（`renderNotice`）、`checkout`／`smart`／`keep`／`roll`／`fetchAll` 這些把流程的結果翻成訊息的函式，以及把 `exec` 包成執行函式的 `gitRunner`。匯入 Herdr，不能單元測。
-- `gitview.js`：`GitView`，畫面、每個 repo 的狀態、重新整理、輪詢、分批載入、diff。匯入 `lib.js`（`gitRoot`、`openFile`、`basename`）與 `dock.js`（`panelState`、`nextContext`、`touch`、`pickEviction`）。
+- `gitview.js`：`GitView`，畫面、每個 repo 的狀態、重新整理、輪詢、分批載入；點檔案時用 `lib.js` 的 `openDiff` 請編輯器開 diff 分頁，自己不畫 diff。匯入 `lib.js`（`gitRoot`、`openDiff`、`basename`）與 `dock.js`（`panelState`、`nextContext`、`touch`、`pickEviction`）。
 - `main.js`：`p.role === "git"` 時用 `GitView`。`mod.json` 的 `palette` 多一條 `aidea: Toggle Git Panel`，根目錄 `keys.json` 的 `global` 多 `cmd-alt-g`。
 - `setup.js`：多一個節點 `gitPanel()` 與 `belowWork()` 找位置；`planSetup` 的 `added`、`missing` 各多 `git` 欄位（見 1.6）。
 
@@ -562,7 +577,7 @@ herdr-app do pane.close '{"pane":"<測試窗格 id>"}'
 
 - 欄位用 NUL、紀錄用 `%x1e` 分隔，訊息裡的任何字元都不會破壞解析。`%P`（父提交）畫面上還用不到，先存著給之後的線圖。
 - 附註標籤的 `objectname` 是 tag 物件自己的雜湊，所以多取 `*objectname`，有值就用它。
-- `--diff-merges=first-parent` 需要 git 2.31 以上（本機 2.50.1）；舊版會在詳情欄顯示 git 的錯誤。
+- `--diff-merges=first-parent` 需要 git 2.31 以上（本機 2.50.1）；舊版會在詳情欄與 diff 分頁顯示 git 的錯誤。
 - ref 的寫法：`git switch` 後面的分支名稱用短名稱（它拒絕完整的 `refs/heads/…`）；其餘位置一律完整的 ref 名稱或雜湊，分支與標籤同名時才沒有歧義。
 - 切遠端分支而本地沒有同名分支時用 `switch -c <名稱> --track refs/remotes/<遠端>/<名稱>`，不用 `switch --track <遠端>/<名稱>`：遠端名稱含 `/` 時 git 只去掉第一個 `/` 之前的部分，會建出名稱錯誤的分支。
 
@@ -578,9 +593,9 @@ herdr-app do pane.close '{"pane":"<測試窗格 id>"}'
 
 ### 12.5 狀態與保存
 
-- 每個 repo 一份狀態（`newRepo()`）：選取的分支、收合的資料夾、搜尋字、refs 與樹、已載入的提交、選取的提交與詳情、diff、訊息區、`smart`（等著 `Keep Changes`／`Roll Back` 的結果）、兩個捲動 handle。捲動 handle（`VirtualListScrollHandle`）沒有「設定位置」的方法，不能共用一個再設回去，所以每個 repo 各持有一個。
+- 每個 repo 一份狀態（`newRepo()`）：選取的分支、收合的資料夾、搜尋字、refs 與樹、已載入的提交、選取的提交與詳情、選取的檔案（`repo.file`，只用來標出那一列）、訊息區、`smart`（等著 `Keep Changes`／`Roll Back` 的結果）、兩個捲動 handle。捲動 handle（`VirtualListScrollHandle`）沒有「設定位置」的方法，不能共用一個再設回去，所以每個 repo 各持有一個。
 - 最多保留 8 個 repo（`dock.js` 的 `touch`、`pickEviction`），超過時丟掉最久沒用的並呼叫兩個 handle 的 `release()`；有操作在跑或有 `smart` 在等的 repo 不丟。被丟掉的 repo 若還有非同步的結果回來，用 `repo.released` 擋掉，避免碰已經釋放的 handle。
-- 記憶體：上面全部。`localStorage`（Herdr 重開後還在）：`aidea.git.cols`（左右兩欄的寬度，`[左, 右]`）、`aidea.git:<根目錄>`（`{ selected, collapsed }`）。選取的提交、diff、捲動位置不存。
+- 記憶體：上面全部。`localStorage`（Herdr 重開後還在）：`aidea.git.cols`（左右兩欄的寬度，`[左, 右]`）、`aidea.git:<根目錄>`（`{ selected, collapsed }`）。選取的提交、選取的檔案、捲動位置不存。
 - 欄寬：`h_resizable("aidea-git-cols")` 的 `on_resize` 回報三個數字，只存第一個與第三個，中間欄一律填滿。縮放比例不是 1 時回報的單位沒有確認過。
 - 選取的分支已經不存在時（`refresh` 裡檢查）退回 `HEAD` 並存回去。
 
@@ -682,6 +697,7 @@ git update-ref -d refs/aidea/smart-checkout/<代號>   # 確定不需要之後�
 
 - `Add to This Layout`：見 1.6；底部 git 面板放在「從顯示目前分頁的區塊往上找到的第一個 `column` 裡、包含該區塊的那個子節點」的正下方，右側面板先放、git 面板後放並重新找定位點（右側面板可能把工作區包進了新的 `row`）。
 - 右鍵選單：分支樹與提交清單的 `on_item_secondary_click` 只記下 `view.menuTarget`，根元素的 `on_mouse_down("right")` 才開選單（`openGitMenu`），因為列裡面的元素不能各自有 `on_click`／右鍵處理。選單自己畫，做法同 `treemenu.js`，位置換算用 `tree.js` 的 `menuPosition`。
-- diff 的畫法照 Herdr 內建 `changes` mod：`diffRows` 逐行轉成列（`@@`、`+`、`-` 各一種樣式），用虛擬清單畫；mod 之間不能互相匯入，所以寫在 `git.js`。`diffRows` 對沒有 `@@` 的輸入回 `Binary file changed`，但 `openDiff` 在呼叫它之前先擋掉沒有 `@@` 的輸出：檔案清單標了 `binary`（numstat 的 `-`）才顯示 `Binary file changed`，其他（空檔案、只改權限）顯示 `No text diff`。
+- diff 開在編輯器的分頁裡（`difftab.js`），不在 git 面板。面板點檔案時呼叫 `L.openDiff(root, { hash, path, binary })`，寫 shared `aidea.diff`（`{ root, hash, path, binary, n, at, target }`）；它與 `openFile` 共用 `lib.js` 的 `request`，所以接手的編輯器、`layout.show`／`tab.select`／`tab.new` 的規則都相同。編輯器在 `render` 裡用同一個 `requestFor` 判斷，另用 `this.seenDiff` 記住處理過的 `n`（與開檔的 `this.seen` 分開，兩種要求不會互相吃掉）。
+- diff 的畫法照 Herdr 內建 `changes` mod：`diffRows` 逐行轉成列（`@@`、`+`、`-` 各一種樣式，舊行號 `old` 與新行號 `new` 分開），用虛擬清單畫；mod 之間不能互相匯入，所以寫在 `git.js`。`diffRows` 對沒有 `@@` 的輸入回 `Binary file changed`，但 `fileDiffRows` 在呼叫它之前先擋掉沒有 `@@` 的輸出：檔案清單標了 `binary`（numstat 的 `-`）才顯示 `Binary file changed`，其他（空檔案、只改權限）顯示 `No text diff`。`exec` 被拒絕時由 `diffFailure` 判斷：訊息提到 `too large`、`exceed` 或 `MiB` 才當成超過 8 MiB 的上限（這個訊息的實際內容沒有確認過），其他照原文顯示。
 - 沒有做的（design Non-Goals）：線圖、篩選、cherry-pick、merge、revert、reset、squash、pull、push、暫存與提交、stash 管理、刪除或改名分支、Force Checkout、鍵盤上下鍵選取、遠端機器。
 - 已驗證與未驗證：`git.js` 與 `gitflow.js` 有單元與流程測試；畫面都還沒有在實機上看過，右鍵選單與點擊無法用指令送出，要靠 Kay 手動操作（清單在 change 的 tasks.md 7.4）。

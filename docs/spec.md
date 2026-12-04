@@ -344,15 +344,15 @@ GP 章的每一條都是 2026-12-04 照程式與 change `git-log-panel` 的規�
 ### 提交詳情與 diff
 
 - **GP-23** 點提交清單的一列，右欄顯示短雜湊、作者與信箱、日期、完整訊息（超過 120px 高時捲動），下面是變更的檔案清單，每列有路徑與新增（`+n`）、刪除（`−n`）的行數。〔未驗證〕（對應：git-panel「提交詳情與 diff」：看一個提交改了什麼）
-- **GP-24** 點檔案時整個右欄換成這個提交對該檔案的 diff：上方一列是 `← Files`（回到清單）、檔名與 `Open`；內容左邊是行號，`@@` 一種樣式，新增與刪除各一種底色，tab 補成空白，過長的行可以橫向捲動。〔未驗證〕（對應：git-panel「提交詳情與 diff」：看一個提交改了什麼）
+- **GP-24** 點檔案時，右欄不變（仍是訊息與檔案清單，所以一直都能回到清單），那一列標成選取，並要 `aidea` 編輯器以分頁打開這個提交對該檔案的 diff（`lib.js` 的 `openDiff`，見 GP-64）。換一個提交時檔案的選取清掉。〔未驗證〕（對應：git-panel「提交詳情與 diff」：看一個提交改了什麼、回到檔案清單）
 - **GP-25** 合併提交的檔案清單與 diff 都是與第一個父提交比較。〔未驗證〕（對應：git-panel「提交詳情與 diff」；設計 D5）
-- **GP-26** 二進位檔在檔案清單裡顯示 `binary`、沒有行數（由 git 的 numstat 判斷），點開時 diff 顯示 `Binary file changed`；其他沒有 `@@` 的輸出（空檔案、只改權限）顯示 `No text diff`。〔未驗證〕（對應：git-panel「提交詳情與 diff」：二進位檔；`No text diff` 出自程式）
-- **GP-27** diff 最多顯示 1500 行，單行超過 4000 字元就截斷，被截掉時最後一列說明；輸出超過 `exec` 的 8 MiB 上限而失敗時顯示 `Diff is too large to show`；`git show` 失敗時顯示 git 的訊息。〔未驗證〕（設計 D7）
-- **GP-28** `Open` 在 `aidea` 編輯器打開該檔案（`L.openFile`）；工作目錄裡沒有這個檔案（`test -f` 判斷）時不能按。〔未驗證〕（對應：git-panel「提交詳情與 diff」：從 diff 打開檔案）
+- **GP-26** 二進位檔在檔案清單裡顯示 `binary`、沒有行數（由 git 的 numstat 判斷），它的 diff 分頁顯示 `Binary file changed`；其他沒有 `@@` 的輸出（空檔案、只改權限）顯示 `No text diff`。〔未驗證〕（對應：git-panel「提交詳情與 diff」：二進位檔；`No text diff` 出自程式）
+- **GP-27** diff 最多顯示 1500 行，單行超過 4000 字元就截斷，被截掉時最後一列說明；`exec` 失敗而訊息提到輸出過大（`too large`、`exceed`、`MiB`）時顯示 `Diff is too large to show`，其他失敗顯示 `exec` 的訊息；`git show` 結束碼不是 0 時顯示 git 的訊息。〔未驗證〕（設計 D7；`exec` 超過 8 MiB 時的訊息內容沒有確認過）
+- **GP-28** diff 分頁上方一列的 `Open File` 在同一個編輯器以一般分頁打開工作目錄裡的該檔案；工作目錄裡沒有這個檔案（載入 diff 時以 `test -f` 判斷）時不能按。〔未驗證〕（對應：git-panel「提交詳情與 diff」：從 diff 打開檔案）
 
 ### 隱藏再顯示之後的狀態
 
-- **GP-29** 面板隱藏再顯示之後，選取的分支、選取的提交與展開的 diff、兩個清單的捲動位置、搜尋框的文字都與隱藏之前相同（狀態留在記憶體，畫面隱藏時仍然活著）。〔未驗證〕（對應：git-panel「隱藏再顯示之後保持原樣」：關掉再打開）
+- **GP-29** 面板隱藏再顯示之後，選取的分支、選取的提交與選取的檔案、兩個清單的捲動位置、搜尋框的文字都與隱藏之前相同（狀態留在記憶體，畫面隱藏時仍然活著）。〔未驗證〕（對應：git-panel「隱藏再顯示之後保持原樣」：關掉再打開）
 - **GP-30** 每個 repo 各有自己的狀態與兩個捲動 handle；切到另一個 repo 再切回來，選取、已載入的提交與捲動位置保持。最多保留 8 個 repo，超過時丟掉最久沒用的；有操作在執行或在等 `Keep Changes`／`Roll Back` 的 repo 不丟。〔未驗證〕（對應：git-panel「隱藏再顯示之後保持原樣」；設計 D4）
 - **GP-31** 選取的分支已經不存在（被刪掉、fetch 後消失）時退回顯示 `HEAD`。〔未驗證〕（對應：git-panel「隱藏再顯示之後保持原樣」）
 - **GP-32** 三欄（分支樹、提交清單、詳情）用可拖曳的分隔線，初始寬度 240、其餘、360。拖曳結束後把左右兩欄的寬度存進 localStorage 的 `aidea.git.cols`，Herdr 重開後套回；中間欄一律填滿剩下的寬度。縮放比例不是 1 時 `on_resize` 回報的單位沒有確認過。〔未驗證〕（對應：git-panel「隱藏再顯示之後保持原樣」：拖過欄寬）
@@ -404,6 +404,15 @@ GP 章的每一條都是 2026-12-04 照程式與 change `git-log-panel` 的規�
 - **GP-61** `Roll Back`：依序執行 `git reset --hard`、`git switch <出發的分支>`（出發點是分離 HEAD 時 `git switch --detach <出發的雜湊>`）、`git restore --source=<備份> --worktree -- .`、`git read-tree <備份>^2`，四個都成功才移除備份。結果是 repo 回到出發點，`git status` 的每個檔案狀態與按下 Smart Checkout 之前相同，已暫存的修改回到已暫存，未追蹤的檔案還在，stash 清單與之前相同。Smart Checkout 建立了分支時（新分支，或切遠端分支時建立的同名本地分支），Roll Back 不刪除那個分支，成功的訊息寫出 `The branch <名稱> that Smart Checkout created is still there; delete it if you do not need it.`〔未驗證〕（對應：git-checkout「Smart Checkout 帶過去的修改有衝突時」：選 Roll Back、從分離 HEAD 出發之後 Roll Back）
 - **GP-62** `Roll Back` 中途失敗（例如出發的分支已被刪除）時停在那一步，標題是 `Roll Back stopped at step <n> of 4. On <位置>.`，顯示失敗的指令與 git 的訊息，保留備份並寫出 ref 名稱、雜湊與 `git stash apply <雜湊>`。〔未驗證〕（對應：git-checkout「Smart Checkout 帶過去的修改有衝突時」：Roll Back 中途失敗）
 - **GP-63** Herdr 在 Smart Checkout 進行中被關掉時，備份的 ref 留在 `refs/aidea/smart-checkout/` 底下，不影響 repo 的運作；取回的方法見 `docs/internals.md` 第 12 節。〔未驗證〕（設計 D6a）
+
+### 編輯器裡的 diff 分頁
+
+- **GP-64** 開 diff 分頁的要求走 shared 的 `aidea.diff`（`{ root, hash, path, binary, n, at, target }`），由誰接手的規則與開檔的 `aidea.open` 相同（見 PN 章、DK 章）：layout 有停靠面板時由停靠面板接手並顯示它、切到該 repo；沒有時交給登記為該根目錄的窗格，沒有這種窗格就開一個新的 `aidea` 分頁。20 秒內沒人接手就作廢。〔未驗證〕（設計）
+- **GP-65** 同一個提交的同一個檔案只有一個 diff 分頁；再要一次只是切到那個分頁。分頁標題是 `<檔名> @ <7 碼雜湊>`；同名的分頁並存時前面加上一層資料夾，與一般分頁相同。〔未驗證〕（設計）
+- **GP-66** diff 分頁上方一列是 repo 內的完整路徑、短雜湊與 `Open File`（見 GP-28），沒有麵包屑列。下面是 unified diff：左邊兩欄是舊行號與新行號，`@@` 一種樣式，新增與刪除各一種底色，等寬字、與編輯器相同的字級，tab 補成空白，過長的行可以橫向捲動，右邊有垂直捲軸。每個 diff 分頁各自記得捲動位置。〔未驗證〕（對應：git-panel「提交詳情與 diff」：看一個提交改了什麼）
+- **GP-67** diff 由編輯器自己讀：在 repo 根目錄執行 `git show`（`fileDiffArgs`），逾時 10 秒，失敗不會丟出例外（訊息見 GP-26、GP-27），讀完之前顯示 `Loading…`。〔未驗證〕（設計 D5）
+- **GP-68** diff 分頁唯讀、不算有修改：⌘S、尋找與取代、跳到行、檔案結構、補全、跳到定義、找引用、註解／複製／刪除／搬移行、複製路徑在它上面都不做事；⌘ 點擊沒有作用；不檢查磁碟上的變化、不出現「changed on disk」橫幅；不加進最近開啟的檔案、不進上一頁／下一頁的歷史、不存進分頁清單（Herdr 重開後不會回來）；專案樹搬移或刪除檔案不影響它。關閉與一般分頁相同。〔未驗證〕（設計）
+- **GP-69** diff 分頁屬於它的 repo 的工作區，與一般分頁一起保留；停靠面板丟掉最久沒用的工作區時，diff 分頁一起釋放。〔未驗證〕（設計）
 
 ## SR 搜尋彈窗
 
@@ -514,4 +523,3 @@ Herdr 的編輯器元件能做的：讀寫內容、讀寫選取範圍、取代�
 - **KI-33** Smart Checkout 成功之後，原本已暫存（`git add` 過）的修改變成未暫存，原本已暫存的新檔案變成未追蹤的檔案；工作目錄的內容都帶過去了，暫存的狀態不保留。已暫存的版本與工作目錄不同時，原本的狀態另存成一筆 stash（見 GP-52、GP-53）。
 - **KI-34** git 面板沒有 Force Checkout（丟掉修改直接切換），留到之後與其他會丟東西的操作一起做；被擋住時只有 `Smart Checkout` 與 `Don't Checkout`（見 GP-48）。同名的本地分支有遠端沒有的提交時，`Checkout` 只切過去並說明，沒有 JetBrains 的「Drop Local Commits」與「Rebase onto Remote」（見 GP-39）。
 - **KI-35** Smart Checkout 帶過去的修改有衝突時，衝突的檔案要在 `aidea` 編輯器裡自己解，沒有三欄式的合併工具；只提供 `Keep Changes` 與 `Roll Back`（見 GP-58）。
-- **KI-36** git 面板的詳情欄一次只能看檔案清單或一個檔案的 diff，點檔案時整欄換成 diff（見 GP-24）。diff 不開在編輯區，因為編輯器元件畫不了 diff。
