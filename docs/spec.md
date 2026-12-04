@@ -20,16 +20,17 @@
 - **SC-01** 編輯器由六個 mod 組成：`aidea`（編輯窗格、搜尋彈窗、把自己加進 layout 的程式）、`aidea-files`、`aidea-symbols`、`aidea-text`、`aidea-recent`（各自只負責開搜尋彈窗的一個模式）與 `aidea-setup`（開 `aidea` 的 `setup` 畫面）。〔已驗證〕
 - **SC-02** `aidea` 的畫面由開啟時的 `props()` 決定：`view` 為 `"search"` 是搜尋彈窗，`"setup"` 是沒有畫面、只負責把 aidea 加進 layout 的程式（見 LS 章），`"confirm"` 是刪除的確認彈窗（見 UI-38），都沒設定是編輯窗格。〔已驗證〕
 - **SC-08** 另外兩種畫面：`role` 為 `"toggle"` 是分頁列的按鈕，`role` 為 `"dock"` 是停靠面板（見 DK）。〔已驗證〕
+- **SC-09** 第三種：`role` 為 `"git"` 是底部 git 面板（見 GP 章），由 `gitview.js` 的 `GitView` 畫出。〔未驗證〕
 - **SC-03** 編輯窗格以分頁或分割窗格的形式開啟（`tab.new` 或 `pane.split`，帶 `mod: "aidea"`），可用 `props.root` 指定專案根目錄。〔已驗證〕
 - **SC-04** 沒給 `root` 時，編輯窗格取焦點窗格的工作目錄所在的 git 根目錄；不在 git 專案內就用該工作目錄；都取不到則沒有專案，空白頁顯示 `No project folder`。〔未驗證〕
-- **SC-05** 只處理本機檔案。不連網路。寫入的有使用者存檔的那個檔案，以及專案樹右鍵選單建立、搬移、複製的檔案與資料夾、丟進垃圾桶的檔案與資料夾，還有 Herdr 的 shared 狀態與 localStorage。〔未驗證〕
+- **SC-05** 只處理本機檔案。不連網路。寫入的有使用者存檔的那個檔案，以及專案樹右鍵選單建立、搬移、複製的檔案與資料夾、丟進垃圾桶的檔案與資料夾，還有 Herdr 的 shared 狀態與 localStorage。git 面板（見 GP 章）會在使用者按了之後改動 git repo：切換分支、建立新分支、fetch，以及 Smart Checkout 用到的暫存修改、`refs/aidea/smart-checkout/` 底下的備份 ref 與新增的 stash。〔未驗證〕
 - **SC-06** 用到的外部程式與缺少時的行為：
 
   | 程式 | 用途 | 缺少或失敗時 |
   | --- | --- | --- |
   | `rg` | 檔案清單、全文搜尋、沒有索引時找宣告 | 檔案清單改用 `git ls-files -co --exclude-standard`；全文搜尋沒有結果 |
   | `codegraph` 加專案根目錄下的 `.codegraph/` | 符號搜尋、跳到定義、找呼叫點、補全的專案符號 | 符號與定義改用 `rg` 猜宣告位置；引用只剩全文結果；補全只有本檔的字 |
-  | `git` | 找專案根目錄 | 用目錄本身當根目錄 |
+  | `git` | 找專案根目錄；git 面板的讀取與操作（見 GP 章） | 用目錄本身當根目錄；git 面板顯示 git 的錯誤訊息 |
   | `ls` | 專案樹 | 專案樹是空的 |
   | `perl`、`mkdir`、`cp`、`rm`、`rmdir`、`sh` | 專案樹右鍵選單的建立、搬移、複製（見 UI-28 至 UI-32、UI-37） | 改名、貼上回報 `Failed: …`；找不到 `perl` 時不退回成 `mv` |
   | `/usr/bin/trash`（macOS 15 起內建） | 專案樹右鍵選單的 Delete…（見 UI-38、UI-39） | 回報 `Failed: …` 且不刪除；不退回成 `rm`，也不自己搬進 `~/.Trash` |
@@ -282,17 +283,122 @@
 
 ## LS 把 aidea 加進 layout
 
-命令面板的 `aidea: Add to This Layout`。節點內容與 DK 章、`RECIPE.md` 相同。
+命令面板的 `aidea: Add to This Layout`。節點內容與 DK 章、GP 章、`RECIPE.md` 相同。加入的項目共四項：分頁列按鈕（`aidea-toggle`）、右側停靠面板（`aidea-panel`）、底部 git 面板（`aidea-git-panel`）與根節點 `link_handlers` 裡的 `aidea`。
 
-- **LS-01** 在使用者自己的 layout 執行：分頁列區塊（id 是 `tabs`）右邊出現 `aidea` 按鈕，工作區（顯示目前分頁的區塊）右邊加上隱藏的停靠面板，根節點的 `link_handlers` 加上 `aidea`。通知 `aidea added to "<layout>"`。〔已驗證〕（在 `pixel-hq` 的複製品上；通知文字沒有看到這一則）
-- **LS-02** 定位點的上一層是 `row` 時新節點插在它正後面；是 `column` 時把定位點包進新的 `row`（按鈕用 `aidea-tabs-row`，不可拖曳邊界；面板用 `aidea-work`），定位點的 `size`、`min`、`max` 搬到新的 `row`，沿用上一層的 `gap`。〔已驗證〕（`main`、`terminals` 的複製品，按鈕與面板都正常顯示）
+change `git-log-panel` 之前這一章只有三項、沒有 git 面板；標〔未驗證〕而附註「以前驗證的是三項的版本」的條目，是行為因為多了第四項或通知文字改了而退回未驗證的。
+
+- **LS-01** 在使用者自己的 layout 執行：分頁列區塊（id 是 `tabs`）右邊出現 `aidea` 按鈕，工作區（顯示目前分頁的區塊）右邊加上隱藏的停靠面板，工作區所在的列下方加上隱藏的底部 git 面板（見 LS-10），根節點的 `link_handlers` 加上 `aidea`。通知 `aidea added to "<layout>"`（四項都加了的 success 通知沒有內文）。〔未驗證〕（以前驗證的是三項的版本：在 `pixel-hq` 的複製品上；通知文字沒有看到這一則）
+- **LS-02** 定位點的上一層是 `row` 時新節點插在它正後面；是 `column` 時把定位點包進新的 `row`（按鈕用 `aidea-tabs-row`，不可拖曳邊界；面板用 `aidea-work`），定位點的 `size`、`min`、`max` 搬到新的 `row`，沿用上一層的 `gap`。底部 git 面板不包任何節點，不搬任何尺寸。〔已驗證〕（`main`、`terminals` 的複製品，按鈕與面板都正常顯示）
 - **LS-03** 既有節點不被移除，id 與內容不變，例外只有 LS-02 搬走的尺寸欄位。〔未驗證〕
-- **LS-04** 在 Herdr 內建的 layout（`main`、`terminals`、`win98`）執行：先複製成 `<名稱>-aidea`（已存在就加數字）並切過去，在複製品上加入；原本的 layout 不變。通知後面加上 `(a copy of "<原名>")`。〔已驗證〕（`main`、`terminals`、`win98`；重名加數字沒有試）
-- **LS-05** 沒有 id 是 `tabs` 的區塊，或它的上一層是 `stack`：只加面板與連結登記，通知說明沒有按鈕、可以用 ⌥⌘E。〔已驗證〕（`win98`；上一層是 `stack` 的情況沒有試）
+- **LS-04** 在 Herdr 內建的 layout（`main`、`terminals`、`win98`）執行：先複製成 `<名稱>-aidea`（已存在就加數字）並切過去，在複製品上加入；原本的 layout 不變。通知後面加上 `(a copy of "<原名>")`。〔未驗證〕（以前驗證的是三項的版本：`main`、`terminals`、`win98`；重名加數字沒有試）
+- **LS-05** 沒有 id 是 `tabs` 的區塊，或它的上一層是 `stack`：不加按鈕，其餘照加；通知說明沒有按鈕、可以用 ⌥⌘E（`No place for the button: use ⌥⌘E.`，level 是 warning）。〔未驗證〕（以前驗證的是三項的版本，文字是 `aidea panel added to …`：`win98`；上一層是 `stack` 的情況沒有試）
 - **LS-06** 沒有工作區區塊，或它的上一層是 `stack`，或它就是根節點：什麼都不寫，通知 `This layout has no place to dock aidea`。〔未驗證〕
-- **LS-07** 已經有的項目不重複加，只補缺的；三項都有時不寫入，通知 `aidea is already in "<layout>"`。有面板與連結但沒有按鈕、也沒有地方放時，通知多一句 `No button: use ⌥⌘E.`。〔已驗證〕（三項都有的情況；只補缺項與沒有按鈕的那一句沒有試）
-- **LS-08** 寫入後最多等 1 秒，確認畫面上仍是同一個 layout 而且這次要加的每一項都在，才通知成功。等待期間 layout 被切換就停止，不寫入也不複製切過去的 layout，通知請使用者在那邊重新執行。確認不到則通知 `Could not change "<layout>"`。〔未驗證〕（實機試過一次「執行後立刻切換」：切換先完成，命令在切過去的 layout 上判斷，沒有誤報、原本的 layout 沒被改；等待期間才切走的那條路沒有重現出來）
+- **LS-07** 已經有的項目不重複加，只補缺的；沒有東西可以補時不寫入，通知 `aidea is already in "<layout>"`（level 是 info）。仍然缺而且沒有地方放的項目在內文各說一句（`No place for the button: use ⌥⌘E.`、`No place for the git panel.`，空白分隔）。〔未驗證〕（以前驗證的是三項的版本：三項都有的情況；只補缺項與沒有按鈕的那一句沒有試）
+- **LS-08** 寫入後最多等 1 秒，確認畫面上仍是同一個 layout 而且這次要加的每一項（含 git 面板）都在，才通知成功。等待期間 layout 被切換就停止，不寫入也不複製切過去的 layout，通知請使用者在那邊重新執行。確認不到則通知 `Could not change "<layout>"`。〔未驗證〕（實機試過一次「執行後立刻切換」：切換先完成，命令在切過去的 layout 上判斷，沒有誤報、原本的 layout 沒被改；等待期間才切走的那條路沒有重現出來）
 - **LS-09** 使用者自己的 layout 寫入失敗時不複製。〔未驗證〕
+- **LS-10** 底部 git 面板放在「從顯示目前分頁的區塊往上找到的第一個 `column`」裡、包含該區塊的那個子節點的正下方，不新增包裝節點。右側面板先放：它若把工作區包進 `aidea-work` 這個 `row`，那個 `row` 就是包含工作區的子節點，所以 git 面板會橫跨終端機與右側面板的下方。放完右側面板之後要重新從根節點走一次到工作區的路徑再決定插在哪裡。中間隔著 `stack` 不影響。〔未驗證〕（對應：layout-setup「用命令把 aidea 加進目前的 layout」：個人 layout、加完之後 git 面板的按鍵可用、定位點的上一層是直向排列）
+- **LS-11** 往上找不到任何 `column`（工作區上一層是 `row`，再往上到根節點都沒有 `column`）時沒有地方放 git 面板：按鈕、右側面板與連結登記照常加入，通知 `aidea added to …` 的內文說 `No place for the git panel.`（level 是 warning）。右側面板沒有地方放時照 LS-06，什麼都不寫。〔未驗證〕（對應：layout-setup「找不到位置時不亂插」：整個 layout 沒有直向排列）
+- **LS-12** 通知的標題統一為 `aidea added to …`（加了東西）與 `aidea is already in "<layout>"`（沒有東西可加），缺的項目放在內文：加了東西但有缺是 warning，四項都在是 success；沒有東西可加是 info。原本有面板沒按鈕時的標題 `aidea panel added to …` 取消。〔未驗證〕（設計 D9）
+- **LS-13** 以前加過按鈕、右側面板與連結登記的 layout 再執行一次：只新增底部 git 面板，其他節點（含面板目前的寬度與顯示狀態）維持原樣，通知顯示已加入。四項都有時不寫入。〔未驗證〕（對應：layout-setup「重複執行不重複加入」：這個 change 之前就加過的 layout、已經加過）
+
+## GP 底部 git 面板
+
+停靠在視窗底部、橫跨終端機與右側停靠面板下方的 git 視窗，用 `layout.toggle` 顯示或隱藏。節點內容見 `RECIPE.md`，程式在 `mods/aidea/gitview.js`、`gitactions.js`、`git.js`、`gitflow.js`（見 `docs/internals.md` 第 12 節）。行為、用詞與預設值能對齊 JetBrains 的 Git 視窗就對齊（change `git-log-panel` 的 design D0）。
+
+GP 章的每一條都是 2026-12-04 照程式與 change `git-log-panel` 的規格整理出來的，**還沒有在實機上看過**，所以全部是〔未驗證〕。`tests/git.test.mjs` 與 `tests/gitflow.test.mjs` 涵蓋 `git.js` 與 `gitflow.js` 的判斷與流程（流程在暫存目錄的真 repo 上跑），畫面、點擊與右鍵選單沒有自動化的檢查。每條句尾的「對應」是 change 規格裡的 Requirement 與 Scenario；標「設計」的是規格沒寫成場景、出自 design 或程式的行為。
+
+### 顯示與隱藏
+
+- **GP-01** layout 有 id 為 `aidea-git-panel` 的節點時，⌥⌘G 或命令面板的 `aidea: Toggle Git Panel` 顯示或隱藏它；顯示時，面板出現在視窗底部，列出目前所在專案的分支與提交。〔未驗證〕（對應：git-panel「底部 git 面板的顯示與隱藏」：用按鍵打開、用命令面板關閉）
+- **GP-02** 面板隱藏時不執行任何 git 指令：所有計時器（250ms 的跟隨專案與載入下一批、3 秒的輪詢）每次開頭都先確認面板是顯示中，而且 Herdr 視窗在前景；兩者有一個不成立就什麼都不做。重新顯示時（以及視窗回到前景時）重新整理一次。〔未驗證〕（對應：git-panel「底部 git 面板的顯示與隱藏」）
+- **GP-03** layout 沒有 `aidea-git-panel` 節點時，⌥⌘G 與命令都沒有效果；按鍵仍會執行 `layout.toggle`，由 Herdr 回報找不到節點（同 DK-24）。〔未驗證〕（設計 D3）
+- **GP-04** `herdr-app check` 載入畫面時不啟動計時器、不執行 git。〔未驗證〕（設計 D4）
+
+### 跟著專案走與重新整理
+
+- **GP-05** 面板顯示焦點所在的終端機的資料夾所屬的 git repo；換專案的規則與停靠面板相同（見 DK-12、DK-13）：情境是目前空間加焦點終端機的工作目錄，焦點移到沒有資料夾的窗格（例如 mod 窗格）時維持原本的 repo。焦點移到另一個專案的終端機時，面板改顯示那個專案的分支與提交。〔未驗證〕（對應：git-panel「面板跟著目前所在的專案」：換到另一個專案）
+- **GP-06** 資料夾不屬於任何 git repo 時，面板顯示 `Not a git repository` 與該資料夾的路徑，沒有三欄；取不到任何資料夾時顯示 `No folder`。標題列的 `Fetch` 在沒有 repo 時不能按，`⟳` 也一樣。〔未驗證〕（對應：git-panel「不是 git repo」）
+- **GP-07** 剛 `git init`、還沒有提交的 repo：標題顯示 `<分支名稱> · no commits yet`，提交清單顯示 `No commits yet`，不執行 `git log`，沒有錯誤訊息。〔未驗證〕（對應：git-panel「還沒有任何提交的 repo」）
+- **GP-08** 重新整理的時機：面板從隱藏變顯示、視窗回到前景、換專案、自己的操作結束（成功與失敗都重讀）、按 `⟳`。另外面板顯示、視窗在前景、沒有操作在執行時，每 3 秒讀一次 ref 與 HEAD，內容與上次不同才更新畫面。在終端機裡 `git switch` 或提交之後，面板在幾秒內標出新的目前分支。〔未驗證〕（對應：git-panel「在終端機裡切了分支」；其餘出自設計 D4）
+- **GP-09** 讀取 ref 失敗時，面板主體顯示 `git <指令> failed: <git 的訊息>`，不顯示三欄。〔未驗證〕（設計 D4）
+- **GP-10** 所有讀取指令都加 `--no-optional-locks`，逾時 10 秒，避免與使用者在終端機裡的 git 搶鎖。〔未驗證〕（設計 D5）
+
+### 分支樹
+
+- **GP-11** 分支樹由上到下是 `HEAD`、`Local`、`Remote`（底下每個遠端一層）。分支名稱裡的 `/` 顯示成可以收合的資料夾（資料夾排在分支前面），點資料夾或群組標題收合、展開。`refs/remotes/<遠端>/HEAD` 與標籤不顯示在分支樹。〔未驗證〕（對應：git-panel「分支樹」：名稱有斜線的分支）
+- **GP-12** 目前所在的分支前面有 `●`；有上游的本地分支在右邊顯示領先與落後的提交數（`↑n`、`↓m`，為 0 的不顯示）。〔未驗證〕（對應：git-panel「分支樹」）
+- **GP-13** repo 在分離 HEAD 時，沒有分支帶 `●`，標題顯示 `detached HEAD at <短雜湊>`。〔未驗證〕（對應：git-panel「分支樹」：分離 HEAD）
+- **GP-14** 分支樹上方的搜尋框以不分大小寫的子字串比對整個分支名稱；只顯示符合的分支與它們的上層資料夾，搜尋時忽略收合狀態，`HEAD` 列不顯示。〔未驗證〕（對應：git-panel「分支樹」：搜尋）
+- **GP-15** 點分支是選取它（提交清單改顯示它），點 `HEAD` 列回到 `HEAD`。選取的分支與收合的資料夾見 GP-33。〔未驗證〕（對應：git-panel「提交清單」：選取分支）
+
+### 提交清單
+
+- **GP-16** 提交清單由新到舊，沒有選取分支時顯示 `HEAD` 的提交；選取 `origin/main` 之類的遠端分支時顯示它的提交，目前所在的分支不變。〔未驗證〕（對應：git-panel「提交清單」：選取分支）
+- **GP-17** 每列是訊息第一行、指向該提交的分支與標籤（放不下就截掉）、作者（120px）、日期（130px，`YYYY/MM/DD HH:mm`，本機時區）。分支、遠端分支、標籤各用一種顏色，目前分支的標籤粗體；合併提交（兩個以上父提交）的訊息顏色較淡。〔未驗證〕（對應：git-panel「提交清單」；顏色出自設計 D7）
+- **GP-18** 附註標籤（`git tag -a`）與輕量標籤都顯示在它們指向的提交那一列。〔未驗證〕（對應：git-panel「提交清單」：附註標籤）
+- **GP-19** 分支與標籤同名而指向不同提交時，選取分支顯示的是分支的提交。〔未驗證〕（對應：git-panel「提交清單」：分支與標籤同名）
+- **GP-20** 提交訊息含 tab、引號或中文時，該列完整顯示第一行，其他欄位不受影響。〔未驗證〕（對應：git-panel「提交清單」：提交訊息有特殊字元）
+- **GP-21** 清單分批載入，每批 200 筆。畫到離已載入的尾端 50 列以內時載入下一批，回來的筆數少於 200 就是到底了。判斷由 250ms 的計時器做（列的產生函式不能要求重畫），滾輪與拖曳捲軸都涵蓋得到。〔未驗證〕（對應：git-panel「提交清單」：歷史很長）
+- **GP-22** 清單只在它顯示的對象或對象指向的位置改變時重載；換選取的分支時捲回最上面。載入失敗時清單位置顯示錯誤訊息。〔未驗證〕（設計 D4、D5）
+
+### 提交詳情與 diff
+
+- **GP-23** 點提交清單的一列，右欄顯示短雜湊、作者與信箱、日期、完整訊息（超過 120px 高時捲動），下面是變更的檔案清單，每列有路徑與新增（`+n`）、刪除（`−n`）的行數。〔未驗證〕（對應：git-panel「提交詳情與 diff」：看一個提交改了什麼）
+- **GP-24** 點檔案時整個右欄換成這個提交對該檔案的 diff：上方一列是 `← Files`（回到清單）、檔名與 `Open`；內容左邊是行號，`@@` 一種樣式，新增與刪除各一種底色，tab 補成空白，過長的行可以橫向捲動。〔未驗證〕（對應：git-panel「提交詳情與 diff」：看一個提交改了什麼）
+- **GP-25** 合併提交的檔案清單與 diff 都是與第一個父提交比較。〔未驗證〕（對應：git-panel「提交詳情與 diff」；設計 D5）
+- **GP-26** 二進位檔在檔案清單裡顯示 `binary`、沒有行數（由 git 的 numstat 判斷），點開時 diff 顯示 `Binary file changed`；其他沒有 `@@` 的輸出（空檔案、只改權限）顯示 `No text diff`。〔未驗證〕（對應：git-panel「提交詳情與 diff」：二進位檔；`No text diff` 出自程式）
+- **GP-27** diff 最多顯示 1500 行，單行超過 4000 字元就截斷，被截掉時最後一列說明；輸出超過 `exec` 的 8 MiB 上限而失敗時顯示 `Diff is too large to show`；`git show` 失敗時顯示 git 的訊息。〔未驗證〕（設計 D7）
+- **GP-28** `Open` 在 `aidea` 編輯器打開該檔案（`L.openFile`）；工作目錄裡沒有這個檔案（`test -f` 判斷）時不能按。〔未驗證〕（對應：git-panel「提交詳情與 diff」：從 diff 打開檔案）
+
+### 隱藏再顯示之後的狀態
+
+- **GP-29** 面板隱藏再顯示之後，選取的分支、選取的提交與展開的 diff、兩個清單的捲動位置、搜尋框的文字都與隱藏之前相同（狀態留在記憶體，畫面隱藏時仍然活著）。〔未驗證〕（對應：git-panel「隱藏再顯示之後保持原樣」：關掉再打開）
+- **GP-30** 每個 repo 各有自己的狀態與兩個捲動 handle；切到另一個 repo 再切回來，選取、已載入的提交與捲動位置保持。最多保留 8 個 repo，超過時丟掉最久沒用的；有操作在執行或在等 `Keep Changes`／`Roll Back` 的 repo 不丟。〔未驗證〕（對應：git-panel「隱藏再顯示之後保持原樣」；設計 D4）
+- **GP-31** 選取的分支已經不存在（被刪掉、fetch 後消失）時退回顯示 `HEAD`。〔未驗證〕（對應：git-panel「隱藏再顯示之後保持原樣」）
+- **GP-32** 三欄（分支樹、提交清單、詳情）用可拖曳的分隔線，初始寬度 240、其餘、360。拖曳結束後把左右兩欄的寬度存進 localStorage 的 `aidea.git.cols`，Herdr 重開後套回；中間欄一律填滿剩下的寬度。縮放比例不是 1 時 `on_resize` 回報的單位沒有確認過。〔未驗證〕（對應：git-panel「隱藏再顯示之後保持原樣」：拖過欄寬）
+- **GP-33** 每個 repo 選取的分支與收合的資料夾存在 localStorage 的 `aidea.git:<根目錄>`，Herdr 重開後還在；選取的提交不存。〔未驗證〕（設計 D8）
+- **GP-34** 底部面板的高度能不能用滑鼠拖曳沒有確認過；不能拖的話高度要改 layout 檔的 `size.px`。〔未驗證〕（設計 Risks）
+
+### 右鍵選單
+
+- **GP-35** 右鍵選單是自己畫的浮動選單，在滑鼠位置出現，點選單外面或按 Esc 關閉。本地與遠端分支：`Checkout`、`New Branch from '<name>'…`；提交清單的一列：`Checkout Revision`、`New Branch from <短雜湊>…`。在 `HEAD` 列、`Local`／`Remote` 標題、遠端名稱列與資料夾列上按右鍵不開選單。〔未驗證〕（設計 D7）
+- **GP-36** 目前所在的分支的 `Checkout` 不能按；同名本地分支與遠端分支指向同一個提交、而本地分支就是目前分支時，在遠端分支上的 `Checkout` 也不能按。有操作在執行或在等衝突的選擇時，選單的項目都不能按。〔未驗證〕（對應：git-checkout「切換分支」；「git 拒絕時原樣回報」：執行中）
+
+### 切換、新分支與 fetch
+
+- **GP-37** 本地分支 `Checkout`：`git switch <name>`，成功後狀態列顯示 `Switched to <name>`，分支樹的 `●` 移到它。〔未驗證〕（對應：git-checkout「切換分支」：切到本地分支）
+- **GP-38** 遠端分支 `Checkout`，本地沒有同名分支：`git switch -c <名稱> --track refs/remotes/<遠端>/<名稱>`，建立追蹤它的本地分支並切過去。本地名稱是遠端分支去掉遠端名稱的部分，遠端名稱含 `/`（例如 `team/origin`）時用最長的相符遠端名稱分開，仍然正確。〔未驗證〕（對應：git-checkout「切換分支」：切到還沒有本地分支的遠端分支、遠端名稱裡有斜線）
+- **GP-39** 遠端分支 `Checkout`，本地已有同名分支：兩者是同一個提交時只切過去，訊息與切到本地分支相同；本地的提交遠端都有（落後）時，切過去之後 `git merge --ff-only` 把本地分支更新到遠端的位置，訊息註明更新過；本地有遠端沒有的提交時只切過去、不改它的指向，訊息說明有幾個遠端沒有的提交。要不要快轉用 `git rev-list --count <遠端>..<本地>` 判斷，同一個提交不問 git。〔未驗證〕（對應：git-checkout「切換分支」：同名的本地分支與遠端是同一個提交、落後遠端、有自己的提交）
+- **GP-40** `Checkout Revision`：`git switch --detach <雜湊>`，成功後 repo 在分離 HEAD，標題顯示短雜湊，沒有分支帶 `●`。〔未驗證〕（對應：git-checkout「checkout 某個提交」）
+- **GP-41** `New Branch from…`：面板上方出現一列名稱輸入框，Enter 送出、Esc 取消；送出後 `git switch -c <名稱> <起點>`，從所選的分支（完整 ref）或提交建立並切過去。名稱是空白時不執行；取消時 repo 不變；換專案時輸入列關閉。〔未驗證〕（對應：git-checkout「建立新分支」：從提交建立、取消）
+- **GP-42** 新分支的名稱已經存在時沒有建立也沒有切換，訊息區顯示 git 的錯誤訊息。〔未驗證〕（對應：git-checkout「建立新分支」：名稱已存在）
+- **GP-43** `Fetch`：`git fetch --all --prune`（`GIT_TERMINAL_PROMPT=0`，逾時 120 秒），取回所有遠端、移除遠端已刪掉的遠端追蹤分支，不動工作目錄、本地分支與標籤；成功後狀態列顯示 `Fetched all remotes`，分支樹與領先落後數字更新。〔未驗證〕（對應：git-checkout「fetch」：遠端有新的提交、遠端刪掉了一個分支）
+- **GP-44** fetch 失敗（連不上、需要輸入密碼、逾時）時訊息區顯示 `Fetch failed.` 與 git 的訊息，不會一直停在執行中。〔未驗證〕（對應：git-checkout「fetch」：遠端連不上或需要輸入密碼）
+- **GP-45** 同一時間只執行一個會改動 repo 的操作。執行時狀態列顯示 `Running: <指令>…`，`Fetch` 與選單的項目都不能按。會改動 repo 的指令一律以 `env LC_ALL=C` 執行，逾時 60 秒（fetch 120 秒）；啟動不了或逾時都當成失敗，結束碼 -1。〔未驗證〕（對應：git-checkout「git 拒絕時原樣回報」：執行中；逾時出自程式）
+- **GP-46** 操作失敗（結束碼不是 0、逾時、啟動不了）時，面板上方的訊息區顯示標題（`Failed. On <位置>.`）、執行的指令與 git 的完整輸出（stderr 與 stdout 有內容的都顯示，可以捲動），按 `✕` 關閉，下一個操作開始時也會清掉。不截斷、不改寫、不重試、不 `--force`、不丟棄修改；失敗後也重新整理一次。〔未驗證〕（對應：git-checkout「git 拒絕時原樣回報」）
+- **GP-47** 兩步的計畫（切到遠端分支的同名本地分支並快轉）第一步成功、第二步失敗時，標題是 `Switched to <位置>, but the next step failed.`，如實說明 repo 已經切過去。第二步被未提交的修改擋住時不提供 `Smart Checkout`。〔未驗證〕（設計 D6）
+
+### Smart Checkout
+
+- **GP-48** 切分支、`Checkout Revision` 或新分支的第一個 `git switch` 被已追蹤檔案的未提交修改擋住時，訊息區標題是 `Checkout blocked by local changes. On <位置>.`，內容是 git 的原文（含會被覆蓋的檔案清單），並提供 `Smart Checkout` 與 `Don't Checkout`；repo 仍在原本的分支，修改都還在。〔未驗證〕（對應：git-checkout「git 拒絕時原樣回報」：未提交的修改擋住切換）
+- **GP-49** 被未追蹤的檔案擋住，或同時被未追蹤的檔案與已追蹤的修改擋住時，只顯示 git 的訊息，不提供 `Smart Checkout`（git 的訊息兩段都有時，未追蹤的先判斷）。〔未驗證〕（對應：git-checkout「git 拒絕時原樣回報」：未追蹤的檔案擋住切換、同時擋住切換）
+- **GP-50** `Don't Checkout` 關掉訊息區，不改動 repo。〔未驗證〕（對應：git-checkout「Smart Checkout」：選 Don't Checkout）
+- **GP-51** `Smart Checkout` 以 `git switch --merge`（不用 stash／apply／drop）帶著修改切換：先 `git stash create` 做備份並用 `refs/aidea/smart-checkout/<代號>` 留住，有已暫存的修改時先 `git reset -q`，再執行原本的切換加 `--merge`，最後移除備份（`git update-ref -d`，只在 ref 仍指著那個雜湊時才刪）。修改乾淨地帶過去時，repo 在目標分支、修改都在工作目錄、備份已移除、stash 清單與操作之前相同，狀態列顯示 `Smart Checkout: on <位置> with your changes`。從分離 HEAD 出發時同樣可用。〔未驗證〕（對應：git-checkout「Smart Checkout」：修改可以乾淨地帶過去、從分離 HEAD 出發）
+- **GP-52** 原本已暫存（`git add` 過）的修改與新檔案，Smart Checkout 之後內容都在工作目錄，但暫存的狀態不保留（見 KI-33）。已暫存的版本與工作目錄的版本相同時，stash 清單不多東西。〔未驗證〕（對應：git-checkout「Smart Checkout」：有已暫存的修改、已暫存的版本與工作目錄相同）
+- **GP-53** 有檔案的已暫存版本與工作目錄不同（`git add` 之後又改了，或 `git add` 新檔案後把它刪掉）時，成功之後 stash 清單多一筆（`aidea: before Smart Checkout to <目標>`，用 `git stash store`），訊息區列出是哪些檔案、存在哪一筆，從那一筆取得回已暫存的內容。`git stash store` 失敗時保留備份 ref 並寫出名稱。〔未驗證〕（對應：git-checkout「Smart Checkout」：已暫存的版本與工作目錄不同）
+- **GP-54** Smart Checkout 的切換仍然失敗（例如取消暫存後新檔案變成未追蹤而擋住切換）、repo 沒有離開出發點時：以 `git read-tree <備份>^2` 把索引還原、移除備份，訊息區顯示失敗的指令與原因；repo、`git status`、`git diff`、`git diff --cached` 都與按下之前相同。出發點在這段時間被別人移動了（HEAD 變了）就什麼都不還原，保留備份並寫明目前的位置與備份的 ref。〔未驗證〕（對應：git-checkout「Smart Checkout」：Smart Checkout 的切換仍然失敗）
+- **GP-55** 切換成功、接著的 `git merge --ff-only` 失敗時，標題是 `Switched to <位置> with your changes, but updating it to <遠端> failed.`，附 git 的訊息；修改已帶過來，不說仍在原本的分支。備份依 GP-51、GP-53 處理。〔未驗證〕（對應：git-checkout「Smart Checkout」：已經切過去，更新到遠端的位置才失敗）
+- **GP-56** `git stash create` 輸出是空的（沒有可帶的修改）時顯示 `Smart Checkout found no changes to carry.`；備份失敗、起點沒有雜湊等在切換之前就停下的情況，訊息區顯示失敗的指令與原因，repo 沒有變動。〔未驗證〕（設計 D6a 步驟 1–4）
+- **GP-57** Smart Checkout 從不移除、還原或改動 stash 清單裡既有的項目，即使操作期間使用者在終端機裡另外 stash 了一筆；它只在 `Keep Changes` 與 GP-53 新增一筆。〔未驗證〕（對應：git-checkout「Smart Checkout」：操作期間終端機新增了 stash）
+
+### Smart Checkout 帶過去的修改有衝突時
+
+- **GP-58** `git switch --merge` 結束碼是 0 也要用 `git diff --name-only --diff-filter=U -z` 看有沒有衝突。有衝突時 repo 已經在目標上，不做快轉；訊息區標題是 `Switched to <位置>. Your changes conflict with it.`，列出衝突的檔案（含中文檔名）、備份的 ref 與雜湊、`Roll Back` 的說明（切換之後另外做的修改會被丟掉），並提供 `Keep Changes` 與 `Roll Back`。這則訊息沒有 `✕`，不會自己消失。〔未驗證〕（對應：git-checkout「Smart Checkout 帶過去的修改有衝突時」：有衝突）
+- **GP-59** 在等 `Keep Changes` 或 `Roll Back` 時，這個 repo 的其他操作（`Fetch`、選單、新分支輸入的送出）全部不能執行，直到選了其中一個。〔未驗證〕（設計 D6a；範圍出自程式）
+- **GP-60** `Keep Changes`：repo 留在目標上，衝突的檔案保持原樣；備份用 `git stash store` 放進 stash 清單（只新增一筆，不動既有的），再移除 ref；訊息說明存在哪一筆、解完衝突後可以自己 `git stash drop`。`git stash store` 失敗時保留 ref，訊息寫出 ref 名稱與 `git stash apply <雜湊>`。〔未驗證〕（對應：git-checkout「Smart Checkout 帶過去的修改有衝突時」：選 Keep Changes）
+- **GP-61** `Roll Back`：依序執行 `git reset --hard`、`git switch <出發的分支>`（出發點是分離 HEAD 時 `git switch --detach <出發的雜湊>`）、`git restore --source=<備份> --worktree -- .`、`git read-tree <備份>^2`，四個都成功才移除備份。結果是 repo 回到出發點，`git status` 的每個檔案狀態與按下 Smart Checkout 之前相同，已暫存的修改回到已暫存，未追蹤的檔案還在，stash 清單與之前相同。〔未驗證〕（對應：git-checkout「Smart Checkout 帶過去的修改有衝突時」：選 Roll Back、從分離 HEAD 出發之後 Roll Back）
+- **GP-62** `Roll Back` 中途失敗（例如出發的分支已被刪除）時停在那一步，標題是 `Roll Back stopped at step <n> of 4. On <位置>.`，顯示失敗的指令與 git 的訊息，保留備份並寫出 ref 名稱、雜湊與 `git stash apply <雜湊>`。〔未驗證〕（對應：git-checkout「Smart Checkout 帶過去的修改有衝突時」：Roll Back 中途失敗）
+- **GP-63** Herdr 在 Smart Checkout 進行中被關掉時，備份的 ref 留在 `refs/aidea/smart-checkout/` 底下，不影響 repo 的運作；取回的方法見 `docs/internals.md` 第 12 節。〔未驗證〕（設計 D6a）
 
 ## SR 搜尋彈窗
 
@@ -330,12 +436,13 @@
 
 本 repo 的 `keys.json` 只含編輯器的鍵，由 `scripts/install.sh` 合併進 Herdr 的 `keys.json`。
 
-- **KY-01** `global` 區段有 6 個鍵，在 Herdr 任何地方都有效：
+- **KY-01** `global` 區段有 7 個鍵，在 Herdr 任何地方都有效：
 
   | 鍵 | 作用 |
   | --- | --- |
   | ⇧⌘E | 在目前窗格右邊分割出一個編輯窗格 |
   | ⌥⌘E | 顯示或隱藏停靠面板，與點分頁列按鈕相同（見 DK-23） |
+  | ⌥⌘G | 顯示或隱藏底部 git 面板（見 GP-01） |
   | ⇧⌘O | 開搜尋彈窗的 `files` 模式 |
   | ⌘O | 開搜尋彈窗的 `symbols` 模式 |
   | ⇧⌘F | 開搜尋彈窗的 `text` 模式 |
@@ -345,7 +452,7 @@
 - **KY-02** `aidea-files` 這個小 mod 會開搜尋彈窗的 `files` 模式，然後關掉自己。〔已驗證〕
 - **KY-05** 另外三個小 mod 以同樣方式開各自的模式。這條路徑不帶根目錄與初始搜尋字，根目錄依 SR-02 決定。〔未驗證〕
 - **KY-03** `mod:aidea` 區段有 24 個鍵，對應 CM 章的指令，與 `mods/aidea/editor.js` 的 `KEYS` 一致。目的是在編輯窗格有焦點時蓋過同鍵的全域功能：⌘W（關分頁）、⌘D（分割窗格）、⌘B（開關側欄）、⌘[ 與 ⌘]（切換 agent）、⌘1（選第一個分頁）、⌘/（說明）、⇧⌘[ 與 ⇧⌘]（切換分頁）。〔未驗證〕
-- **KY-04** 命令面板有六個項目：`aidea: Add to This Layout`（見 LS 章），以及：`aidea: Open Editor Beside (split right)`、`aidea: Go to File…`、`aidea: Go to Symbol…`、`aidea: Find in Files…`、`aidea: Recent Files…`。〔已驗證〕
+- **KY-04** 命令面板有七個項目：`aidea: Add to This Layout`（見 LS 章）、`aidea: Toggle Git Panel`（`layout.toggle` 帶 `{ "id": "aidea-git-panel" }`，見 GP-01），以及：`aidea: Open Editor Beside (split right)`、`aidea: Go to File…`、`aidea: Go to Symbol…`、`aidea: Find in Files…`、`aidea: Recent Files…`。〔已驗證〕（前六項；`aidea: Toggle Git Panel` 未驗證）
 
 四個小 mod 存在的原因：`keys.json` 的鍵只能用名稱開一個 mod，不能帶參數，所以沒辦法直接指定搜尋模式。
 
@@ -397,3 +504,9 @@ Herdr 的編輯器元件能做的：讀寫內容、讀寫選取範圍、取代�
 - **KI-28** 監看啟動失敗（超過 Herdr 同時監看的上限、平台不支援）或被 Herdr 回收時，編輯器不會自己重試，直到監看對象改變（換專案、關開專案樹、收起再顯示面板）才再試一次。這段期間專案樹只靠回到視窗時的重讀（UI-44）、展開時的重讀（UI-43）與編輯器內的操作更新。這個情況沒有實際試過（見 UI-47）。
 - **KI-29** 子資料夾裡的 `.git`（例如子模組）不被忽略，它的變動會觸發更新；只有專案自己的頂層 `.git` 被忽略（見 UI-45）。
 - **KI-30** 大量變動下的表現只在模擬的專案量過（6043 個檔案、分支差 4503 個檔案、一次建立 20000 個檔案），量的是 Herdr 的 CPU 用量，不是打字時的手感；真實的工作專案沒有量過。被 `.gitignore` 忽略的資料夾（`node_modules`、`vendor`）的變動也會觸發更新。
+- **KI-31** git 面板的 fetch 不支援需要互動輸入的認證：`exec` 沒有終端機，`GIT_TERMINAL_PROMPT=0` 讓 git 直接失敗；SSH 的 passphrase 提示不受這個變數控制，靠 120 秒的逾時收尾。失敗時顯示 git 的訊息（見 GP-44）。
+- **KI-32** git 面板不支援遠端機器上的 repo：`exec` 只在本機執行，`L.gitRoot` 也只看本機（見 GP-05）。
+- **KI-33** Smart Checkout 成功之後，原本已暫存（`git add` 過）的修改變成未暫存，原本已暫存的新檔案變成未追蹤的檔案；工作目錄的內容都帶過去了，暫存的狀態不保留。已暫存的版本與工作目錄不同時，原本的狀態另存成一筆 stash（見 GP-52、GP-53）。
+- **KI-34** git 面板沒有 Force Checkout（丟掉修改直接切換），留到之後與其他會丟東西的操作一起做；被擋住時只有 `Smart Checkout` 與 `Don't Checkout`（見 GP-48）。同名的本地分支有遠端沒有的提交時，`Checkout` 只切過去並說明，沒有 JetBrains 的「Drop Local Commits」與「Rebase onto Remote」（見 GP-39）。
+- **KI-35** Smart Checkout 帶過去的修改有衝突時，衝突的檔案要在 `aidea` 編輯器裡自己解，沒有三欄式的合併工具；只提供 `Keep Changes` 與 `Roll Back`（見 GP-58）。
+- **KI-36** git 面板的詳情欄一次只能看檔案清單或一個檔案的 diff，點檔案時整欄換成 diff（見 GP-24）。diff 不開在編輯區，因為編輯器元件畫不了 diff。
