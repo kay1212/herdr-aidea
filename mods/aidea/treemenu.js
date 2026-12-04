@@ -208,6 +208,7 @@ async function perform(view, cx, plan) {
     await reload();
     if (plan.kind === "newFile" && view.ws === ws) view.open(plan.to, null, null, cx);
     view.persist(ws);
+    if (plan.kind === "trash") view.say(`Moved ${L.basename(plan.from)} to the Trash`);
     return true;
   } finally {
     view.fsBusy = null;
