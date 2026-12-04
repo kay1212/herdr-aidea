@@ -19,7 +19,7 @@ const commandText = (args) => `git ${args.join(" ")}`;
 export function gitRunner(root, { env = [], timeout = OP_TIMEOUT } = {}) {
   return async (args, opts = {}) => {
     try {
-        return await exec("env", ["LC_ALL=C", ...env, "git", ...args], { cwd: root, timeout: opts.timeout ?? timeout });
+      return await exec("env", ["LC_ALL=C", ...env, "git", ...args], { cwd: root, timeout: opts.timeout ?? timeout });
     } catch (e) {
       return { code: -1, stdout: "", stderr: String(e?.message ?? e) };
     }
