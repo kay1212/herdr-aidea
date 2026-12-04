@@ -76,10 +76,31 @@ function begin(view, repo, label, cx) {
   cx.notify();
 }
 
+// Hidden, the panel must not run git; showing it again refreshes on its own.
 function finish(view, repo, cx) {
   view.busy = null;
-  view.refresh(cx, repo, { force: true });
+  if (view.visible()) view.refresh(cx, repo, { force: true });
   cx.notify();
+}
+
+// Whatever happens inside, the lock taken by begin() is released, or every operation would stay disabled for good.
+async function guarded(view, repo, cx, body) {
+  try {
+    await body();
+  } catch (e) {
+    repo.notice = crashNotice(view, repo, e);
+  } finally {
+    finish(view, repo, cx);
+  }
+}
+
+function crashNotice(view, repo, e) {
+  const lines = [`Internal error: ${String(e?.message ?? e)}`];
+  const pending = repo.smart;
+  if (!pending) return notice("error", "The operation stopped unexpectedly. Check the repository before trying again.", lines);
+  // The conflict choice is still open: its buttons and the backup's ref and hash must stay on screen.
+  const conflict = conflictNotice(view, repo, pending.plan, pending.res);
+  return { ...conflict, lines: [...lines, ...conflict.lines] };
 }
 
 // ---- context menu ---------------------------------------------------
@@ -184,7 +205,7 @@ export function submitBranchName(view, cx) {
   if (plan.disabled) return;
   closeBranchBar(view);
   begin(view, repo, commandText(plan.steps[0]), cx);
-  cx.spawn(async (cx) => runSteps(view, cx, repo, plan, name.trim()));
+  cx.spawn(async (cx) => guarded(view, repo, cx, () => runSteps(view, cx, repo, plan, name.trim())));
 }
 
 export function renderBranchBar(view, t) {
@@ -201,29 +222,29 @@ export function renderBranchBar(view, t) {
 
 async function checkout(view, cx, repo, target, label) {
   if (blocked(view, repo)) return;
-  let plan = checkoutPlan(target, { refs: repo.refs, remotes: repo.remotes });
-  if (plan.disabled) return;
-  if (plan.needsAhead) {
-    const args = aheadArgs(plan.needsAhead.remoteRef, plan.needsAhead.localRef);
-    begin(view, repo, commandText(args), cx);
-    const counted = await gitRunner(repo.root)(args);
-    const text = counted.stdout.trim();
-    if (counted.code !== 0 || !/^\d+$/.test(text)) {
-      repo.notice = notice("error", `Could not compare ${label} with the local branch.`, outputLines(args, counted));
-      finish(view, repo, cx);
-      return;
+  const first = checkoutPlan(target, { refs: repo.refs, remotes: repo.remotes });
+  if (first.disabled) return;
+  const aheadQuery = first.needsAhead ? aheadArgs(first.needsAhead.remoteRef, first.needsAhead.localRef) : null;
+  begin(view, repo, commandText(aheadQuery ?? first.steps[0]), cx);
+  await guarded(view, repo, cx, async () => {
+    let plan = first;
+    if (aheadQuery) {
+      const counted = await gitRunner(repo.root)(aheadQuery);
+      const text = counted.stdout.trim();
+      if (counted.code !== 0 || !/^\d+$/.test(text)) {
+        repo.notice = notice("error", `Could not compare ${label} with the local branch.`, outputLines(aheadQuery, counted));
+        return;
+      }
+      plan = checkoutPlan(target, { refs: repo.refs, remotes: repo.remotes, ahead: Number(text) });
+      if (plan.disabled) return;
+      view.busy.label = commandText(plan.steps[0]);
+      cx.notify();
     }
-    plan = checkoutPlan(target, { refs: repo.refs, remotes: repo.remotes, ahead: Number(text) });
-    if (plan.disabled) {
-      finish(view, repo, cx);
-      return;
-    }
-  }
-  begin(view, repo, commandText(plan.steps[0]), cx);
-  await runSteps(view, cx, repo, plan, label);
+    await runSteps(view, cx, repo, plan, label);
+  });
 }
 
-// The caller has already claimed the busy slot with begin().
+// The caller has already claimed the busy slot with begin() and releases it through guarded().
 async function runSteps(view, cx, repo, plan, label) {
   const result = await runPlan(gitRunner(repo.root), plan);
   if (result.ok) {
@@ -238,7 +259,6 @@ async function runSteps(view, cx, repo, plan, label) {
   } else {
     repo.notice = notice("error", `Failed. On ${where(result.head)}.`, outputLines(result.command, result.result));
   }
-  finish(view, repo, cx);
 }
 
 function token() {
@@ -266,6 +286,10 @@ function cleanupLines(res) {
 async function smart(view, cx, repo, plan, label) {
   if (blocked(view, repo)) return;
   begin(view, repo, `Smart Checkout to ${label}`, cx);
+  await guarded(view, repo, cx, () => smartOutcome(view, repo, plan, label));
+}
+
+async function smartOutcome(view, repo, plan, label) {
   const res = await smartCheckout(gitRunner(repo.root), plan, { target: label, token: token() });
   const here = where(res.head);
   switch (res.outcome) {
@@ -280,7 +304,7 @@ async function smart(view, cx, repo, plan, label) {
         [...failureLines(res.failed), ...indexOnlyLines(res), ...cleanupLines(res)]);
       break;
     case "conflicts":
-      repo.smart = { res, label };
+      repo.smart = { res, label, plan };
       repo.notice = conflictNotice(view, repo, plan, res);
       break;
     case "nothing-to-carry":
@@ -304,7 +328,6 @@ async function smart(view, cx, repo, plan, label) {
       repo.notice = notice("error", `Smart Checkout stopped before switching. On ${here}.`, lines);
     }
   }
-  finish(view, repo, cx);
 }
 
 function conflictNotice(view, repo, plan, res) {
@@ -327,18 +350,19 @@ async function keep(view, cx, repo) {
   if (!pending || view.busy) return;
   const { res, label } = pending;
   begin(view, repo, "Keep Changes", cx);
-  const r = await keepChanges(gitRunner(repo.root), res.backup, { target: label });
-  repo.smart = null;
-  if (r.ok) {
-    const entry = r.storedAs ?? `the entry for commit ${res.backup.hash}`;
-    const lines = [`Run git stash drop on it once the conflicts are resolved.`];
-    if (!r.refRemoved) lines.push(`The backup ref ${r.ref} could not be removed:`, ...failureLines(r.failed));
-    repo.notice = notice("info", `On ${where(r.head)}. Your changes from before the switch are saved in the stash list as ${entry}.`, lines);
-  } else {
-    repo.notice = notice("error", `Saving your changes to the stash list failed. On ${where(r.head)}.`,
-      [...failureLines(r.failed), ...backupLines(res.backup)]);
-  }
-  finish(view, repo, cx);
+  await guarded(view, repo, cx, async () => {
+    const r = await keepChanges(gitRunner(repo.root), res.backup, { target: label });
+    repo.smart = null;
+    if (r.ok) {
+      const entry = r.storedAs ?? `the entry for commit ${res.backup.hash}`;
+      const lines = [`Run git stash drop on it once the conflicts are resolved.`];
+      if (!r.refRemoved) lines.push(`The backup ref ${r.ref} could not be removed:`, ...failureLines(r.failed));
+      repo.notice = notice("info", `On ${where(r.head)}. Your changes from before the switch are saved in the stash list as ${entry}.`, lines);
+    } else {
+      repo.notice = notice("error", `Saving your changes to the stash list failed. On ${where(r.head)}.`,
+        [...failureLines(r.failed), ...backupLines(res.backup)]);
+    }
+  });
 }
 
 async function roll(view, cx, repo) {
@@ -346,19 +370,20 @@ async function roll(view, cx, repo) {
   if (!pending || view.busy) return;
   const { res } = pending;
   begin(view, repo, "Roll Back", cx);
-  const r = await rollBack(gitRunner(repo.root), res.backup, res.origin);
-  repo.smart = null;
-  if (r.ok) {
-    repo.status = `Rolled back to ${where(r.head)}`;
-    if (!r.backupRemoved) {
-      repo.notice = notice("info", `Rolled back to ${where(r.head)}, but the backup ref could not be removed.`,
-        [...failureLines(r.cleanupFailed), ...backupLines(res.backup)]);
+  await guarded(view, repo, cx, async () => {
+    const r = await rollBack(gitRunner(repo.root), res.backup, res.origin);
+    repo.smart = null;
+    if (r.ok) {
+      repo.status = `Rolled back to ${where(r.head)}`;
+      if (!r.backupRemoved) {
+        repo.notice = notice("info", `Rolled back to ${where(r.head)}, but the backup ref could not be removed.`,
+          [...failureLines(r.cleanupFailed), ...backupLines(res.backup)]);
+      }
+    } else {
+      repo.notice = notice("error", `Roll Back stopped at step ${r.failedAt + 1} of 4. On ${where(r.head)}.`,
+        [...outputLines(r.command, r.result), ...backupLines(res.backup)]);
     }
-  } else {
-    repo.notice = notice("error", `Roll Back stopped at step ${r.failedAt + 1} of 4. On ${where(r.head)}.`,
-      [...outputLines(r.command, r.result), ...backupLines(res.backup)]);
-  }
-  finish(view, repo, cx);
+  });
 }
 
 export function fetchAll(view, cx) {
@@ -367,12 +392,13 @@ export function fetchAll(view, cx) {
   cx.spawn(async (cx) => {
     const args = fetchArgs();
     begin(view, repo, commandText(args), cx);
-    // No terminal can answer a credential prompt; without this git would wait until the timeout.
-    const run = gitRunner(repo.root, { env: ["GIT_TERMINAL_PROMPT=0"], timeout: FETCH_TIMEOUT });
-    const r = await run(args);
-    if (r.code === 0) repo.status = "Fetched all remotes";
-    else repo.notice = notice("error", "Fetch failed.", outputLines(args, r));
-    finish(view, repo, cx);
+    await guarded(view, repo, cx, async () => {
+      // No terminal can answer a credential prompt; without this git would wait until the timeout.
+      const run = gitRunner(repo.root, { env: ["GIT_TERMINAL_PROMPT=0"], timeout: FETCH_TIMEOUT });
+      const r = await run(args);
+      if (r.code === 0) repo.status = "Fetched all remotes";
+      else repo.notice = notice("error", "Fetch failed.", outputLines(args, r));
+    });
   });
 }
 
