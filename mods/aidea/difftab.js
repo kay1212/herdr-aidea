@@ -7,7 +7,7 @@ import { button } from "./gitactions.js";
 const READ_TIMEOUT = 10000;
 const short = (hash) => hash.slice(0, 7);
 // Alpha for the added/removed row tint. The built-in changes mod uses 18, which is too faint to tell rows apart at a glance.
-const TINT = "40";
+const TINT = "55";
 
 export const tabTitle = (tab) => diffTitle(tab.diff.path, tab.diff.hash);
 
@@ -82,7 +82,8 @@ export function renderDiffTab(view, t, tab, mono) {
     .child(h_flex().h(26).flex_none().px(10).gap(8).items_center().border_b(1).border_color(t.border).text_size(11)
       .child(div().min_w(0).truncate().text_color(t.muted).child(diff.path))
       .child(div().flex_none().text_color(t.dim).child(short(diff.hash)))
-      .child(button(t, "aidea-diff-open", "Open File", (cx) => view.open(diff.file, null, null, cx), { disabled: !diff.canOpen }).border_1().border_color(t.border))
+      .child(button(t, "aidea-diff-open", "Open File", (cx) => view.open(diff.file, null, null, cx), { disabled: !diff.canOpen }).border_1().border_color(t.border)
+        .when(!diff.loading && !diff.canOpen, (el) => el.tooltip("This file is not in the working tree now")))
       .child(div().flex_1()))
     .child(div().flex_1().min_h(0).relative().font_family(mono).text_size(size)
       .when(diff.loading, (el) => el.child(div().p(10).text_color(t.dim).child("Loading…")))
