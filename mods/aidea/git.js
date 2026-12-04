@@ -289,6 +289,19 @@ export function flattenTree(tree, { collapsed = [], query = "" } = {}) {
 
 export const nextPage = ({ loaded, visibleEnd, done, loading }) => !done && !loading && visibleEnd >= loaded - NEAR_END;
 
+export function treeRowText(row, head) {
+  const detached = row.kind === "head" && head?.kind === "detached";
+  const label = row.kind === "folder" ? `${row.label}/` : detached ? `${row.label} (detached at ${head.hash.slice(0, 7)})` : row.label;
+  return { label, current: Boolean(row.current || detached) };
+}
+
+// Detached, no branch label marks where the repo is, so the commit itself has to say it.
+export function commitLabels(commit, byCommit, head) {
+  const refLabels = byCommit.get(commit.hash) ?? [];
+  const here = head?.kind === "detached" && head.hash === commit.hash;
+  return here ? [{ kind: "head", short: "HEAD", current: true }, ...refLabels] : refLabels;
+}
+
 const shortHash = (hash) => hash.slice(0, 7);
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
@@ -345,4 +358,86 @@ const names = (list) => (typeof list === "string" ? list.split("\0").filter(Bool
 export function indexOnly(cachedNames, worktreeNames) {
   const worktree = new Set(names(worktreeNames));
   return names(cachedNames).filter((name) => worktree.has(name));
+}
+
+// ---- git-script: steps that replay clicks, and what the panel shows after each ----
+
+export const SNAPSHOT_COMMITS = 20;
+
+const nonEmpty = (v) => typeof v === "string" && v.length > 0;
+
+// Each kind lists the keys it takes; any other key makes the step invalid, so a typo cannot be silently ignored.
+const STEP_KINDS = {
+  select: { keys: ["select"], check: (s) => nonEmpty(s.select) || '"select" must be a full ref name or "HEAD"' },
+  commit: { keys: ["commit"], check: (s) => (typeof s.commit === "string" && /^[0-9a-f]{4,40}$/i.test(s.commit)) || '"commit" must be 4 to 40 hexadecimal characters' },
+  file: { keys: ["file"], check: (s) => nonEmpty(s.file) || '"file" must be a path' },
+  menu: {
+    keys: ["menu", "item"],
+    check: (s) => (s.menu !== "branch" && s.menu !== "commit" ? '"menu" must be "branch" or "commit"' : nonEmpty(s.item) || '"item" must be a menu label'),
+  },
+  name: { keys: ["name"], check: (s) => s.name === null || typeof s.name === "string" || '"name" must be text or null' },
+  button: { keys: ["button"], check: (s) => nonEmpty(s.button) || '"button" must be a button label' },
+  search: { keys: ["search"], check: (s) => typeof s.search === "string" || '"search" must be text' },
+};
+
+function stepError(step) {
+  if (!step || typeof step !== "object" || Array.isArray(step)) return "must be an object";
+  const kinds = Object.keys(STEP_KINDS).filter((k) => k in step);
+  if (kinds.length !== 1) return `must have exactly one of ${Object.keys(STEP_KINDS).join(", ")}`;
+  const kind = STEP_KINDS[kinds[0]];
+  const extra = Object.keys(step).filter((k) => !kind.keys.includes(k));
+  if (extra.length) return `has unknown key ${extra.map((k) => `"${k}"`).join(", ")}`;
+  const ok = kind.check(step);
+  return ok === true ? null : ok;
+}
+
+export function parseScript(text) {
+  let script;
+  try { script = JSON.parse(text); } catch (e) { return { error: `not valid JSON (${e.message})` }; }
+  if (!script || typeof script !== "object" || !Array.isArray(script.steps)) return { error: 'must be an object with a "steps" array' };
+  if (!script.steps.length) return { error: "has no steps" };
+  for (const [i, step] of script.steps.entries()) {
+    const error = stepError(step);
+    if (error) return { error: `step ${i + 1} ${error}` };
+  }
+  return { steps: script.steps };
+}
+
+// An exact label wins, so "Checkout" picks Checkout even where Checkout Revision is also on offer.
+export function pickLabel(items, wanted) {
+  const labelsOf = (item) => [item.label, item.alias].filter(Boolean);
+  const exact = items.filter((item) => labelsOf(item).includes(wanted));
+  const found = exact.length ? exact : items.filter((item) => labelsOf(item).some((l) => l.startsWith(wanted)));
+  if (found.length === 1) return { item: found[0] };
+  const offered = items.map((item) => item.label).join(", ") || "nothing";
+  return { error: found.length ? `more than one "${wanted}" (${offered})` : `no "${wanted}" (offered: ${offered})` };
+}
+
+export function pickCommit(commits, prefix) {
+  const want = prefix.toLowerCase();
+  const found = commits.filter((c) => c.hash.startsWith(want));
+  if (found.length === 1) return { hash: found[0].hash };
+  return { error: found.length ? `more than one loaded commit starts with ${prefix}` : `${prefix} is not among the ${commits.length} loaded commits` };
+}
+
+// `visible` false means the window was in the background: operations then skip their refresh, so refs may be stale.
+export function scriptSnapshot({ repo, rows, header, status, busy, bar, noticeButtons, visible }) {
+  const n = repo.notice;
+  return {
+    visible,
+    head: repo.head ? { ...repo.head } : null,
+    selected: repo.selected,
+    commit: repo.commit,
+    file: repo.file,
+    header,
+    status,
+    error: repo.error ?? repo.log.error ?? null,
+    notice: n ? { level: n.tone, title: n.title, lines: [...n.lines], buttons: [...noticeButtons] } : null,
+    bar: bar && bar.root === repo.root ? { from: bar.from } : null,
+    busy: busy && busy.root === repo.root ? busy.label : null,
+    tree: rows.map((row) => treeRowText(row, repo.head)),
+    commits: repo.log.commits.slice(0, SNAPSHOT_COMMITS).map((c) => ({
+      subject: c.subject, labels: commitLabels(c, repo.byCommit, repo.head).map((l) => l.short), hash: c.hash,
+    })),
+  };
 }

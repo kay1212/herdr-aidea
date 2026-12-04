@@ -1,0 +1,168 @@
+// `git-script`: replays clicks on the git panel from `.git/aidea-script.json` and writes what the panel then
+// shows to `.git/aidea-script.out.json`, so live checks need nobody at the mouse. Every step goes through the
+// same function the click calls; nothing here runs git or touches files outside the repo's `.git`.
+import { readTextFile, writeTextFile } from "herdr";
+import * as G from "./git.js";
+import { menuItems, chooseMenuItem, noticeButtons, submitBranchName, closeBranchBar } from "./gitactions.js";
+
+const SCRIPT = ".git/aidea-script.json";
+const OUTPUT = ".git/aidea-script.out.json";
+const SETTLE_TIMEOUT = 30000;
+const POLL_MS = 100;
+// A click's work often starts in a spawned task a moment later, so one idle look right after a step proves nothing.
+const QUIET_POLLS = 2;
+
+const say = (repo, text) => { repo.status = `git-script: ${text}`; };
+const message = (e) => String(e?.message ?? e);
+
+const idle = (view, repo) => !view.busy && repo.refreshed === repo.seq && !repo.log.loading && !repo.detail?.loading;
+
+async function settle(view, repo, cx) {
+  const deadline = Date.now() + SETTLE_TIMEOUT;
+  for (let quiet = 0; quiet < QUIET_POLLS;) {
+    if (Date.now() >= deadline) return false;
+    await cx.sleep(POLL_MS);
+    quiet = idle(view, repo) ? quiet + 1 : 0;
+  }
+  return true;
+}
+
+function snapshot(view, repo) {
+  return G.scriptSnapshot({
+    repo,
+    rows: view.treeRows(repo),
+    header: view.headerText(),
+    status: view.statusText(),
+    busy: view.busy,
+    bar: view.bar,
+    noticeButtons: noticeButtons(view, repo).map((b) => b.label),
+    visible: view.visible(),
+  });
+}
+
+const visibleRow = (view, repo, key) => view.treeRows(repo).find((r) => r.key === key) ?? null;
+
+// The context menu belongs to the row that was right-clicked; the script names the selected one instead.
+function menuTarget(view, repo, kind) {
+  if (kind === "commit") {
+    if (!repo.commit || !repo.log.commits.some((c) => c.hash === repo.commit)) return { error: "no loaded commit row is selected" };
+    return { target: { kind: "commit", hash: repo.commit } };
+  }
+  if (!repo.selected) return { error: "no branch is selected (the HEAD row has no menu)" };
+  const row = visibleRow(view, repo, `branch:${repo.selected}`);
+  if (!row) return { error: `${repo.selected} is not a visible row in the branch tree` };
+  return { target: { kind: "branch", ref: row.ref } };
+}
+
+function press(item, cx) {
+  if (item.disabled) return `"${item.label}" is disabled`;
+  item.run(cx);
+  return null;
+}
+
+function runStep(view, repo, step, cx) {
+  if ("select" in step) {
+    const key = step.select === "HEAD" ? "head" : `branch:${step.select}`;
+    if (!visibleRow(view, repo, key)) return `${step.select} is not a visible row in the branch tree`;
+    view.clickTree(key, cx);
+    return null;
+  }
+  if ("commit" in step) {
+    const found = G.pickCommit(repo.log.commits, step.commit);
+    if (found.error) return found.error;
+    view.clickCommit(repo, found.hash, cx);
+    return null;
+  }
+  if ("file" in step) {
+    const files = repo.detail?.files;
+    if (!files) return "no commit is selected";
+    if (!files.some((f) => f.path === step.file)) return `${step.file} is not among the selected commit's files`;
+    view.clickFile(repo, files, step.file, cx);
+    return null;
+  }
+  if ("menu" in step) {
+    const { target, error } = menuTarget(view, repo, step.menu);
+    if (error) return error;
+    const found = G.pickLabel(menuItems(view, repo, target), step.item);
+    if (found.error) return `menu: ${found.error}`;
+    if (found.item.disabled) return `"${found.item.label}" is disabled`;
+    chooseMenuItem(view, repo, found.item, target, cx);
+    return null;
+  }
+  if ("name" in step) {
+    if (view.bar?.root !== repo.root) return "the new-branch input is not open";
+    if (step.name === null) {
+      closeBranchBar(view);
+      return null;
+    }
+    view.nameInput.set_value(step.name);
+    submitBranchName(view, cx);
+    return view.bar ? `the name "${step.name}" was not accepted` : null;
+  }
+  if ("button" in step) {
+    const found = G.pickLabel([...noticeButtons(view, repo), ...view.headerButtons()], step.button);
+    return found.error ? `button: ${found.error}` : press(found.item, cx);
+  }
+  view.search.set_value(step.search);
+  view.searchChanged(cx);
+  return null;
+}
+
+async function readScript(repo) {
+  let text;
+  try {
+    text = await readTextFile(`${repo.root}/${SCRIPT}`);
+  } catch (e) {
+    return { error: `cannot read ${SCRIPT}: ${message(e)}` };
+  }
+  if (text == null) return { error: `no ${SCRIPT} (in a linked worktree .git is a file, so there is none)` };
+  const parsed = G.parseScript(text);
+  return parsed.error ? { error: `${SCRIPT} ${parsed.error}` } : parsed;
+}
+
+async function writeOutput(repo, report) {
+  const path = `${repo.root}/${OUTPUT}`;
+  try {
+    const current = await readTextFile(path);
+    await writeTextFile(path, `${JSON.stringify(report, null, 2)}\n`, current);
+    return null;
+  } catch (e) {
+    return `could not write ${OUTPUT} (${message(e)}); delete it and run again`;
+  }
+}
+
+export async function runGitScript(view, repo, cx) {
+  if (view.busy) return say(repo, "an operation is running; run it again when that ends");
+  const script = await readScript(repo);
+  if (script.error) return say(repo, script.error);
+  if (view.busy) return say(repo, "an operation is running; run it again when that ends");
+  if (!(await settle(view, repo, cx))) return say(repo, `the panel did not finish loading within ${SETTLE_TIMEOUT / 1000} s`);
+
+  const before = snapshot(view, repo);
+  const steps = [];
+  let failed = false;
+  for (const step of script.steps) {
+    if (failed) {
+      steps.push({ step, ok: false, skipped: true });
+      continue;
+    }
+    let error;
+    if (view.repo !== repo) error = "the panel now shows another repository";
+    else if (view.busy) error = "an operation is running";
+    else {
+      try {
+        error = runStep(view, repo, step, cx);
+      } catch (e) {
+        error = `internal error: ${message(e)}`;
+      }
+      cx.notify();
+    }
+    if (!error && !(await settle(view, repo, cx))) error = `timed out after ${SETTLE_TIMEOUT / 1000} s waiting for the panel to settle`;
+    steps.push(error ? { step, ok: false, error, snapshot: snapshot(view, repo) } : { step, ok: true, snapshot: snapshot(view, repo) });
+    failed = Boolean(error);
+  }
+
+  const passed = steps.filter((s) => s.ok).length;
+  const writeError = await writeOutput(repo, { script: SCRIPT, ok: passed === steps.length, before, steps });
+  say(repo, writeError ?? `${passed} of ${steps.length} steps ok, wrote ${OUTPUT}`);
+}

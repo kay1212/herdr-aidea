@@ -134,7 +134,7 @@ function currentRef(repo, ref) {
   return repo.refs.find((r) => r.name === ref.name) ?? null;
 }
 
-function menuItems(view, repo, target) {
+export function menuItems(view, repo, target) {
   const busy = blocked(view, repo);
   if (target.kind === "commit") {
     return [
@@ -169,11 +169,15 @@ export function renderGitMenu(view, t) {
         .when(!item.disabled, (el) => el.hover((s) => s.bg(t.hover)))
         .on_click((_e, cx) => {
           if (item.disabled) return;
-          closeGitMenu(view);
-          act(view, repo, item.id, menu.target, cx);
+          chooseMenuItem(view, repo, item, menu.target, cx);
           cx.notify();
         })
         .child(div().truncate().child(item.label)))));
+}
+
+export function chooseMenuItem(view, repo, item, target, cx) {
+  closeGitMenu(view);
+  act(view, repo, item.id, target, cx);
 }
 
 function act(view, repo, id, target, cx) {
@@ -442,6 +446,19 @@ export function fetchAll(view, cx) {
 
 // ---- message area ---------------------------------------------------
 
+export function closeNotice(repo) {
+  repo.notice = null;
+}
+
+export function noticeButtons(view, repo) {
+  const n = repo?.notice;
+  if (!n) return [];
+  const disabled = Boolean(view.busy);
+  const buttons = n.actions.map((a) => ({ id: a.id, label: a.label, disabled, active: true, run: (cx) => a.run(cx) }));
+  if (n.closable) buttons.push({ id: "close", label: "✕", alias: "Close", disabled: false, active: false, run: () => closeNotice(repo) });
+  return buttons;
+}
+
 export function renderNotice(view, t, mono) {
   const repo = view.repo;
   const n = repo?.notice;
@@ -449,8 +466,7 @@ export function renderNotice(view, t, mono) {
   return v_flex().flex_none().px(10).py(6).gap(4).border_b(1).border_color(t.border).bg(t.surface).text_size(11)
     .child(h_flex().gap(6).items_center()
       .child(div().flex_1().min_w(0).text_color(n.tone === "info" ? t.foreground : t.blocked).child(n.title))
-      .children(n.actions.map((a) => button(t, `aidea-git-n-${a.id}`, a.label, (cx) => a.run(cx), { disabled: Boolean(view.busy), active: true })))
-      .when(n.closable, (el) => el.child(button(t, "aidea-git-n-close", "✕", () => { repo.notice = null; }))))
+      .children(noticeButtons(view, repo).map((b) => button(t, `aidea-git-n-${b.id}`, b.label, b.run, { disabled: b.disabled, active: b.active }))))
     .when(n.lines.length > 0, (el) => el.child(v_flex().id("aidea-git-notice-body").max_h(140).overflow_y_scrollbar()
       .font_family(mono).text_color(t.muted)
       .children(n.lines.map((line) => div().child(line || " ")))));

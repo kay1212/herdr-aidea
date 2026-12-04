@@ -2,7 +2,7 @@ import { div } from "gpui-kit";
 import {
   v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list, VirtualListScrollHandle, h_resizable, resizable_panel,
 } from "gpui-base";
-import { exec, layout, focused, spaces, theme, settings, window, checking } from "herdr";
+import { exec, layout, focused, spaces, theme, settings, window, checking, nextCommand } from "herdr";
 import * as L from "./lib.js";
 import * as G from "./git.js";
 import { panelState, nextContext, touch, pickEviction } from "./dock.js";
@@ -10,6 +10,7 @@ import {
   button, where, blocked, openGitMenu, closeGitMenu, renderGitMenu, renderBranchBar, closeBranchBar, submitBranchName,
   renderNotice, fetchAll,
 } from "./gitactions.js";
+import { runGitScript } from "./gitscript.js";
 
 const PANEL = "aidea-git-panel";
 const COLS_KEY = "aidea.git.cols";
@@ -45,7 +46,7 @@ function newRepo(root) {
     selected: typeof saved?.selected === "string" ? saved.selected : null,
     collapsed: new Set(Array.isArray(saved?.collapsed) ? saved.collapsed : []),
     query: "",
-    loaded: false, error: null, seq: 0, polling: false, fingerprint: null,
+    loaded: false, error: null, seq: 0, refreshed: 0, polling: false, fingerprint: null,
     refs: [], remotes: [], head: null, tree: { local: [], remotes: [] }, byCommit: new Map(), rows: [],
     log: { target: null, commits: [], done: false, loading: false, error: null, seq: 0 },
     lastVisibleEnd: 0,
@@ -78,19 +79,42 @@ export class GitView {
     this.menu = null;
     this.menuTarget = null;
     this.bar = null;
+    this.scripting = false;
     this.rootSize = null;
     this.cols = readCols();
     this.wasVisible = false;
     this.search = InputState.new({ placeholder: "Search branches" });
-    this.search.on("change", (_e, cx) => {
-      if (!this.repo) return;
-      this.repo.query = this.search.value();
-      cx.notify();
-    });
+    this.search.on("change", (_e, cx) => this.searchChanged(cx));
     this.nameInput = InputState.new({ placeholder: "branch name" });
     this.nameInput.on("submit", (_e, cx) => { submitBranchName(this, cx); cx.notify(); });
     cx.timer.every(250, (cx) => this.tick(cx));
     cx.timer.every(3000, (cx) => this.poll(cx));
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const c = await nextCommand();
+        // The editor's commands reach this copy too; anything else is not for the git panel.
+        if (c === "focus") this.handle.focus();
+        else if (c === "git-script") this.startScript(cx);
+        cx.notify();
+      }
+    });
+  }
+
+  // A command can be delivered twice in quick succession; a second run would replay the steps on top of the first.
+  startScript(cx) {
+    if (this.scripting || !this.shown() || !this.repo) return;
+    this.scripting = true;
+    const repo = this.repo;
+    cx.spawn(async (cx) => {
+      try {
+        await runGitScript(this, repo, cx);
+      } catch (e) {
+        repo.status = `git-script stopped: ${String(e?.message ?? e)}`;
+      } finally {
+        this.scripting = false;
+        cx.notify();
+      }
+    });
   }
 
   shown() {
@@ -173,6 +197,7 @@ export class GitView {
         read(repo.root, G.refsArgs()), read(repo.root, G.remotesArgs()), read(repo.root, symrefArgs), read(repo.root, revparseArgs),
       ]);
       if (repo.seq !== seq) return;
+      repo.refreshed = seq;
       if (refs.code !== 0) {
         repo.error = readError(G.refsArgs(), refs);
         cx.notify();
@@ -295,6 +320,28 @@ export class GitView {
     L.openDiff(repo.root, { hash, path: file.path, binary: file.binary });
   }
 
+  clickCommit(repo, hash, cx) {
+    this.selectCommit(cx, repo, hash);
+    cx.notify();
+  }
+
+  clickFile(repo, files, path, cx) {
+    const file = files.find((f) => f.path === path);
+    if (file) this.openDiff(repo, file);
+    cx.notify();
+  }
+
+  searchChanged(cx) {
+    if (!this.repo) return;
+    this.repo.query = this.search.value();
+    cx.notify();
+  }
+
+  treeRows(repo) {
+    repo.rows = G.flattenTree(repo.tree, { collapsed: repo.collapsed, query: repo.query });
+    return repo.rows;
+  }
+
   clickTree(key, cx) {
     const repo = this.repo;
     const row = repo?.rows.find((r) => r.key === key);
@@ -318,43 +365,54 @@ export class GitView {
 
   // ---- rendering ------------------------------------------------------
 
+  headerText() {
+    const repo = this.repo;
+    const head = repo?.head;
+    return !repo ? "" : !repo.loaded ? "Loading…" : head?.kind === "unborn" ? `${head.branch ?? "HEAD"} · no commits yet` : where(head);
+  }
+
+  headerButtons() {
+    const repo = this.repo;
+    return [
+      { id: "aidea-git-fetch", label: "Fetch", disabled: !repo || blocked(this, repo), run: (cx) => fetchAll(this, cx) },
+      { id: "aidea-git-refresh", label: "⟳", alias: "Refresh", disabled: !repo, run: (cx) => this.refresh(cx, this.repo, { force: true }) },
+    ];
+  }
+
   renderHeader(t) {
     const repo = this.repo;
     const head = repo?.head;
-    const current = !repo ? "" : !repo.loaded ? "Loading…" : head?.kind === "unborn" ? `${head.branch ?? "HEAD"} · no commits yet` : where(head);
-    const locked = !repo || blocked(this, repo);
+    const current = this.headerText();
     return h_flex().h(28).flex_none().px(10).gap(8).items_center().border_b(1).border_color(t.border).bg(t.chrome).text_size(12)
       .child(div().font_semibold().child("Git"))
       .when(Boolean(repo), (el) => el
         .child(div().text_color(t.muted).child(L.basename(repo.root)))
         .child(div().flex_1().min_w(0).truncate().text_color(head?.kind === "detached" ? t.ansi3 ?? t.foreground : t.dim).child(current)))
       .when(!repo, (el) => el.child(div().flex_1()))
-      .child(button(t, "aidea-git-fetch", "Fetch", (cx) => fetchAll(this, cx), { disabled: locked }))
-      .child(button(t, "aidea-git-refresh", "⟳", (cx) => this.refresh(cx, this.repo, { force: true }), { disabled: !repo }));
+      .children(this.headerButtons().map((b) => button(t, b.id, b.label, b.run, { disabled: b.disabled })));
   }
 
   treeRow(row, t, repo) {
     const selected = row.kind === "head" ? repo.selected === null : row.kind === "branch" && repo.selected === row.ref.name;
     const container = row.kind === "group" || row.kind === "remote" || row.kind === "folder";
     const ref = row.ref;
-    const detached = row.kind === "head" && repo.head?.kind === "detached";
+    const text = G.treeRowText(row, repo.head);
     const track = ref?.kind === "local" && ref.upstream
       ? [ref.ahead ? `↑${ref.ahead}` : "", ref.behind ? `↓${ref.behind}` : ""].filter(Boolean).join(" ")
       : "";
     return h_flex().h(ROW).flex_none().pl(6 + row.depth * 12).pr(6).gap(4).items_center().cursor_pointer()
       .when(selected, (el) => el.bg(t.selected))
       .child(div().w(10).flex_none().text_size(9).text_color(t.dim).child(container ? (row.collapsed ? "▸" : "▾") : ""))
-      .child(div().w(10).flex_none().text_size(9).text_color(t.accent).child(row.current || detached ? "●" : ""))
+      .child(div().w(10).flex_none().text_size(9).text_color(t.accent).child(text.current ? "●" : ""))
       .child(div().flex_1().min_w(0).truncate()
         .text_color(row.kind === "group" || row.kind === "head" ? t.foreground : row.current ? t.accent : container ? t.muted : t.foreground)
         .when(row.kind === "group", (el) => el.font_semibold())
-        .child(row.kind === "folder" ? `${row.label}/` : detached ? `${row.label} (detached at ${repo.head.hash.slice(0, 7)})` : row.label))
+        .child(text.label))
       .when(Boolean(track), (el) => el.child(div().flex_none().text_size(10).text_color(t.dim).child(track)));
   }
 
   renderTree(t, repo) {
-    repo.rows = G.flattenTree(repo.tree, { collapsed: repo.collapsed, query: repo.query });
-    const rows = repo.rows;
+    const rows = this.treeRows(repo);
     return v_flex().size_full().min_h(0).bg(t.chrome)
       .child(h_flex().h(30).flex_none().px(6).items_center().border_b(1).border_color(t.border)
         .child(h_flex().h(22).flex_1().min_w(0).px(6).items_center().rounded(4).border_1().border_color(t.input ?? t.border).bg(t.background)
@@ -373,10 +431,7 @@ export class GitView {
   }
 
   commitRow(commit, t, repo) {
-    const refLabels = repo.byCommit.get(commit.hash) ?? [];
-    // Detached, no branch label marks where the repo is, so the commit itself has to say it.
-    const here = repo.head?.kind === "detached" && repo.head.hash === commit.hash;
-    const labels = here ? [{ kind: "head", short: "HEAD", current: true }, ...refLabels] : refLabels;
+    const labels = G.commitLabels(commit, repo.byCommit, repo.head);
     const color = { head: t.ansi3 ?? t.accent, local: t.accent, remote: t.ansi4 ?? t.muted, tag: t.ansi3 ?? t.muted };
     return h_flex().h(ROW).flex_none().px(8).gap(8).items_center().cursor_pointer()
       .when(repo.commit === commit.hash, (el) => el.bg(t.selected))
@@ -401,7 +456,7 @@ export class GitView {
           return commits.slice(range.start, range.end).map((commit) => this.commitRow(commit, t, repo));
         })
           .track_scroll(repo.logScroll)
-          .on_item_click((hash, cx) => { this.selectCommit(cx, repo, hash); cx.notify(); })
+          .on_item_click((hash, cx) => this.clickCommit(repo, hash, cx))
           .on_item_secondary_click((hash) => { this.menuTarget = { kind: "commit", hash }; })
           .size_full())
         .child(Scrollbar.vertical("aidea-git-log").absolute().inset_0())
@@ -430,11 +485,7 @@ export class GitView {
             .when(file.binary, (r) => r.child(div().flex_none().text_size(11).text_color(t.dim).child("binary")))
             .when(!file.binary && file.add > 0, (r) => r.child(div().flex_none().text_size(11).text_color(t.ansi2).child(`+${file.add}`)))
             .when(!file.binary && file.del > 0, (r) => r.child(div().flex_none().text_size(11).text_color(t.ansi1).child(`−${file.del}`)))))
-          .on_item_click((path, cx) => {
-            const file = files.find((f) => f.path === path);
-            if (file) this.openDiff(repo, file);
-            cx.notify();
-          })
+          .on_item_click((path, cx) => this.clickFile(repo, files, path, cx))
           .size_full())
         .child(Scrollbar.vertical("aidea-git-files").absolute().inset_0()));
   }
@@ -454,13 +505,19 @@ export class GitView {
       .child(resizable_panel().size(right).size_range(200, 900).child(div().size_full().border_l(1).border_color(t.border).child(this.renderDetail(t, repo))));
   }
 
-  renderStatus(t) {
+  statusText() {
     const repo = this.repo;
     const busyHere = this.busy && this.busy.root === repo?.root;
     const text = busyHere ? `Running: ${this.busy.label}…` : repo?.status ?? (repo ? repo.root : this.dir ?? "");
+    return text.replace(/^\/Users\/[^/]+/, "~");
+  }
+
+  renderStatus(t) {
+    const repo = this.repo;
+    const busyHere = this.busy && this.busy.root === repo?.root;
     return h_flex().h(20).flex_none().px(10).items_center().text_size(10.5).border_t(1).border_color(t.border).bg(t.chrome)
       .text_color(busyHere || repo?.status ? t.foreground : t.dim)
-      .child(div().flex_1().min_w(0).truncate().child(text.replace(/^\/Users\/[^/]+/, "~")));
+      .child(div().flex_1().min_w(0).truncate().child(this.statusText()));
   }
 
   render() {
