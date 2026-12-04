@@ -25,7 +25,7 @@
 
 ### D2 刪除成功的訊息放在 `perform`
 
-`perform` 的成功路徑裡，`plan.kind === "trash"` 時 `view.say(\`Moved ${basename(plan.from)} to the Trash\`)`，放在 `applyRemoval` 與重讀之後、回傳之前。
+`perform` 的成功路徑裡，`plan.kind === "trash"` 時 `view.say(\`Moved ${L.basename(plan.from)} to the Trash\`)`，放在 `applyRemoval` 與重讀之後、回傳之前。
 
 - 名稱用檔名（路徑最後一段），和失敗訊息 `No longer exists: <名稱>` 一致。
 - 刪除執行期間才被修改而留下來的分頁（顯示「已刪除」橫幅）不影響訊息：檔案確實已經進了垃圾桶。
@@ -33,11 +33,13 @@
 
 ### D3 清單相同時仍然清理，只是不重畫
 
-`loadDir` 在 `ls` 成功時一律做清理；「清單相同」只決定要不要寫入與重畫：
+`loadDir` 在 `ls` 成功（`ok` 為真）時一律做清理；「清單相同」只決定要不要寫入與重畫：
 
 1. `ok` 而且 `sameRows`：不寫入 `entries`。
 2. `ok`：用 `goneDirs` 清理，記下有沒有清掉任何東西。
 3. 重畫（`cx.notify()`）的條件：有寫入，或有清掉東西。
+
+`ls` 失敗的兩種情況（`r === null` 與 `r.code !== 0`）不變：`ok` 為假，不會進清理分支，即使連續兩次失敗都是空清單也不會清掉展開狀態。
 
 這樣原本「相同就什麼都不做」的省事效果還在（沒有東西要清時不重畫），而讀取失敗後變空的情況會在下一次成功讀取時清乾淨。
 

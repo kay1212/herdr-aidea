@@ -44,6 +44,14 @@ Delete… SHALL 自己一組，排在選單最後，和 Rename… 之間有分�
 - **WHEN** 使用者確認刪除 `src/a.js`，刪除成功
 - **THEN** 狀態列顯示 `Moved a.js to the Trash`
 
+#### Scenario: 刪除資料夾
+- **WHEN** 使用者確認刪除資料夾 `src/lib`，刪除成功
+- **THEN** 狀態列顯示 `Moved lib to the Trash`
+
+#### Scenario: 刪除被拒絕
+- **WHEN** `src/a.js` 有未存檔修改，使用者確認刪除 `src/a.js`
+- **THEN** 狀態列顯示有未存檔修改的提示，沒有顯示移到垃圾桶的訊息
+
 #### Scenario: 刪除失敗
 - **WHEN** 使用者確認刪除一個已經在編輯器外被刪掉的檔案
 - **THEN** 狀態列顯示已不存在的提示，沒有顯示移到垃圾桶的訊息
