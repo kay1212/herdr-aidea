@@ -167,7 +167,7 @@ Herdr 裡同時有多個終端機與代理程式在動專案檔案，「先 `tes
 
 - `view.watch` 是 `{ root, handle } | null`，一個編輯器一個監看，對象是畫面上那個專案的根目錄。`tick`（每 400ms）呼叫 `syncWatch`，比對「應該監看的根目錄」與 `view.watch?.root`：`this.tree.open && this.shown() && this.root` 成立時應該監看 `this.root`，否則沒有。不同就取消舊的（`handle.cancel()`），有新的就啟動。
 - 為什麼集中在 `tick` 比對：決定監看對象的三個條件（專案樹開關、面板顯示與否、畫面上的專案）分散在 `toggleTree`、`switchTo`、停靠面板的開關各處，分別處理容易漏；比對的成本只是一次字串比較。代價是最多晚 400ms 才反應。
-- 啟動時先 `requestRefresh`，補上沒有監看期間的變動，再進入迴圈：`watchFolder(root)` 等到有變動、檢查 `this.watch` 還是不是自己（不是就結束）、`worthRefresh` 為真就 `requestRefresh`、再呼叫下一次 `watchFolder`。迴圈裡每一輪的 handle 寫回 `view.watch.handle`，所以取消的永遠是目前那一個。
+- 啟動時先 `requestRefresh`，補上沒有監看期間的變動，再進入迴圈：`watchFolder(root)` 等到有變動、檢查 `this.watch` 還是不是自己（不是就結束）、`worthRefresh` 為真就 `requestRefresh`、再呼叫下一次 `watchFolder`。每次啟動建立一個新的 `watch` 物件並設給 `this.watch`；迴圈拿這個物件與 `this.watch` 比對是不是同一個，不是就表示已經被取代而結束。迴圈每一圈把新的 handle 寫進這個物件的 `handle`，所以 `syncWatch` 取消的永遠是目前那一個。
 - `watchFolder` 丟出例外（超過 Herdr 同時 64 個的上限、平台不支援）時，`view.watch` 保留（`handle` 設成 `null`），`syncWatch` 因此不會每個 `tick` 都重試；要等監看對象改變才再試。這時專案樹靠視窗取得焦點時的重讀與展開時的重讀。程式沒有偵測「Herdr 靜默回收了監看」，這個情況沒有試過。
 - `checking()` 為真（`herdr-app check` 載入畫面）時不啟動監看。
 - 為什麼不監看每個展開的資料夾：上限是 64 個，而且 macOS 上 `watchFolder` 本來就是遞迴的，包含被 Git 忽略的資料夾。
@@ -178,9 +178,10 @@ Herdr 裡同時有多個終端機與代理程式在動專案檔案，「先 `tes
 
 **合併與間隔（`requestRefresh`、`refreshVisible`）**
 
-- 狀態在 `view.refresh = { scheduled, running, again, delay }`。`requestRefresh`：專案樹沒開、沒有根目錄或看不到時不做；有一輪在跑就只設 `again`；已經排定就不做；否則排一個 `delay` 毫秒後執行的 `refreshVisible`。同一時間只跑一輪。
-- `refreshVisible` 對 `visibleDirs(expanded, entries.keys())` 的每個資料夾依序 `loadDir`（先把該資料夾的 `loading` 標記刪掉，否則 `loadDir` 會直接返回）。`visibleDirs` 回傳根目錄加上「自己與所有上層都展開、而且讀過」的資料夾；讀過但上層收合的不重讀，展開時才重讀。循序執行，不會同時開很多 `ls`。
-- 一輪結束（`finally`）：取出 `again`，用 `nextDelay(delay, again)` 算下一次的間隔：有請求在等就加倍、上限 `REFRESH_DELAY_MAX`（2000ms），沒有就回到 `REFRESH_DELAY`（500ms，與 VS Code 檔案樹的等待相同）；有請求在等就再 `requestRefresh`。持續寫入某個資料夾時最多每兩秒一輪。
+- 狀態在 `view.refresh = { scheduled, running, again, delay, lastEnd }`。`requestRefresh`：專案樹沒開、沒有根目錄或看不到時不做；有一輪在跑就只設 `again`；已經排定就不做；否則先算間隔，再排一個 `delay` 毫秒後執行的 `refreshVisible`。同一時間只跑一輪。
+- 間隔在排程時決定：`nextDelay(delay, lastEnd > 0 && Date.now() - lastEnd < REFRESH_DELAY_MAX)`。距上一輪結束（`lastEnd`）不到 2000ms 就加倍、上限 `REFRESH_DELAY_MAX`（2000ms），所以連續的請求是 500 → 1000 → 2000 → 2000；超過 2000ms 才來的請求回到 `REFRESH_DELAY`（500ms，與 VS Code 檔案樹的等待相同）。為什麼不在一輪結束時看有沒有請求在等：小的樹一輪很快跑完，持續寫入時請求多半落在兩輪之間而不是一輪之中，間隔就一直停在 500ms，變成每 0.6、0.7 秒一輪。
+- `refreshVisible` 對 `visibleDirs(expanded, entries.keys())` 的每個資料夾依序 `loadDir`（先把該資料夾的 `loading` 標記刪掉，否則 `loadDir` 會直接返回）。`visibleDirs` 回傳根目錄加上「自己與所有上層都展開、而且讀過」的資料夾；讀過但上層收合的不重讀，展開時才重讀。循序執行，不會同時開很多 `ls`。清單在一輪開始時算一次；輪到某個資料夾時它已經不在 `expanded`（同一輪稍早讀上層時被清掉）就跳過，否則它的 `ls` 失敗會把空的清單寫回去，留下沒有上層的孤兒。
+- 一輪結束（`finally`）：記下 `lastEnd`，取出 `again`，有請求在等就再 `requestRefresh`（這時距 `lastEnd` 不到 2000ms，間隔加倍）。持續寫入某個資料夾時最多大約每兩秒一輪。
 - 一輪開始時記下 `ws = this.ws`，`loadDir` 傳入它，所以一輪途中停靠面板換專案不會寫到別的專案的樹。結束時若有請求在等，一律再請求一輪，不管畫面上的工作區有沒有換；是否真的排程由 `requestRefresh` 用當下畫面上的工作區判斷（設計文件寫的是「換了就不排」，實作是這樣，效果相同：看不到就不排）。
 - 與右鍵選單的操作同時發生時，兩邊都經過 `loadDir` 的序號，較舊的結果被丟掉。
 
@@ -190,11 +191,19 @@ Herdr 裡同時有多個終端機與代理程式在動專案檔案，「先 `tes
 
 **展開時一律重讀**
 
-`treeRows` 的點擊處理器展開資料夾時不再判斷 `entries.has(path)`，一律 `loadDir(path, cx)`。已經有內容時 `tree.entries` 保留舊的，新的讀完才換上，不閃空白。這讓收合的資料夾不必跟著監看更新，也是監看失效時的退路。`toggleTree` 仍只在根目錄沒讀過時讀；專案樹開著之後 `syncWatch` 啟動時的 `requestRefresh` 會再讀一次。
+`treeRows` 的點擊處理器展開資料夾時不再判斷 `entries.has(path)`，一律 `loadDir(path, cx)`，接著 `requestRefresh(cx)`。後者是因為收合時底下仍展開著的子資料夾不在 `visibleDirs` 裡、沒有跟著更新，展開後它們連同上層一起重新出現，要排一輪把它們也讀過。已經有內容時 `tree.entries` 保留舊的，新的讀完才換上，不閃空白。這讓收合的資料夾不必跟著監看更新，也是監看失效時的退路。`toggleTree` 仍只在根目錄沒讀過時讀；專案樹開著之後 `syncWatch` 啟動時的 `requestRefresh` 會再讀一次。
 
 **`loadDir` 的清理（`goneDirs`）**
 
 `loadDir` 寫入新的清單之後，用 `goneDirs(dir, names, expanded, loaded)` 算出 `dir` 底下、但第一層子資料夾已經不在 `names` 的所有路徑（`expanded` 與 `loaded` 裡的），從 `tree.expanded` 與 `tree.entries` 刪掉。這樣被刪掉又重建的同名資料夾是收合的，不帶舊的展開狀態與內容。放在 `loadDir` 裡，所以選單操作後的重讀、展開時的重讀也都會清；右鍵選單的 `applyMove`、`applyRemoval` 處理它們知道的路徑，這裡補上編輯器不知道的變動，兩者不衝突。只在 `ls` 成功（有結果而且結束碼為 0）時清：`ls` 失敗或逾時時 `rows` 是空的，照著清會把所有子資料夾當成消失，丟掉使用者的展開狀態。
+
+`ls` 的結果分三種處理：
+
+- 逾時或執行被拒（`r === null`）：已經有清單的資料夾保留原本的清單，不寫入、不清理、不重畫，只清掉 `loading`。每一輪都會重讀所有看得到的資料夾，一次暫時的失敗若寫入空清單，那個資料夾（是根目錄時就是整棵樹）會空到下一次變動為止。還沒讀過的資料夾照舊寫入空清單。
+- 結束碼不是 0（資料夾真的不在或讀不到）：寫入空清單，不清理。
+- 成功：新的清單與原本的完全相同（項目數相同，逐項的名稱與是否為資料夾都相同）時不換、不清理（沒有東西會消失）、不呼叫 `cx.notify()`，只清掉 `loading`。一輪十幾個資料夾，若每個都重畫，使用者打字時會有十幾次整個畫面重畫。不同時才寫入、清理、重畫。
+
+不論哪一種，序號是最新的那次呼叫都會清掉 `loading`，回傳的 promise 也都會 resolve，右鍵選單操作後 `await loadDir` 不會卡住。
 
 **為什麼寫死忽略 `.git`**
 
@@ -429,7 +438,7 @@ mod 資料夾也一樣跟著安裝紀錄走：`files.sha256` 裡出現過、repo
 | `rg` | 檔案清單、全文搜尋、無索引時找定義 | 檔案清單退回 `git ls-files`，全文搜尋無結果 |
 | `codegraph` 加專案內 `.codegraph/` | 符號搜尋、定義、呼叫者 | 退回 `rg` 文字比對，引用只剩全文結果 |
 | `git` | 找專案根目錄 | 用目錄本身當根 |
-| `ls` | 專案樹 | 專案樹為空 |
+| `ls` | 專案樹 | 專案樹為空；已經讀過的資料夾在 `ls` 逾時或執行失敗時保留原本的清單（見 1.8） |
 | Herdr 的 `watchFolder` | 專案樹自動更新（見 1.8） | 監看不啟動，專案樹靠回到視窗與展開時的重讀更新 |
 | `perl`、`mkdir`、`cp`、`rm`、`rmdir`、`sh` | 右鍵選單的建立、搬移、複製（見 1.7） | 對應的選單動作回報失敗，其餘功能不受影響 |
 | `/usr/bin/trash`（macOS 15 起內建） | 右鍵選單的 Delete…（見 1.7 的「刪除」） | 回報 `Failed: …`，不刪除，不退回成 `rm` |
