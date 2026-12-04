@@ -8,18 +8,18 @@
 
 ## 2. 純邏輯與測試（`mods/aidea/tree.js`、`tests/tree.test.mjs`）
 
-- [ ] 2.1 先寫失敗的測試再實作 `worthRefresh(root, paths)`：根目錄本身、專案裡的檔案、專案外的路徑、`.git` 與它底下、`.gitignore` 與 `.github` 這種名稱開頭相同的不算 `.git`、子資料夾裡名叫 `.git` 的資料夾（子模組）、混合的清單只要有一個算數就為真、空清單、不是陣列
-- [ ] 2.2 先寫測試再實作 `visibleDirs(expanded, loaded)`：只有根目錄、根目錄還沒讀過、展開但上層收合的不算、展開但還沒讀過的不算、多層都展開
-- [ ] 2.3 先寫測試再實作 `goneDirs(dir, names, expanded, loaded)`：子資料夾消失連同它底下的都回傳、還在的不回傳、名稱開頭相同的鄰居不受影響、`dir` 是根目錄、沒有任何消失的
-- [ ] 2.4 先寫測試再實作 `nextDelay(delay, pending)`：500 且有請求在等變 1000、1000 變 2000、2000 維持 2000、沒有請求在等一律回到 500
+- [x] 2.1 先寫失敗的測試再實作 `worthRefresh(root, paths)`：根目錄本身、專案裡的檔案、專案外的路徑、`.git` 與它底下、`.gitignore` 與 `.github` 這種名稱開頭相同的不算 `.git`、子資料夾裡名叫 `.git` 的資料夾（子模組）、混合的清單只要有一個算數就為真、空清單、不是陣列
+- [x] 2.2 先寫測試再實作 `visibleDirs(expanded, loaded)`：只有根目錄、根目錄還沒讀過、展開但上層收合的不算、展開但還沒讀過的不算、多層都展開
+- [x] 2.3 先寫測試再實作 `goneDirs(dir, names, expanded, loaded)`：子資料夾消失連同它底下的都回傳、還在的不回傳、名稱開頭相同的鄰居不受影響、`dir` 是根目錄、沒有任何消失的
+- [x] 2.4 先寫測試再實作 `nextDelay(delay, pending)`：500 且有請求在等變 1000、1000 變 2000、2000 維持 2000、沒有請求在等一律回到 500
 
 ## 3. 編輯器（`mods/aidea/editor.js`）
 
-- [ ] 3.1 `loadDir` 寫入清單後用 `goneDirs` 清掉消失的資料夾（design D6）
-- [ ] 3.2 展開資料夾時一律 `loadDir`（design D3）
-- [ ] 3.3 `requestRefresh` 與 `refreshVisible`：合併、同時只跑一輪、間隔用 `nextDelay`、一輪開始時記下工作區（design D2）
-- [ ] 3.4 監看的啟動、停止與迴圈，由 `tick` 比對；啟動時先要求一次重新整理；reject 時不重試（design D1）
-- [ ] 3.5 `tick` 記下視窗是否作用中，變成作用中時要求一次重新整理（design D5）
+- [x] 3.1 `loadDir` 寫入清單後用 `goneDirs` 清掉消失的資料夾（design D6）
+- [x] 3.2 展開資料夾時一律 `loadDir`（design D3）
+- [x] 3.3 `requestRefresh` 與 `refreshVisible`：合併、同時只跑一輪、間隔用 `nextDelay`、一輪開始時記下工作區（design D2）
+- [x] 3.4 監看的啟動、停止與迴圈，由 `tick` 比對；啟動時先要求一次重新整理；reject 時不重試（design D1）
+- [x] 3.5 `tick` 記下視窗是否作用中，變成作用中時要求一次重新整理（design D5）
 
 ## 4. 文件
 
