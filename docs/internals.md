@@ -75,6 +75,10 @@ mods/aidea-setup/
 
 三個檔案分工：`tree.js` 是不匯入 Herdr 的判斷（選單項目、名稱檢查、貼上目的、路徑改寫、刪除的判斷、選單位置、鎖），測試在 `tests/tree.test.mjs`；`fsops.js` 是檔案操作，也不匯入任何東西（連 `node:path` 都不用，因為要在 Herdr 的 QuickJS 裡跑），`exec` 由呼叫的人傳入，測試在 `tests/fsops.test.mjs`，對暫存資料夾的真實檔案執行；`treemenu.js` 是選單的畫面、各項目的動作與操作後的同步，匯入 Herdr，`editor.js` 只在幾處接上它。刪除的確認彈窗是第四個檔案 `confirmview.js`，另一個畫面，見下面的「刪除」。
 
+**選單分組**
+
+`tree.js` 的 `menuItems` 回傳項目，分隔線由分組決定，共五組：新增；剪貼與路徑（Paste 在最後）；搜尋；改名；刪除。Delete… 自成最後一組，和 Rename… 之間有分隔線，破壞性的項目自成一組放在最後（刪除本來就還有確認彈窗，分隔線是最小的改動）。分隔線由 `menuItems` 在組與組之間自動插入，`menuSize` 的高度依項目數與分隔線數計算。根目錄（空白處）的選單沒有 Rename… 與 Delete…，這兩組都不出現，也就沒有多出的分隔線。
+
 **怎麼取得位置與對象**
 
 - 三層右鍵處理器，都不停止冒泡：樹的每一列記下 `this.menuTarget = { path, dir }`；樹的容器在 `menuTarget` 還沒設時補上根目錄 `{ path: "", dir: true }`（點在空白處）；最外層 `aidea-root` 的處理器呼叫 `openTreeMenu`，有 `menuTarget` 才開，開完清掉。順序靠事件從內層往外層冒泡。
@@ -139,6 +143,7 @@ Herdr 裡同時有多個終端機與代理程式在動專案檔案，「先 `tes
 - `runDelete` 在收到確認之後、`perform` 之前檢查，不在選 Delete… 的時候：呼叫 `tree.js` 的 `deleteBlocker(tabs, path)`，`tabs` 是 `{ path, dirty, saving }`，`dirty` 由 `isDirty` 算（有 `tab.state` 才算，旗標為真或目前內容不等於 `tab.disk`）；`tab.state` 是 `null`（還在讀取或開啟失敗）的分頁沒有內容可比，視為沒有修改。有擋就用 `say` 顯示訊息、不執行；沒擋才 `perform`。這時彈窗已經關了，被擋、`perform` 回報另一個操作還在跑、或執行失敗，原因都只顯示在狀態列，使用者要再選一次 Delete…；`pendingDelete` 已清，之後同名的檔案再出現也不會被刪。
 - `perform` 的 `trash` 分支：`plan = { kind: "trash", from }`，沒有 `to`。`from` 是空字串或 `undefined` 時直接回傳失敗，不設鎖也不執行。鎖只有 `from` 一條路徑。`reload` 只收集有值的 `plan.to` 與 `plan.from` 的上層資料夾（成功與失敗兩條路都會跑）；展開目的資料夾只在有 `plan.to` 時做；`runPlan` 明確有 `trash` 的分支（預設分支是複製）。失敗訊息沿用：`missing` 是 `No longer exists: <名稱>`，其餘是 `Failed: <原因>`。成功後先 `applyRemoval`，再做清檔案清單快取、重新讀取上層資料夾、持久化；不展開任何資料夾。
 - `applyRemoval(view, root, from)`（對象和 `applyMove` 同一批工作區）：用 `tree.js` 的 `afterRemoval(tabs, active, gone)` 算出 `{ keep, active }`。受影響而且此刻沒有未存檔修改的分頁釋放編輯狀態並移除；受影響但此刻有修改的分頁留著並把 `tab.missing` 設成真，顯示現有的「This file was deleted on disk.」橫幅。這種情況發生在按下確認之後、`trash` 回報之前：這段期間程式碼區照樣能打字（`fsBusy` 只擋存檔，擋不住編輯元件的輸入），關掉分頁會讓剛打的內容跟著消失，垃圾桶裡只剩磁碟上的舊版本，所以改成保留。保留的分頁存檔時，`save()` 拿 `tab.disk` 當預期內容，檔案已不在，第一次會被拒絕（`Not saved: the file changed on disk`，`tab.conflict` 設成真）；橫幅上的 `Overwrite with mine`（`save(cx, true)`）先讀磁碟上的現況當預期內容，再把分頁內容寫回原路徑。被丟進垃圾桶的是上層資料夾時，這一步可能仍然失敗，沒有試過。內容一直留在分頁裡。`active` 仍指向原本那個分頁；它被關掉就取前面最近一個還在的，沒有就取後面第一個，都沒有是 `-1`。目前分頁換成另一個分頁物件時清掉 `cursor`（比的是分頁物件，不是索引）。另外移除 `back`、`forward` 裡被刪的項目、`tree.expanded` 與 `tree.entries` 被刪的鍵、被刪的 `clip`。`removedBy(path, gone)` 判斷「等於或在底下」，以 `/` 為界，所以 `src2` 不受刪 `src` 影響。不呼叫 `closeTab`：它只處理畫面上的工作區，還會把焦點移到程式碼區。
+- 成功訊息：`perform` 在 `plan.kind === "trash"` 且成功時，在 `applyRemoval`、重新讀取、`persist` 之後才 `view.say(\`Moved ${L.basename(plan.from)} to the Trash\`)`。被拒絕、`trash` 失敗的路徑都在更早回傳，所以不會顯示。只加在刪除：新增、改名、貼上成功後使用者在專案樹上直接看得到結果，不加。名稱是檔名（路徑最後一段），和失敗訊息 `No longer exists: <名稱>` 一致；刪除執行期間才被修改而留下來的分頁不影響訊息，因為檔案確實已經進了垃圾桶。
 - `pollDisk` 在 `lockedBy(tab.path, this.fsBusy)` 為真時略過，免得 `trash` 執行的那一小段時間閃出已刪除的橫幅。`save()` 被鎖擋下的訊息是 `Not saved: a file operation is running`。
 - 測試：`tests/fsops.test.mjs` 對應邏輯用假的 `exec`；唯一會真的丟進垃圾桶的測試（名稱帶隨機字串的小檔案）只在 `AIDEA_TEST_TRASH=1` 時執行，平常略過，不要設這個變數跑一般測試。
 - 實測的 `trash -s` 行為（2026-12-03，macOS 26.6.2，repo 外的暫存資料夾）：一般檔案、含內容的資料夾、指向檔案或資料夾的符號連結、壞掉的符號連結結束碼都是 0，符號連結只移走連結本身；唯讀資料夾裡的檔案與不存在的路徑結束碼是 5，stderr 帶 `Code=513` 與 `Code=4`。項目在垃圾桶裡看得到、能放回原處：Kay 2026-12-03 在 Finder 看過（終端機列不出垃圾桶，受 macOS 隱私保護）。限制：外接磁碟上的行為沒有測。確認彈窗在真實操作下已確認（Kay 2026-12-03）：出現時焦點就在彈窗上；彈窗開著時編輯器的快捷鍵（⌘⌫、⌘D、⌘S、⌘W）不會傳到後面的編輯器；點彈窗外面符合預期。
@@ -195,13 +200,15 @@ Herdr 裡同時有多個終端機與代理程式在動專案檔案，「先 `tes
 
 **`loadDir` 的清理（`goneDirs`）**
 
-`loadDir` 寫入新的清單之後，用 `goneDirs(dir, names, expanded, loaded)` 算出 `dir` 底下、但第一層子資料夾已經不在 `names` 的所有路徑（`expanded` 與 `loaded` 裡的），從 `tree.expanded` 與 `tree.entries` 刪掉。這樣被刪掉又重建的同名資料夾是收合的，不帶舊的展開狀態與內容。放在 `loadDir` 裡，所以選單操作後的重讀、展開時的重讀也都會清；右鍵選單的 `applyMove`、`applyRemoval` 處理它們知道的路徑，這裡補上編輯器不知道的變動，兩者不衝突。只在 `ls` 成功（有結果而且結束碼為 0）時清：`ls` 失敗或逾時時 `rows` 是空的，照著清會把所有子資料夾當成消失，丟掉使用者的展開狀態。
+`loadDir` 在 `ls` 成功之後，用 `goneDirs(dir, names, expanded, loaded)` 算出 `dir` 底下、但第一層子資料夾已經不在 `names` 的所有路徑（`expanded` 與 `loaded` 裡的），從 `tree.expanded` 與 `tree.entries` 刪掉。這樣被刪掉又重建的同名資料夾是收合的，不帶舊的展開狀態與內容。放在 `loadDir` 裡，所以選單操作後的重讀、展開時的重讀也都會清；右鍵選單的 `applyMove`、`applyRemoval` 處理它們知道的路徑，這裡補上編輯器不知道的變動，兩者不衝突。只在 `ls` 成功（有結果而且結束碼為 0）時清：`ls` 失敗或逾時時 `rows` 是空的，照著清會把所有子資料夾當成消失，丟掉使用者的展開狀態。
 
 `ls` 的結果分三種處理：
 
 - 逾時或執行被拒（`r === null`）：已經有清單的資料夾保留原本的清單，不寫入、不清理、不重畫，只清掉 `loading`。每一輪都會重讀所有看得到的資料夾，一次暫時的失敗若寫入空清單，那個資料夾（是根目錄時就是整棵樹）會空到下一次變動為止。還沒讀過的資料夾照舊寫入空清單。
-- 結束碼不是 0（資料夾真的不在或讀不到）：寫入空清單，不清理。
-- 成功：新的清單與原本的完全相同（項目數相同，逐項的名稱與是否為資料夾都相同）時不換、不清理（沒有東西會消失）、不呼叫 `cx.notify()`，只清掉 `loading`。一輪十幾個資料夾，若每個都重畫，使用者打字時會有十幾次整個畫面重畫。不同時才寫入、清理、重畫。
+- 結束碼不是 0（資料夾真的不在或讀不到）：寫入空清單，不清理，重畫。
+- 成功：一律清理，清單相同也一樣。新的清單與原本的完全相同（項目數相同，逐項的名稱與是否為資料夾都相同）時不寫入；有寫入或有清掉東西才呼叫 `cx.notify()` 重畫。一輪十幾個資料夾，若每個都重畫，使用者打字時會有十幾次整個畫面重畫。
+
+  清單相同時也要清理，是因為讀取失敗時會記下空清單而不清理：之後成功讀到資料夾真的是空的，如果因為「和記下的空清單相同」就跳過，原本展開的子資料夾（它們的 `expanded` 與 `entries`）就永遠清不掉。
 
 不論哪一種，序號是最新的那次呼叫都會清掉 `loading`，回傳的 promise 也都會 resolve，右鍵選單操作後 `await loadDir` 不會卡住。
 

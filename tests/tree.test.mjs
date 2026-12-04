@@ -44,15 +44,21 @@ test("usageName：不是識別字回傳 null", () => {
 });
 
 test("menuItems：檔案、資料夾、根目錄的項目與分隔線", () => {
-  assert.equal(ids(menuItems(file("src/Foo.php"), null)), "newFile newDir | cut copy copyPath copyRelPath | usages findInFiles | rename delete");
-  assert.equal(ids(menuItems(file("docker-compose.yml"), null)), "newFile newDir | cut copy copyPath copyRelPath | findInFiles | rename delete");
-  assert.equal(ids(menuItems(dir("src"), { path: "a.js", dir: false, cut: true })), "newFile newDir | cut copy copyPath copyRelPath paste | findInFiles | rename delete");
+  assert.equal(ids(menuItems(file("src/Foo.php"), null)), "newFile newDir | cut copy copyPath copyRelPath | usages findInFiles | rename | delete");
+  assert.equal(ids(menuItems(file("docker-compose.yml"), null)), "newFile newDir | cut copy copyPath copyRelPath | findInFiles | rename | delete");
+  assert.equal(ids(menuItems(dir("src"), { path: "a.js", dir: false, cut: true })), "newFile newDir | cut copy copyPath copyRelPath paste | findInFiles | rename | delete");
   assert.equal(ids(menuItems(ROOT, null)), "newFile newDir | copyPath copyRelPath | findInFiles");
   assert.equal(ids(menuItems(ROOT, { path: "a.js", dir: false, cut: false })), "newFile newDir | copyPath copyRelPath paste | findInFiles");
 });
-test("menuItems：資料夾的最後一組是 rename delete，根目錄沒有", () => {
-  assert.equal(ids(menuItems(dir("src"), null)), "newFile newDir | cut copy copyPath copyRelPath | findInFiles | rename delete");
+test("menuItems：資料夾結尾是 rename、delete 兩組，根目錄沒有", () => {
+  assert.equal(ids(menuItems(dir("src"), null)), "newFile newDir | cut copy copyPath copyRelPath | findInFiles | rename | delete");
   assert.equal(ids(menuItems(ROOT, null)), "newFile newDir | copyPath copyRelPath | findInFiles");
+});
+test("menuItems：Delete 自成最後一組", () => {
+  const fileMenu = menuItems(file("a.js"), null);
+  assert.deepEqual(fileMenu[fileMenu.length - 1], { id: "delete", label: "Delete…" });
+  assert.deepEqual(fileMenu[fileMenu.length - 2], { separator: true });
+  assert.equal(menuSize(fileMenu).height, 8 + 10 * 24 + 4 * 9);
 });
 test("menuItems：Delete 的文字", () => {
   assert.equal(menuItems(file("a.js"), null).find((i) => i.id === "delete").label, "Delete…");

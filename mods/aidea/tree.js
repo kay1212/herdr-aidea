@@ -38,7 +38,8 @@ export function menuItems(target, clip) {
       ...(!target.dir && usageName(lastSegment(target.path)) !== null ? ["usages"] : []),
       "findInFiles",
     ],
-    isRoot ? [] : ["rename", "delete"],
+    isRoot ? [] : ["rename"],
+    isRoot ? [] : ["delete"],
   ].filter((group) => group.length > 0);
 
   const items = [];
