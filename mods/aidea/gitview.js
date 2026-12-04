@@ -327,7 +327,7 @@ export class GitView {
       .child(div().font_semibold().child("Git"))
       .when(Boolean(repo), (el) => el
         .child(div().text_color(t.muted).child(L.basename(repo.root)))
-        .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(current)))
+        .child(div().flex_1().min_w(0).truncate().text_color(head?.kind === "detached" ? t.ansi3 ?? t.foreground : t.dim).child(current)))
       .when(!repo, (el) => el.child(div().flex_1()))
       .child(button(t, "aidea-git-fetch", "Fetch", (cx) => fetchAll(this, cx), { disabled: locked }))
       .child(button(t, "aidea-git-refresh", "⟳", (cx) => this.refresh(cx, this.repo, { force: true }), { disabled: !repo }));
@@ -337,17 +337,18 @@ export class GitView {
     const selected = row.kind === "head" ? repo.selected === null : row.kind === "branch" && repo.selected === row.ref.name;
     const container = row.kind === "group" || row.kind === "remote" || row.kind === "folder";
     const ref = row.ref;
+    const detached = row.kind === "head" && repo.head?.kind === "detached";
     const track = ref?.kind === "local" && ref.upstream
       ? [ref.ahead ? `↑${ref.ahead}` : "", ref.behind ? `↓${ref.behind}` : ""].filter(Boolean).join(" ")
       : "";
     return h_flex().h(ROW).flex_none().pl(6 + row.depth * 12).pr(6).gap(4).items_center().cursor_pointer()
       .when(selected, (el) => el.bg(t.selected))
       .child(div().w(10).flex_none().text_size(9).text_color(t.dim).child(container ? (row.collapsed ? "▸" : "▾") : ""))
-      .child(div().w(10).flex_none().text_size(9).text_color(t.accent).child(row.current ? "●" : ""))
+      .child(div().w(10).flex_none().text_size(9).text_color(t.accent).child(row.current || detached ? "●" : ""))
       .child(div().flex_1().min_w(0).truncate()
         .text_color(row.kind === "group" || row.kind === "head" ? t.foreground : row.current ? t.accent : container ? t.muted : t.foreground)
         .when(row.kind === "group", (el) => el.font_semibold())
-        .child(row.kind === "folder" ? `${row.label}/` : row.label))
+        .child(row.kind === "folder" ? `${row.label}/` : detached ? `${row.label} (detached at ${repo.head.hash.slice(0, 7)})` : row.label))
       .when(Boolean(track), (el) => el.child(div().flex_none().text_size(10).text_color(t.dim).child(track)));
   }
 
@@ -372,15 +373,19 @@ export class GitView {
   }
 
   commitRow(commit, t, repo) {
-    const labels = repo.byCommit.get(commit.hash) ?? [];
-    const color = { local: t.accent, remote: t.ansi4 ?? t.muted, tag: t.ansi3 ?? t.muted };
+    const refLabels = repo.byCommit.get(commit.hash) ?? [];
+    // Detached, no branch label marks where the repo is, so the commit itself has to say it.
+    const here = repo.head?.kind === "detached" && repo.head.hash === commit.hash;
+    const labels = here ? [{ kind: "head", short: "HEAD", current: true }, ...refLabels] : refLabels;
+    const color = { head: t.ansi3 ?? t.accent, local: t.accent, remote: t.ansi4 ?? t.muted, tag: t.ansi3 ?? t.muted };
     return h_flex().h(ROW).flex_none().px(8).gap(8).items_center().cursor_pointer()
       .when(repo.commit === commit.hash, (el) => el.bg(t.selected))
       .child(h_flex().flex_1().min_w(0).gap(6).items_center().overflow_hidden()
         .child(div().min_w(0).truncate().text_color(commit.parents.length > 1 ? t.dim : t.foreground).child(commit.subject || " "))
         .when(labels.length > 0, (el) => el.child(h_flex().flex_1().min_w(0).gap(4).overflow_hidden()
           .children(labels.map((label) => div().flex_none().px(4).rounded(3).border_1().border_color(color[label.kind]).text_size(10)
-            .text_color(color[label.kind]).when(label.current, (l) => l.font_semibold()).child(label.short))))))
+            .text_color(color[label.kind]).when(label.current, (l) => l.font_semibold())
+            .when(label.kind === "head", (l) => l.bg(color.head).text_color(t.background)).child(label.short))))))
       .child(div().w(120).flex_none().truncate().text_color(t.muted).child(commit.author))
       .child(div().w(130).flex_none().text_color(t.dim).child(G.formatDate(commit.time)));
   }
