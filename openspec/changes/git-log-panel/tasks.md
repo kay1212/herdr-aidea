@@ -5,14 +5,14 @@
 - [x] 1.3 先寫測試：`parseLog`、`parseNumstat`、`diffRows`（含截斷與二進位）、`formatDate`、`nextPage`
 - [x] 1.4 先寫測試：`checkoutPlan` 與各操作的 git 參數，含遠端名稱有 `/`、同名本地分支的三種情況、完整的 ref 名稱（design D6）
 - [x] 1.4a 先寫測試：`blockedBy`（含兩種同時發生）、`indexOnly`、Smart Checkout 各指令的參數（design D6a）
-- [ ] 1.4b 先寫測試：`runPlan`、`smartCheckout`、`keepChanges`、`rollBack` 在暫存目錄的真 repo 上跑 design D10 列的每一種情況
-- [ ] 1.5 實作 `mods/aidea/git.js`，測試全過
+- [x] 1.4b 先寫測試：`runPlan`、`smartCheckout`、`keepChanges`、`rollBack` 在暫存目錄的真 repo 上跑 design D10 列的每一種情況
+- [x] 1.5 實作 `mods/aidea/git.js`，測試全過
 
 ## 2. `Add to This Layout` 多放底部面板（`mods/aidea/setup.js`、`mods/aidea/setupview.js`、`tests/setup.test.mjs`）
 
-- [ ] 2.1 先寫測試：底部面板的位置（含同一次先包了 `row` 再放底部面板）、沒有 `column` 時不放、只缺底部面板、`complete` 與 `landed` 含第四項（design D2、D9）
-- [ ] 2.2 實作 `setup.js`
-- [ ] 2.3 `setupview.js` 的通知改成 design D9 的表
+- [x] 2.1 先寫測試：底部面板的位置（含同一次先包了 `row` 再放底部面板）、沒有 `column` 時不放、只缺底部面板、`complete` 與 `landed` 含第四項（design D2、D9）
+- [x] 2.2 實作 `setup.js`
+- [x] 2.3 `setupview.js` 的通知改成 design D9 的表
 
 ## 3. 面板畫面（`mods/aidea/gitview.js`、`mods/aidea/main.js`）
 
