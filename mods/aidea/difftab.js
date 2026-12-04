@@ -6,6 +6,8 @@ import { button } from "./gitactions.js";
 
 const READ_TIMEOUT = 10000;
 const short = (hash) => hash.slice(0, 7);
+// Alpha for the added/removed row tint. The built-in changes mod uses 18, which is too faint to tell rows apart at a glance.
+const TINT = "40";
 
 export const tabTitle = (tab) => diffTitle(tab.diff.path, tab.diff.hash);
 
@@ -63,23 +65,25 @@ export function renderDiffTab(view, t, tab, mono) {
   const height = Math.ceil(size * 1.8);
   const charWidth = size * 0.64;
   const number = Math.ceil(Math.max(3, diff.digits) * charWidth) + 4;
-  const gutter = number * 2 + 20;
+  const gutter = number * 2 + Math.ceil(charWidth) + 30;
   const rows = diff.rows;
   const cell = (n) => div().w(number).flex_none().text_right().text_color(t.dim).child(n === undefined ? "" : String(n));
   const diffRow = ({ kind, old, new: next, text }) => {
     if (kind === "@") return div().w_full().h(height).flex_none().px(10).truncate().bg(t.raised).text_color(t.dim).child(text);
     return h_flex().w_full().h(height).flex_none().gap(10)
-      .when(kind === "+", (el) => el.bg(`${t.ansi2}18`))
-      .when(kind === "-", (el) => el.bg(`${t.ansi1}18`))
+      .when(kind === "+", (el) => el.bg(`${t.ansi2}${TINT}`))
+      .when(kind === "-", (el) => el.bg(`${t.ansi1}${TINT}`))
       .child(cell(old))
       .child(cell(next))
+      .child(div().w(Math.ceil(charWidth)).flex_none().text_color(kind === "+" ? t.ansi2 : t.ansi1).child(kind === "+" ? "+" : kind === "-" ? "-" : ""))
       .child(div().flex_1().min_w(0).truncate().child(text));
   };
   return v_flex().flex_1().min_w(0).h_full()
     .child(h_flex().h(26).flex_none().px(10).gap(8).items_center().border_b(1).border_color(t.border).text_size(11)
-      .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(diff.path))
+      .child(div().min_w(0).truncate().text_color(t.muted).child(diff.path))
       .child(div().flex_none().text_color(t.dim).child(short(diff.hash)))
-      .child(button(t, "aidea-diff-open", "Open File", (cx) => view.open(diff.file, null, null, cx), { disabled: !diff.canOpen })))
+      .child(button(t, "aidea-diff-open", "Open File", (cx) => view.open(diff.file, null, null, cx), { disabled: !diff.canOpen }).border_1().border_color(t.border))
+      .child(div().flex_1()))
     .child(div().flex_1().min_h(0).relative().font_family(mono).text_size(size)
       .when(diff.loading, (el) => el.child(div().p(10).text_color(t.dim).child("Loading…")))
       .when(!diff.loading, (el) => el
