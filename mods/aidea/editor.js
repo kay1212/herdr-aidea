@@ -2,13 +2,13 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, InputState, Input, ScrollHandle } from "gpui-base";
 import {
   exec, run, readTextFile, writeTextFile, nextCommand, openOverlay, panes, focused, spaces, layout, shared, setShared,
-  theme, settings, window, checking,
+  theme, settings, window, checking, watchFolder,
 } from "herdr";
 import * as L from "./lib.js";
 import { PANEL_ID, panelState, nextContext, touch, pickEviction, requestFor } from "./dock.js";
 import { MATCH_LIMIT, PANEL_ROWS, findMatches, matchRows, windowStart, stepIndex, keepsQuery, landingStart, firstFrom } from "./find.js";
 import { clickTarget, pressCollapse, atLineStart } from "./click.js";
-import { lockedBy } from "./tree.js";
+import { lockedBy, worthRefresh, visibleDirs, goneDirs, nextDelay, REFRESH_DELAY } from "./tree.js";
 import { openTreeMenu, closeTreeMenu, renderTreeMenu, submitName, takeConfirm } from "./treemenu.js";
 
 const CTX = "HerdrAidea";
@@ -58,6 +58,9 @@ export class EditorView {
     this.fsBusy = null;
     this.pendingDelete = null;
     this.rootSize = null;
+    this.watch = null;
+    this.refresh = { scheduled: false, running: false, again: false, delay: REFRESH_DELAY };
+    this.wasActive = true;
     this.handle = cx.focus_handle();
     this.listScroll = ScrollHandle.new();
     this.panelScroll = ScrollHandle.new();
@@ -203,6 +206,10 @@ export class EditorView {
 
   tick(cx) {
     takeConfirm(this, cx);
+    this.syncWatch(cx);
+    const active = window()?.active !== false;
+    if (active && !this.wasActive) this.requestRefresh(cx);
+    this.wasActive = active;
     if (this.dock) this.follow(cx);
     else this.claim();
     let dirty = false;
@@ -885,6 +892,66 @@ export class EditorView {
     this.persist();
   }
 
+  syncWatch(cx) {
+    if (checking()) return;
+    const want = this.tree.open && this.shown() && this.root ? this.root : null;
+    if ((this.watch?.root ?? null) === want) return;
+    this.watch?.handle?.cancel();
+    this.watch = null;
+    if (!want) return;
+    const watch = { root: want, handle: null };
+    this.watch = watch;
+    this.requestRefresh(cx);
+    cx.spawn(async (cx) => {
+      for (;;) {
+        if (this.watch !== watch) return;
+        let paths;
+        try {
+          watch.handle = watchFolder(want);
+          paths = await watch.handle;
+        } catch {
+          // Keep this.watch so syncWatch does not retry every tick; a different root starts a new attempt.
+          watch.handle = null;
+          return;
+        }
+        if (this.watch !== watch) return;
+        if (worthRefresh(want, paths)) this.requestRefresh(cx);
+      }
+    });
+  }
+
+  requestRefresh(cx) {
+    if (!this.tree.open || !this.root || !this.shown()) return;
+    const r = this.refresh;
+    if (r.running) { r.again = true; return; }
+    if (r.scheduled) return;
+    r.scheduled = true;
+    cx.spawn(async (cx) => {
+      await cx.sleep(r.delay);
+      r.scheduled = false;
+      await this.refreshVisible(cx);
+    });
+  }
+
+  async refreshVisible(cx) {
+    const r = this.refresh, ws = this.ws;
+    if (!ws.root || !ws.tree.open) return;
+    r.running = true;
+    try {
+      for (const dir of visibleDirs(ws.tree.expanded, ws.tree.entries.keys())) {
+        ws.tree.loading.delete(dir);
+        await this.loadDir(dir, cx, ws);
+      }
+    } finally {
+      r.running = false;
+      const pending = r.again;
+      r.again = false;
+      r.delay = nextDelay(r.delay, pending);
+      if (pending) this.requestRefresh(cx);
+      cx.notify();
+    }
+  }
+
   loadDir(dir, cx, ws = this.ws) {
     const root = ws.root, tree = ws.tree;
     if (!root || tree.loading.has(dir)) return Promise.resolve();
@@ -902,6 +969,13 @@ export class EditorView {
             .map((n) => (n.endsWith("/") ? { name: n.slice(0, -1), dir: true } : { name: n, dir: false }))
             .sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name));
           tree.entries.set(dir, rows);
+          if (r !== null && r.code === 0) {
+            const names = rows.filter((e) => e.dir).map((e) => e.name);
+            for (const gone of goneDirs(dir, names, tree.expanded, tree.entries.keys())) {
+              tree.expanded.delete(gone);
+              tree.entries.delete(gone);
+            }
+          }
           tree.loading.delete(dir);
           cx.notify();
         } finally {
@@ -923,7 +997,7 @@ export class EditorView {
         .on_click((_e, cx) => {
           if (!entry.dir) this.open(path, null, null, cx);
           else if (open) this.tree.expanded.delete(path);
-          else { this.tree.expanded.add(path); if (!this.tree.entries.has(path)) this.loadDir(path, cx); }
+          else { this.tree.expanded.add(path); this.loadDir(path, cx); }
           cx.notify();
         })
         .child(div().w(10).flex_none().text_size(9).text_color(t.dim).child(entry.dir ? (open ? "▾" : "▸") : ""))
