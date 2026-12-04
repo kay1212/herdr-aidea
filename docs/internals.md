@@ -31,7 +31,8 @@ mods/aidea/
   difftab.js   編輯窗格裡的 diff 分頁：開分頁、讀 diff、畫 diff、釋放捲動 handle（見 3 的「diff 分頁」與 12.11）
   gitview.js   底部 git 面板（GitView）：畫面、每個 repo 的狀態、重新整理與輪詢（見 12）
   gitactions.js git 面板的右鍵選單、新分支輸入列、訊息區與會改動 repo 的操作；把 Herdr 的 exec 包成執行函式（見 12）
-  git.js       git 面板的純邏輯：組參數、解析輸出、分支樹、diff 列、切換計畫；完全沒有 import（測試在 tests/git.test.mjs）
+  gitscript.js git-script 命令：照 .git/aidea-script.json 走面板的點擊路徑，把畫面狀態寫進 .git/aidea-script.out.json（見 12.12）
+  git.js       git 面板的純邏輯：組參數、解析輸出、分支樹、diff 列、切換計畫、git-script 的步驟檢查與畫面狀態；完全沒有 import（測試在 tests/git.test.mjs 與 tests/gitscript.test.mjs）
   gitflow.js   切換與 Smart Checkout 的流程（runPlan、smartCheckout、keepChanges、rollBack），只匯入 git.js（測試在 tests/gitflow.test.mjs，對暫存目錄的真 repo 執行）
   confirmview.js 刪除的確認彈窗（ConfirmView）：只顯示訊息與兩個按鈕，把回覆寫進 shared 狀態，不碰檔案（見 1.7 的「刪除」）
 
@@ -555,7 +556,7 @@ herdr-app do pane.close '{"pane":"<測試窗格 id>"}'
 
 ### 12.2 檔案與角色
 
-- `git.js`：沒有任何 import。每個 `*Args()` 回傳 `git` 後面的參數陣列；`parseRefs`、`parseLog`、`parseShow`、`parseNumstat` 解析輸出；`buildTree`／`flattenTree` 把分支攤平成列；`diffRows`、`fileDiffRows`、`diffFailure`、`diffTitle`（diff 分頁用）、`formatDate`、`nextPage`；`checkoutPlan`、`detachPlan`、`newBranchPlan` 產生計畫；`blockedBy`、`indexOnly`、`headState` 是 Smart Checkout 的判斷。
+- `git.js`：沒有任何 import。每個 `*Args()` 回傳 `git` 後面的參數陣列；`parseRefs`、`parseLog`、`parseShow`、`parseNumstat` 解析輸出；`buildTree`／`flattenTree` 把分支攤平成列；`diffRows`、`fileDiffRows`、`diffFailure`、`diffTitle`（diff 分頁用）、`formatDate`、`nextPage`；`checkoutPlan`、`detachPlan`、`newBranchPlan` 產生計畫；`blockedBy`、`indexOnly`、`headState` 是 Smart Checkout 的判斷；`treeRowText`、`commitLabels` 是分支樹與提交清單每列顯示的文字（畫面與 git-script 共用）；`parseScript`、`pickLabel`、`pickCommit`、`scriptSnapshot` 是 git-script 的部分（12.12）。
 - `gitflow.js`：只匯入 `git.js`。四個流程 `runPlan`、`smartCheckout`、`keepChanges`、`rollBack`，執行 git 的函式由呼叫者傳入。design D1 原本把它們寫在 `git.js`，實作時拆出來，讓 `git.js` 維持「沒有任何 import」。
 - `gitactions.js`：右鍵選單（`menuItems`、`renderGitMenu`）、新分支輸入列、訊息區（`renderNotice`）、`checkout`／`smart`／`keep`／`roll`／`fetchAll` 這些把流程的結果翻成訊息的函式，以及把 `exec` 包成執行函式的 `gitRunner`。匯入 Herdr，不能單元測。
 - `gitview.js`：`GitView`，畫面、每個 repo 的狀態、重新整理、輪詢、分批載入；點檔案時用 `lib.js` 的 `openDiff` 請編輯器開 diff 分頁，自己不畫 diff。匯入 `lib.js`（`gitRoot`、`openDiff`、`basename`）與 `dock.js`（`panelState`、`nextContext`、`touch`、`pickEviction`）。
@@ -702,4 +703,87 @@ git update-ref -d refs/aidea/smart-checkout/<代號>   # 確定不需要之後�
 - diff 開在編輯器的分頁裡（`difftab.js`），不在 git 面板。面板點檔案時呼叫 `L.openDiff(root, { hash, path, binary })`，寫 shared `aidea.diff`（`{ root, hash, path, binary, n, at, target }`）；它與 `openFile` 共用 `lib.js` 的 `request`，所以接手的編輯器、`layout.show`／`tab.select`／`tab.new` 的規則都相同。編輯器在 `render` 裡用同一個 `requestFor` 判斷，另用 `this.seenDiff` 記住處理過的 `n`（與開檔的 `this.seen` 分開，兩種要求不會互相吃掉）。
 - diff 的畫法照 Herdr 內建 `changes` mod：`diffRows` 逐行轉成列（`@@`、`+`、`-` 各一種樣式，舊行號 `old` 與新行號 `new` 分開），用虛擬清單畫；mod 之間不能互相匯入，所以寫在 `git.js`。`diffRows` 對沒有 `@@` 的輸入回 `Binary file changed`，但 `fileDiffRows` 在呼叫它之前先擋掉沒有 `@@` 的輸出：檔案清單標了 `binary`（numstat 的 `-`）才顯示 `Binary file changed`，其他（空檔案、只改權限）顯示 `No text diff`。`exec` 被拒絕時由 `diffFailure` 判斷：訊息提到 `too large`、`exceed` 或 `MiB` 才當成超過 8 MiB 的上限（這個訊息的實際內容沒有確認過），其他照原文顯示。
 - 沒有做的（design Non-Goals）：線圖、篩選、cherry-pick、merge、revert、reset、squash、pull、push、暫存與提交、stash 管理、刪除或改名分支、Force Checkout、鍵盤上下鍵選取、遠端機器。
-- 已驗證與未驗證：`git.js` 與 `gitflow.js` 有單元與流程測試；畫面都還沒有在實機上看過，右鍵選單與點擊無法用指令送出，要靠 Kay 手動操作（清單在 change 的 tasks.md 7.4）。
+- 已驗證與未驗證：`git.js` 與 `gitflow.js` 有單元與流程測試；畫面都還沒有在實機上看過。右鍵選單與點擊無法用指令送出，原本要靠 Kay 手動操作（清單在 change 的 tasks.md 7.4）；現在可以用 `git-script`（12.12）走同樣的點擊路徑。
+
+### 12.12 `git-script`：從腳本檔操作面板
+
+`herdr-app do aidea.git-script` 送一個沒有參數的命令給每個顯示中的 aidea。編輯器不認得它（`command()` 的 `switch` 走到 `default`），git 面板（`GitView` 的 `nextCommand()` 迴圈）收到後，在面板顯示中而且有目前 repo 時執行一次。這個迴圈只認 `git-script` 與 `"focus"`（取焦點），其他命令（編輯器的也會送到這裡）一律不理。`herdr-app check` 時 `init()` 提早結束，迴圈不會啟動。
+
+檔案（都在面板目前 repo 的根目錄底下）：
+
+- 輸入 `<repo>/.git/aidea-script.json`，用 Herdr 的 `readTextFile` 讀。
+- 輸出 `<repo>/.git/aidea-script.out.json`，用 `writeTextFile` 寫：先讀目前內容當 `expected`（沒有檔案時是 `null`，建立新檔）。寫入失敗（例如輸出超過 `readTextFile` 的 1 MiB 上限而讀不回來）時狀態列說明原因，刪掉輸出檔再跑一次即可。
+- linked worktree 的 `.git` 是檔案，讀不到腳本，狀態列顯示 `git-script: no .git/aidea-script.json (…)`。
+
+輸入的形狀是 `{ "steps": [ … ] }`。每一步只能有下表其中一種（`menu` 另帶 `item`），多出不認得的鍵就整份不執行：
+
+| 步驟 | 等於 | 失敗的情況 |
+| --- | --- | --- |
+| `{ "select": "refs/heads/main" }`、`{ "select": "HEAD" }` | 點分支樹那一列（`clickTree`） | 那一列不在目前看得到的樹上（被收合、被搜尋濾掉；搜尋時沒有 `HEAD` 列） |
+| `{ "commit": "abc1234" }` | 點提交清單那一列（`clickCommit`）；以開頭比對已載入的提交，4 到 40 個十六進位字元，不分大小寫 | 沒有相符或不只一個相符 |
+| `{ "file": "src/a.js" }` | 點提交詳情裡那個檔案（`clickFile`），會請編輯器開 diff 分頁 | 沒有選提交，或那個提交沒有這個檔案 |
+| `{ "menu": "branch", "item": "Checkout" }`、`{ "menu": "commit", "item": "Checkout Revision" }` | 在目前選取的分支（必須是樹上看得到的列）或提交上按右鍵、選那一項（`menuItems` 與 `chooseMenuItem`） | 沒有選取、選取的是 `HEAD` 列、項目不存在或不能按 |
+| `{ "name": "feature/x" }`、`{ "name": null }` | 在新分支輸入列填名稱按 Enter（`submitBranchName`）；`null` 是按 Esc（`closeBranchBar`） | 輸入列沒開；送出後輸入列還在（名稱是空的，或有操作擋住） |
+| `{ "button": "Smart Checkout" }` | 按訊息區的按鈕（`noticeButtons`：`Smart Checkout`、`Don't Checkout`、`Keep Changes`、`Roll Back`、關閉的 `✕`，也可寫 `Close`），或標題列的 `Fetch`、`⟳`（也可寫 `Refresh`） | 按鈕不存在或不能按 |
+| `{ "search": "fea" }` | 在分支搜尋框輸入（空字串是清掉） | 不會失敗 |
+
+`item` 與 `button` 的比對：文字完全相同的優先，否則看開頭，只能有一個相符（`New Branch` 對到 `New Branch from 'main'…`；分支選單的 `Checkout` 對到 `Checkout`，提交選單的 `Checkout` 對到 `Checkout Revision`）。訊息區的按鈕先找，再找標題列的。
+
+每一步都呼叫點擊時呼叫的同一個函式，`gitscript.js` 自己不執行 git、不讀寫 `.git/aidea-script*.json` 以外的檔案，所以只做得到選單與按鈕本來就做得到的事。原本寫在畫面裡的點擊處理改成具名函式，畫面與腳本共用：`gitview.js` 的 `clickCommit`、`clickFile`、`searchChanged`、`treeRows`、`headerButtons`、`headerText`、`statusText`，`gitactions.js` 的 `chooseMenuItem`、`noticeButtons`、`closeNotice`。
+
+等待：每一步之後每 100ms 看一次，連續兩次看到「沒有操作在執行（`view.busy`）、最後一次 `refresh` 已讀完（`repo.refreshed === repo.seq`）、提交清單不在載入、提交詳情不在載入」才算完成。要連續兩次是因為很多點擊的工作在 `cx.spawn` 裡下一刻才開始，剛點完那一下看起來是閒著的。超過 30 秒記成逾時（算失敗）。開始前也照同樣的條件等一次；開始時有操作在執行就不跑，狀態列說明。一個腳本在跑的時候再收到 `git-script`（按鍵可能送兩次）不理會。
+
+輸出的形狀：
+
+```json
+{
+  "script": ".git/aidea-script.json",
+  "ok": false,
+  "before": { "…": "同 snapshot" },
+  "steps": [
+    { "step": { "select": "refs/heads/feature/x" }, "ok": true, "snapshot": { "…": "…" } },
+    { "step": { "menu": "branch", "item": "Checkout" }, "ok": false, "error": "\"Checkout\" is disabled", "snapshot": { "…": "…" } },
+    { "step": { "button": "Fetch" }, "ok": false, "skipped": true }
+  ]
+}
+```
+
+失敗的那一步之後的步驟都記成 `skipped`，不執行。`snapshot` 從 `render()` 畫的同一份狀態取（同樣的 `flattenTree`、`treeRowText`、`commitLabels`、標題與狀態列的文字）：
+
+```json
+{
+  "visible": true,
+  "head": { "kind": "branch", "branch": "main", "hash": "…40 碼…" },
+  "selected": "refs/heads/feature/x",
+  "commit": "…40 碼…",
+  "file": null,
+  "header": "main",
+  "status": "Checked out feature/x",
+  "error": null,
+  "notice": { "level": "error", "title": "Checkout blocked by local changes. On main.", "lines": ["$ git switch feature/x", "…"], "buttons": ["Smart Checkout", "Don't Checkout", "✕"] },
+  "bar": null,
+  "busy": null,
+  "tree": [{ "label": "HEAD", "current": false }, { "label": "Local", "current": false }, { "label": "main", "current": true }],
+  "commits": [{ "subject": "…", "labels": ["main", "origin/main"], "hash": "…40 碼…" }]
+}
+```
+
+`selected` 是 `null` 表示選的是 `HEAD` 列；`bar` 開著時是 `{ "from": "'main'" }`；`busy` 是執行中的操作的說明；`error` 是讀 ref 或提交清單的錯誤；`commits` 只取前 20 筆；`notice.level` 是 `info`、`error` 或 `conflict`。結束時狀態列顯示 `git-script: <通過數> of <步數> steps ok, wrote .git/aidea-script.out.json`。
+
+`visible` 是 `false` 表示 Herdr 視窗在背景：操作結束時面板只在前景才重新整理（GP-08），所以之後的 `head`、`tree`、`commits` 可能還是舊的。從別的程式送命令時先讓 Herdr 在前景，或在操作後加一步 `{ "button": "Refresh" }`。
+
+實機檢查的用法（在丟棄式的 repo 上）：
+
+```sh
+cat > /path/to/scratch-repo/.git/aidea-script.json <<'JSON'
+{ "steps": [
+  { "select": "refs/heads/feature" },
+  { "menu": "branch", "item": "Checkout" },
+  { "button": "Smart Checkout" }
+] }
+JSON
+herdr-app do aidea.git-script      # 面板要顯示中，而且焦點終端機在這個 repo
+cat /path/to/scratch-repo/.git/aidea-script.out.json
+```
+
+命令是非同步的：`herdr-app do` 送出就返回，輸出檔在全部步驟結束後才寫，要等狀態列出現 `git-script:` 或輸出檔更新。
