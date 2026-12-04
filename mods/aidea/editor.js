@@ -982,21 +982,21 @@ export class EditorView {
             .map((n) => (n.endsWith("/") ? { name: n.slice(0, -1), dir: true } : { name: n, dir: false }))
             .sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name));
           const ok = r !== null && r.code === 0;
-          // Every round re-reads every visible folder; repainting for unchanged listings would redraw while the user types.
-          if (ok && sameRows(tree.entries.get(dir), rows)) {
-            tree.loading.delete(dir);
-            return;
-          }
-          tree.entries.set(dir, rows);
+          // Every round re-reads every visible folder; an unchanged listing is not rewritten, and the tree is
+          // repainted only when something actually changed, so a round does not redraw while the user types.
+          const same = ok && sameRows(tree.entries.get(dir), rows);
+          if (!same) tree.entries.set(dir, rows);
+          let pruned = false;
           if (ok) {
             const names = rows.filter((e) => e.dir).map((e) => e.name);
             for (const gone of goneDirs(dir, names, tree.expanded, tree.entries.keys())) {
               tree.expanded.delete(gone);
               tree.entries.delete(gone);
+              pruned = true;
             }
           }
           tree.loading.delete(dir);
-          cx.notify();
+          if (!same || pruned) cx.notify();
         } finally {
           resolve();
         }
