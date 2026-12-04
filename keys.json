@@ -11,7 +11,8 @@
         "mod": "aidea"
       }
     },
-    "cmd-alt-e": "layout.toggle:aidea-panel"
+    "cmd-alt-e": "layout.toggle:aidea-panel",
+    "cmd-alt-g": "layout.toggle:aidea-git-panel"
   },
   "mod:aidea": {
     "cmd-s": "aidea.save",

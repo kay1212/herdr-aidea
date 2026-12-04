@@ -201,7 +201,7 @@ no_sections() {
   new_home home '{}'
   run
   check "exit 0" code_is 0
-  check "6 global keys" key_is '.global | length' 6
+  check "7 global keys" key_is '.global | length' 7
   check "24 mod:aidea keys" key_is '."mod:aidea" | length' 24
 }
 
