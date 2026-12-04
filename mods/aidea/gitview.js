@@ -191,12 +191,15 @@ export class GitView {
 
   poll(cx) {
     const repo = this.repo;
-    if (!repo || !repo.loaded || this.busy || repo.polling || !this.visible()) return;
+    // A failed first read leaves the repo unloaded; polling it anyway is what lets it recover.
+    if (!repo || (!repo.loaded && !repo.error) || this.busy || repo.polling || !this.visible()) return;
     repo.polling = true;
     cx.spawn(async (cx) => {
       const [refs, revparse] = await Promise.all([read(repo.root, G.refsArgs()), read(repo.root, G.headArgs()[1])]);
       repo.polling = false;
-      if (refs.code === 0 && fingerprint(refs, revparse) !== repo.fingerprint) this.refresh(cx, repo);
+      // The panel can be hidden while the reads were running.
+      if (!this.visible()) return;
+      if (refs.code === 0 && (repo.error || fingerprint(refs, revparse) !== repo.fingerprint)) this.refresh(cx, repo);
     });
   }
 

@@ -380,6 +380,46 @@ test("Smart Checkout does not overwrite a staged new file that is also ignored",
   assert.deepEqual(stashes(dir), stashesBefore);
 });
 
+test("Smart Checkout creating a branch from a start point carries the changes", async (t) => {
+  const { dir, run, stashesBefore } = fixture(t);
+  dirtyOverlap(dir);
+  const plan = { steps: [["switch", "-c", "fresh", "top"]], note: "" };
+  const res = await smartCheckout(run, plan, { target: "fresh", token: TOKEN });
+  assert.equal(res.outcome, "done");
+  assert.equal(res.head.branch, "fresh");
+  assert.equal(res.head.hash, git(dir, "rev-parse", "top").trim());
+  assert.equal(read(dir, "a.txt"), numbered({ 1: "1-top", 10: "10-local" }));
+  assert.equal(aideaRefs(dir), "");
+  assert.deepEqual(stashes(dir), stashesBefore);
+});
+
+test("Smart Checkout creating a branch that tracks a remote branch carries the changes", async (t) => {
+  const { dir, run, stashesBefore } = fixture(t);
+  write(dir, "a.txt", numbered({ 5: "5-local" }));
+  const plan = { steps: [["switch", "-c", "tracked", "--track", "refs/remotes/origin/top"]], note: "" };
+  const res = await smartCheckout(run, plan, { target: "origin/top", token: TOKEN });
+  assert.equal(res.outcome, "done");
+  assert.equal(res.head.branch, "tracked");
+  assert.equal(res.head.hash, git(dir, "rev-parse", "refs/remotes/origin/top").trim());
+  assert.equal(git(dir, "rev-parse", "--abbrev-ref", "tracked@{upstream}").trim(), "origin/top");
+  assert.equal(read(dir, "a.txt"), numbered({ 1: "1-top", 5: "5-local", 10: "10-next" }));
+  assert.equal(aideaRefs(dir), "");
+  assert.deepEqual(stashes(dir), stashesBefore);
+});
+
+test("Smart Checkout to a detached commit carries the changes", async (t) => {
+  const { dir, run, stashesBefore } = fixture(t);
+  dirtyOverlap(dir);
+  const hash = git(dir, "rev-parse", "top").trim();
+  const res = await smartCheckout(run, { steps: [["switch", "--detach", hash]], note: "" }, { target: hash.slice(0, 7), token: TOKEN });
+  assert.equal(res.outcome, "done");
+  assert.equal(res.head.kind, "detached");
+  assert.equal(res.head.hash, hash);
+  assert.equal(read(dir, "a.txt"), numbered({ 1: "1-top", 10: "10-local" }));
+  assert.equal(aideaRefs(dir), "");
+  assert.deepEqual(stashes(dir), stashesBefore);
+});
+
 test("Smart Checkout reports a plan step that fails after the switch", async (t) => {
   const { dir, run, stashesBefore } = fixture(t);
   dirtyOverlap(dir);

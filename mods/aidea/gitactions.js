@@ -77,9 +77,10 @@ function begin(view, repo, label, cx) {
 }
 
 // Hidden, the panel must not run git; showing it again refreshes on its own.
+// Not forced: the log reloads only if a tip moved, so a Fetch or a refused checkout keeps the scroll position.
 function finish(view, repo, cx) {
   view.busy = null;
-  if (view.visible()) view.refresh(cx, repo, { force: true });
+  if (view.visible()) view.refresh(cx, repo);
   cx.notify();
 }
 
@@ -97,7 +98,10 @@ async function guarded(view, repo, cx, body) {
 function crashNotice(view, repo, e) {
   const lines = [`Internal error: ${String(e?.message ?? e)}`];
   const pending = repo.smart;
-  if (!pending) return notice("error", "The operation stopped unexpectedly. Check the repository before trying again.", lines);
+  if (!pending) {
+    lines.push("If Smart Checkout made a backup, git for-each-ref refs/aidea/smart-checkout lists it.");
+    return notice("error", "The operation stopped unexpectedly. Check the repository before trying again.", lines);
+  }
   // The conflict choice is still open: its buttons and the backup's ref and hash must stay on screen.
   const conflict = conflictNotice(view, repo, pending.plan, pending.res);
   return { ...conflict, lines: [...lines, ...conflict.lines] };
@@ -265,6 +269,11 @@ function token() {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+const createdBranch = (plan) => {
+  const at = plan.steps[0].indexOf("-c");
+  return at === -1 ? null : plan.steps[0][at + 1];
+};
+
 const remoteOf = (plan) => (plan.steps[1] ? plan.steps[1][plan.steps[1].length - 1].replace(/^refs\/remotes\//, "") : null);
 
 function indexOnlyLines(res) {
@@ -361,7 +370,7 @@ async function keep(view, cx, repo) {
   begin(view, repo, "Keep Changes", cx);
   await guarded(view, repo, cx, async () => {
     const r = await keepChanges(gitRunner(repo.root), res.backup, { target: label });
-    repo.smart = null;
+    // Cleared only once the result notice exists: if building it throws, the crash notice still shows the backup.
     if (r.ok) {
       const entry = r.storedAs ?? `the entry for commit ${res.backup.hash}`;
       const lines = [`Run git stash drop on it once the conflicts are resolved.`];
@@ -371,44 +380,50 @@ async function keep(view, cx, repo) {
       repo.notice = notice("error", `Saving your changes to the stash list failed. On ${where(r.head)}.`,
         [...failureLines(r.failed), ...backupLines(res.backup)]);
     }
+    repo.smart = null;
   });
 }
 
 async function roll(view, cx, repo) {
   const pending = repo.smart;
   if (!pending || view.busy) return;
-  const { res } = pending;
+  const { res, plan } = pending;
   begin(view, repo, "Roll Back", cx);
   await guarded(view, repo, cx, async () => {
     const r = await rollBack(gitRunner(repo.root), res.backup, res.origin);
-    repo.smart = null;
+    // Cleared only once the result notice exists: if building it throws, the crash notice still shows the backup.
     if (r.ok) {
-      repo.status = `Rolled back to ${where(r.head)}`;
+      const here = where(r.head);
+      const created = createdBranch(plan);
+      const lines = created ? [`The branch ${created} that Smart Checkout created is still there; delete it if you do not need it.`] : [];
+      repo.status = `Rolled back to ${here}`;
       if (!r.backupRemoved) {
-        repo.notice = notice("info", `Rolled back to ${where(r.head)}, but the backup ref could not be removed.`,
-          [...failureLines(r.cleanupFailed), ...backupLines(res.backup)]);
+        repo.notice = notice("info", `Rolled back to ${here}, but the backup ref could not be removed.`,
+          [...lines, ...failureLines(r.cleanupFailed), ...backupLines(res.backup)]);
+      } else if (created) {
+        repo.notice = notice("info", `Rolled back to ${here}.`, lines);
       }
     } else {
       repo.notice = notice("error", `Roll Back stopped at step ${r.failedAt + 1} of 4. On ${where(r.head)}.`,
         [...outputLines(r.command, r.result), ...backupLines(res.backup)]);
     }
+    repo.smart = null;
   });
 }
 
 export function fetchAll(view, cx) {
   const repo = view.repo;
   if (!repo || blocked(view, repo)) return;
-  cx.spawn(async (cx) => {
-    const args = fetchArgs();
-    begin(view, repo, commandText(args), cx);
-    await guarded(view, repo, cx, async () => {
-      // No terminal can answer a credential prompt; without this git would wait until the timeout.
-      const run = gitRunner(repo.root, { env: ["GIT_TERMINAL_PROMPT=0"], timeout: FETCH_TIMEOUT });
-      const r = await run(args);
-      if (r.code === 0) repo.status = "Fetched all remotes";
-      else repo.notice = notice("error", "Fetch failed.", outputLines(args, r));
-    });
-  });
+  const args = fetchArgs();
+  // Taken before spawning, as submitBranchName does, so no other action can claim the lock in between.
+  begin(view, repo, commandText(args), cx);
+  cx.spawn(async (cx) => guarded(view, repo, cx, async () => {
+    // No terminal can answer a credential prompt; without this git would wait until the timeout.
+    const run = gitRunner(repo.root, { env: ["GIT_TERMINAL_PROMPT=0"], timeout: FETCH_TIMEOUT });
+    const r = await run(args);
+    if (r.code === 0) repo.status = "Fetched all remotes";
+    else repo.notice = notice("error", "Fetch failed.", outputLines(args, r));
+  }));
 }
 
 // ---- message area ---------------------------------------------------
