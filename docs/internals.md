@@ -571,8 +571,8 @@ herdr-app do pane.close '{"pane":"<測試窗格 id>"}'
 - `GitView.init()` 開頭 `if (checking()) return;`：`herdr-app check` 會真的執行 `init()`。
 - 兩個計時器：250ms 的 `tick`（跟隨專案、分批載入、從隱藏回到顯示時重新整理）與 3 秒的 `poll`。畫面隱藏時計時器仍然在跑，所以每個計時器的開頭都先看 `visible()`：`panelState(layout(), "aidea-git-panel") === "shown"` 且 `window().active !== false`。視窗在背景也不做事；這比 design 只限制輪詢更嚴，兩個計時器都適用，視窗回到前景時 `tick` 看到 `resumed` 會重新整理一次。
 - 所在專案：`follow()` 用 `dock.js` 的 `nextContext` 決定情境，再用 `L.gitRoot` 找 repo；規則與右側面板相同（見 1.5）。`gitRoot` 回傳 `null` 顯示 `Not a git repository`。
-- 重新整理（`refresh`）：同時讀 refs、remotes、symbolic-ref、rev-parse，每次帶遞增的 `repo.seq`，結果回來時序號已經不同就丟掉。觸發的時機：面板從隱藏變顯示、視窗回到前景、換專案、自己的操作結束（`finish()`，帶 `force`；只在 `visible()` 時重新整理，隱藏或視窗在背景時不執行 git，等下一次從隱藏變顯示或視窗回到前景時 `tick` 的 `resumed` 那次重新整理）、`⟳` 按鈕。
-- 輪詢（`poll`）：顯示中、有載入過、沒有操作在跑、上一次輪詢已經回來時，讀 `for-each-ref` 與 `rev-parse HEAD`，與 `repo.fingerprint` 不同才呼叫 `refresh`。在終端機裡切分支、提交之後面板靠它跟上。它只讀 ref、不走歷史；大 repo 的耗時還沒量過（design Risks：超過 200 毫秒就拉長間隔）。
+- 重新整理（`refresh`）：同時讀 refs、remotes、symbolic-ref、rev-parse，每次帶遞增的 `repo.seq`，結果回來時序號已經不同就丟掉。觸發的時機：面板從隱藏變顯示、視窗回到前景、換專案、自己的操作結束（`finish()`，不帶 `force`：提交清單只在位置變了時重載，Fetch 或切換失敗之後捲動位置不跳；只在 `visible()` 時重新整理，隱藏或視窗在背景時不執行 git，等下一次從隱藏變顯示或視窗回到前景時 `tick` 的 `resumed` 那次重新整理）、`⟳` 按鈕。
+- 輪詢（`poll`）：顯示中、有載入過（或上一次讀取失敗、`repo.error` 有值）、沒有操作在跑、上一次輪詢已經回來時，讀 `for-each-ref` 與 `rev-parse HEAD`；讀完再看一次 `visible()`（讀取期間面板可能被隱藏），與 `repo.fingerprint` 不同或 `repo.error` 有值才呼叫 `refresh`。第一次讀 refs 就失敗時 `loaded` 一直是假，靠這條才會重試。在終端機裡切分支、提交之後面板靠它跟上。它只讀 ref、不走歷史；大 repo 的耗時還沒量過（design Risks：超過 200 毫秒就拉長間隔）。
 - 提交清單只在顯示的對象或對象的位置變了時重載（`syncLog`）；`⟳` 用 `force`。
 - 目前位置有三種：分支、分離 HEAD、`unborn`（剛 `git init`）。`unborn` 時不執行 `git log`，清單顯示 `No commits yet`。
 
@@ -627,8 +627,8 @@ run(args, opts?) => Promise<{ code, stdout, stderr }>
 2. `git stash create "aidea: Smart Checkout from <出發點> to <目標>"`：**先看結束碼再看輸出**（repo 原本就有未解的衝突時，它以結束碼 1 失敗但 stdout 仍有文字）；輸出是空的是 `nothing-to-carry`。
 3. `git update-ref refs/aidea/smart-checkout/<代號> <雜湊>`，失敗就 `aborted`，repo 沒有變動。
 4. `git diff --cached --quiet`：0 沒有已暫存的修改，1 有，其他數字是 git 本身出錯（走失敗處理）。有已暫存的修改時，先用 `diff --cached --name-only -z` 與 `diff --name-only -z` 算 `indexOnly`（見下），再 `git reset -q`（`git switch --merge` 遇到已暫存的修改會拒絕）。
-5. 計畫的第一個指令加 `--merge`。失敗（結束碼不是 0）→ `not-switched`。
-6. `git diff --name-only --diff-filter=U -z` 看有沒有衝突：`switch --merge` 有衝突時結束碼仍是 0，所以一定要做這一步；用 `-z` 而不是解析輸出，因為衝突訊息的格式依種類不同，非 ASCII 的檔名在一般輸出裡會被跳脫。有衝突 → `conflicts`，不做第 7 步（索引有未合併的檔案時 `merge --ff-only` 一定失敗）。
+5. 計畫的第一個指令在 `switch` 後面加 `--merge --no-overwrite-ignore`。失敗（結束碼不是 0）→ `not-switched`，見下面「步驟 5 失敗」。`--no-overwrite-ignore` 的原因：步驟 4 的 `reset -q` 會把已暫存的新檔案變成未追蹤；那個檔案若符合 `.gitignore`（用 `git add -f` 加入的），git 預設直接覆蓋被忽略的檔案而不拒絕，它的已暫存版本與工作目錄相同，`indexOnly` 是空的，備份會被移除，檔案就沒了。加了之後 git 拒絕（結束碼 128，檔案不動）。
+6. `git diff --name-only --diff-filter=U -z` 看有沒有衝突：`switch --merge` 有衝突時結束碼仍是 0，所以一定要做這一步；用 `-z` 而不是解析輸出，因為衝突訊息的格式依種類不同，非 ASCII 的檔名在一般輸出裡會被跳脫。有衝突 → `conflicts`，不做第 7 步（索引有未合併的檔案時 `merge --ff-only` 一定失敗）。這個列出衝突的指令本身失敗時也走 `conflicts`：`conflicts` 是空的、`failed` 是那個指令與結果、備份保留；訊息區顯示 `Could not list the conflicting files:` 與指令的輸出，照樣提供 `Keep Changes` 與 `Roll Back`。
 7. 執行計畫剩下的指令（目前只有 `merge --ff-only`）。失敗 → `switched-update-failed`，修改已經在第 5 步帶到新分支。
 8. 處理備份：沒有 `indexOnly` 就移除 ref；有就用 `keepChanges` 另存進 stash 清單（`git stash store -m "aidea: before Smart Checkout to <目標>" <雜湊>`）再移除 ref。結果是 `done`（或第 7 步失敗時的 `switched-update-failed`）。
 
@@ -641,15 +641,26 @@ run(args, opts?) => Promise<{ code, stdout, stderr }>
 | `done` | 在目標，修改都在工作目錄 | 移除；有 `indexOnly` 時改存進 stash 清單，訊息寫存在哪一筆 |
 | `switched-update-failed` | 在目標，修改已帶過來，快轉失敗 | 同 `done` |
 | `conflicts` | 在目標，衝突的檔案有標記 | 保留，等 `Keep Changes` 或 `Roll Back` |
-| `not-switched` | 步驟 5 被拒絕，工作目錄沒變 | 用 `git read-tree <雜湊>^2` 還原索引（步驟 4 有做時）、移除備份；repo 與按下之前完全相同。重讀的位置與出發點不同（別人動了 HEAD）時什麼都不還原，保留備份並寫明 |
+| `not-switched` | 步驟 5 失敗，HEAD 沒有離開出發點；工作目錄不一定沒變 | 依 `state` 分，見下面「步驟 5 失敗」；只有 `unchanged` 移除備份 |
 | `nothing-to-carry` | 沒有東西可帶 | 沒有備份 |
 | `aborted` | 步驟 1–4 失敗 | 能還原的還原，備份移除；失敗了就保留並寫出 ref |
 
-**`indexOnly`（只存在索引裡的內容）。** 同一個檔案可以有 HEAD、已暫存、工作目錄三個版本。已暫存的版本若與工作目錄不同（`git add` 之後又改了，或 `git add` 新檔案之後把它刪掉），那個版本只存在索引裡；取消暫存會把它清掉，`git switch --merge` 帶走的是工作目錄的版本，這時再移除備份就沒有任何地方留著它了。`indexOnly(cachedNames, worktreeNames)` 回傳同時出現在「有已暫存修改的檔案」與「索引與工作目錄不同的檔案」兩個清單裡的路徑；有的時候，所有原本會移除備份的成功結局都改成另存進 stash 清單。「步驟 5 失敗」不受影響：那條路用 `read-tree` 把索引原樣還原，沒有東西遺失。不選擇「遇到這種情況就拒絕」：這是 `git add -p` 之後很常見的狀態。
+**`indexOnly`（只存在索引裡的內容）。** 同一個檔案可以有 HEAD、已暫存、工作目錄三個版本。已暫存的版本若與工作目錄不同（`git add` 之後又改了，或 `git add` 新檔案之後把它刪掉），那個版本只存在索引裡；取消暫存會把它清掉，`git switch --merge` 帶走的是工作目錄的版本，這時再移除備份就沒有任何地方留著它了。`indexOnly(cachedNames, worktreeNames)` 回傳同時出現在「有已暫存修改的檔案」與「索引與工作目錄不同的檔案」兩個清單裡的路徑；有的時候，所有原本會移除備份的成功結局都改成另存進 stash 清單。「步驟 5 失敗」不受影響：那條路用 `read-tree` 把索引原樣還原，確認與備份相同才移除備份。不選擇「遇到這種情況就拒絕」：這是 `git add -p` 之後很常見的狀態。
+
+**步驟 5 失敗**（`not-switched` 的 `state`）。`git switch --merge` 不是只在動手之前拒絕：它先把工作目錄改成目標的內容，再把修改合併回去，最後才移動 HEAD。在這段期間結束（逾時被終止、git 當掉、磁碟滿）時 HEAD 沒動，工作目錄卻已經是目標的內容，本地的修改只剩備份裡有。所以 HEAD 沒動不能當成「什麼都沒變」：
+
+| `state` | 什麼時候 | 處理 |
+| --- | --- | --- |
+| `interrupted` | 步驟 5 的結果是 `code === -1`（啟動不了、逾時、被終止） | 什麼都不還原、不比對，保留備份 |
+| `unverified` | 重讀的位置與出發點不同（`headMoved`，別人動了 HEAD）；或 `read-tree` 還原索引失敗（`restoreFailed`）；或比對本身失敗（`checkFailed`） | 保留備份 |
+| `changed` | git 回報失敗，還原索引之後比對發現與備份不同 | 保留備份 |
+| `unchanged` | git 回報失敗，還原索引之後比對相同 | 移除備份；移除失敗時保留並設 `cleanupFailed` |
+
+比對（`sameAsBackup`）：用 `git stash create` 對目前的狀態另做一份快照，比較它與備份的工作目錄樹（`^{tree}`）與索引樹（`^2^{tree}`），兩者都相同才算相同；快照是空的（沒有任何修改了）算不同。快照與備份用同一個方法產生，相同表示工作目錄與索引擁有備份裡的一切。不用 `git diff --quiet <雜湊> --`：`git stash create` 會把「`git add` 之後又從工作目錄刪掉的新檔案」以已暫存的內容留在備份的工作目錄樹裡，這時 repo 明明與之前相同，`git diff` 卻回報不同（2.50.1 實測）。訊息區只有 `unchanged` 說「as before」；其餘都寫出備份的 ref、雜湊與 `git stash apply <雜湊>`。
 
 **`Keep Changes`**（`keepChanges`）：`git stash store` 放進清單（只新增一筆）、用雜湊在 `git stash list --format=%H` 裡找出它是第幾筆（別的程式可能在這之間又 push 了一筆，所以不假設是 `stash@{0}`）、再移除 ref。`stash store` 失敗時保留 ref。
 
-**`Roll Back`**（`rollBack`）：四個指令依序、全部成功才移除備份：`reset --hard`、`switch <出發的分支>`（分離 HEAD 用 `switch --detach <出發的雜湊>`）、`restore --source=<備份> --worktree -- .`、`read-tree <備份>^2`（備份提交的第二個父提交就是當時的索引）。任何一個失敗就停下，保留備份，訊息寫出 `Roll Back stopped at step n of 4` 與 ref。
+**`Roll Back`**（`rollBack`）：四個指令依序、全部成功才移除備份：`reset --hard`、`switch <出發的分支>`（分離 HEAD 用 `switch --detach <出發的雜湊>`）、`restore --source=<備份> --worktree -- .`、`read-tree <備份>^2`（備份提交的第二個父提交就是當時的索引）。任何一個失敗就停下，保留備份，訊息寫出 `Roll Back stopped at step n of 4` 與 ref。Smart Checkout 建立的分支（計畫第一個指令有 `-c`）不刪，成功的訊息寫出它的名稱（`createdBranch`）。
 
 ### 12.10 備份 ref 與取回
 
@@ -662,6 +673,8 @@ git for-each-ref refs/aidea                      # 列出所有留下來的備�
 git stash apply <雜湊>                           # 把修改套回工作目錄
 git update-ref -d refs/aidea/smart-checkout/<代號>   # 確定不需要之後移除
 ```
+
+操作途中丟出例外、又沒有在等 `Keep Changes`／`Roll Back` 時，訊息區多一行 `If Smart Checkout made a backup, git for-each-ref refs/aidea/smart-checkout lists it.`，因為這時不知道備份有沒有留下。
 
 `git stash apply <雜湊>` 可以直接用提交的雜湊，不需要它在 stash 清單裡。備份裡已暫存的狀態在第二個父提交（`<雜湊>^2`），`apply` 預設不還原索引；要連已暫存的狀態一起還原加 `--index`。
 
