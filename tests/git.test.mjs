@@ -5,6 +5,7 @@ import {
   parseRefs, splitRemote, refsByCommit, headState, parseLog, parseShow, parseNumstat, diffRows, fileDiffRows, diffFailure, diffTitle, formatDate,
   buildTree, flattenTree, nextPage,
   checkoutPlan, aheadArgs, newBranchPlan, detachPlan, fetchArgs, blockedBy, indexOnly,
+  fileAtArgs, fileRows, absentAt, revisionTitle,
 } from "../mods/aidea/git.js";
 
 const H1 = "1".repeat(40);
@@ -430,4 +431,36 @@ test("indexOnly：沒有交集、有交集、路徑有空白與非 ASCII、空�
 test("indexOnly：也接受 -z 的原始輸出", () => {
   assert.deepEqual(indexOnly("a b.txt\0文件.txt\0", "文件.txt\0"), ["文件.txt"]);
   assert.deepEqual(indexOnly("", ""), []);
+});
+
+test("fileAtArgs：讀某個提交當時的檔案內容", () => {
+  assert.deepEqual(fileAtArgs(H1, "src/a b.js"), ["--no-optional-locks", "show", "--no-textconv", `${H1}:src/a b.js`]);
+});
+
+test("fileRows：每行一列，只有新的行號，結尾的換行不多出一列", () => {
+  assert.deepEqual(fileRows({ code: 0, stdout: "a\n\tb\n", stderr: "" }), [
+    { kind: " ", new: 1, text: "a" },
+    { kind: " ", new: 2, text: "    b" },
+  ]);
+});
+
+test("fileRows：空檔、二進位、失敗、過長的行", () => {
+  assert.deepEqual(fileRows({ code: 0, stdout: "", stderr: "" }), [{ kind: "", text: "Empty file" }]);
+  assert.deepEqual(fileRows({ code: 0, stdout: "a\0b", stderr: "" }), [{ kind: "", text: "Binary file" }]);
+  assert.deepEqual(fileRows({ code: 128, stdout: "", stderr: "fatal: bad object\n" }), [{ kind: "", text: "fatal: bad object" }]);
+  const [row] = fileRows({ code: 0, stdout: "x".repeat(5000), stderr: "" });
+  assert.equal(row.text.length, 4001);
+  assert.ok(row.text.endsWith("…"));
+});
+
+test("absentAt：檔案在那個提交裡不存在（被該提交刪除）", () => {
+  assert.equal(absentAt("fatal: path 'a.txt' exists on disk, but not in '1111111'"), true);
+  assert.equal(absentAt("fatal: path 'a.txt' does not exist in '1111111'"), true);
+  assert.equal(absentAt("fatal: bad object 1111111"), false);
+  assert.equal(absentAt(""), false);
+});
+
+test("revisionTitle：檔名加上括號裡的 7 碼雜湊，與 diff 分頁的標題不同", () => {
+  assert.equal(revisionTitle("src/app/main.js", H1), "main.js (1111111)");
+  assert.notEqual(revisionTitle("a.js", H1), diffTitle("a.js", H1));
 });

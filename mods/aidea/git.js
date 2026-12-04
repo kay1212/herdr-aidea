@@ -170,6 +170,26 @@ export const diffFailure = (message) => (/too large|exceed|MiB/i.test(message) ?
 
 export const diffTitle = (path, hash) => `${path.split("/").pop()} @ ${hash.slice(0, 7)}`;
 
+// The file as it was at a commit. `hash:path` resolves from the repo root, which is where every read runs.
+export const fileAtArgs = (hash, path) => [...READ, "show", "--no-textconv", `${hash}:${path}`];
+
+export function fileRows({ code, stdout, stderr }) {
+  if (code !== 0) return [{ kind: "", text: (stderr || stdout).trim() || `git exited with code ${code}` }];
+  if (stdout === "") return [{ kind: "", text: "Empty file" }];
+  if (stdout.includes("\0")) return [{ kind: "", text: "Binary file" }];
+  const lines = stdout.split("\n");
+  if (lines[lines.length - 1] === "") lines.pop();
+  return lines.map((raw, i) => {
+    const line = untab(raw);
+    return { kind: " ", new: i + 1, text: line.length > DIFF_MAX_LINE_LENGTH ? `${line.slice(0, DIFF_MAX_LINE_LENGTH)}…` : line };
+  });
+}
+
+// A commit that deletes a file has no version of it; its parent does.
+export const absentAt = (stderr) => /exists on disk, but not in|does not exist in/.test(stderr);
+
+export const revisionTitle = (path, hash) => `${path.split("/").pop()} (${hash.slice(0, 7)})`;
+
 const two = (n) => String(n).padStart(2, "0");
 
 export function formatDate(seconds) {

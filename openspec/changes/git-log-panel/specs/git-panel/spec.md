@@ -74,7 +74,7 @@ layout 有 id 為 `aidea-git-panel` 的節點時，按 ⌥⌘G 或執行命令�
 
 ### Requirement: 提交詳情與 diff
 
-選取提交清單的一列時，面板 SHALL 顯示該提交的完整訊息、雜湊、作者、日期與變更的檔案清單（含新增與刪除的行數）。點檔案 SHALL 在 `aidea` 編輯器開一個唯讀的分頁顯示這個提交對該檔案的 diff；面板 SHALL 繼續顯示檔案清單，並標出被點的檔案。同一個提交的同一個檔案再點一次 SHALL 回到已經開著的那個分頁，SHALL NOT 另開一個。合併提交 SHALL 與它的第一個父提交比較。該檔案存在於工作目錄時，diff 分頁 SHALL 提供把它開成一般分頁的方法。diff 分頁 SHALL NOT 能被編輯或存檔，SHALL NOT 在重新啟動後自動還原。
+選取提交清單的一列時，面板 SHALL 顯示該提交的完整訊息、雜湊、作者、日期與變更的檔案清單（含新增與刪除的行數）。點檔案 SHALL 在 `aidea` 編輯器開一個唯讀的分頁顯示這個提交對該檔案的 diff；面板 SHALL 繼續顯示檔案清單，並標出被點的檔案。同一個提交的同一個檔案再點一次 SHALL 回到已經開著的那個分頁，SHALL NOT 另開一個。合併提交 SHALL 與它的第一個父提交比較。該檔案存在於工作目錄時，diff 分頁 SHALL 提供把它開成一般分頁的方法（`Open File`）；不存在時該方法 SHALL 不能執行，並 SHALL 說明原因。diff 分頁 SHALL 另外提供開啟該檔案在那個提交當時的完整內容的方法（`Open Repository Version`），開出來的是唯讀的分頁；該提交刪除了這個檔案時 SHALL 顯示刪除之前的內容，並標明是刪除之前的版本。diff 分頁 SHALL NOT 能被編輯或存檔，SHALL NOT 在重新啟動後自動還原。
 
 #### Scenario: 看一個提交改了什麼
 - **WHEN** 點提交清單的一列，再點檔案清單裡的一個檔案
@@ -83,6 +83,18 @@ layout 有 id 為 `aidea-git-panel` 的節點時，按 ⌥⌘G 或執行命令�
 #### Scenario: 二進位檔
 - **WHEN** 提交改了一個二進位檔
 - **THEN** 檔案清單裡它顯示為 `binary`，沒有行數
+
+#### Scenario: 看那個提交當時的整個檔案
+- **WHEN** 在 diff 分頁按 `Open Repository Version`
+- **THEN** 編輯器另開一個唯讀分頁，顯示該檔案在那個提交當時的完整內容；工作目錄裡現在有沒有這個檔案都可以
+
+#### Scenario: 工作目錄裡已經沒有這個檔案
+- **WHEN** diff 分頁的檔案後來被搬走或刪除
+- **THEN** `Open File` 不能按，滑鼠移上去說明檔案不在工作目錄；`Open Repository Version` 仍然可以用
+
+#### Scenario: 該提交刪除了這個檔案
+- **WHEN** 對一個刪除該檔案的提交按 `Open Repository Version`
+- **THEN** 分頁顯示刪除之前的內容，並標明是刪除之前的版本
 
 #### Scenario: 同一個檔案點兩次
 - **WHEN** 點了一個檔案之後切到別的分頁，再點同一個提交的同一個檔案

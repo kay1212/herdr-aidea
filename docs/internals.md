@@ -391,7 +391,9 @@ git 面板要看某個提交的某個檔案時，編輯器開一個 diff 分頁�
 - `treemenu.js`：搬移時跳過沒有 `path` 的分頁；刪除時以空字串代替，`removedBy` 對空字串一律是假，所以 diff 分頁不會被關掉也不會被標成已刪除（`tests/tree.test.mjs` 有一條測這個前提）。
 - 狀態列不顯示存檔狀態與語言；`open` 不會因為 diff 分頁而找錯分頁（比對的是 `path`）。
 
-`Open File` 直接呼叫 `view.open(diff.file)`，在同一個工作區開一般分頁；能不能按是讀 diff 時以 `test -f` 判斷一次的結果。
+`Open File` 直接呼叫 `view.open(diff.file)`，在同一個工作區開一般分頁；能不能按是讀 diff 時以 `test -f` 判斷一次的結果，不能按時用 tooltip 說明檔案不在工作目錄。
+
+`Open Repository Version` 用同一個 `openDiffTab`，帶 `mode: "file"`：分頁的 `tab.diff.mode` 是 `"diff"` 或 `"file"`，去重的鍵是雜湊、路徑、mode 三者。`file` 模式用 `git show <雜湊>:<路徑>`（`git.js` 的 `fileAtArgs`、`fileRows`），git 回報該提交裡沒有這個檔案（`absentAt`）時改讀 `<雜湊>^`，`diff.shown` 記下實際顯示的版本。判斷靠 git 的訊息文字，所以這裡的讀取也用 `env LC_ALL=C`。兩種模式共用同一個繪製函式，`file` 模式只畫新行號一欄、不畫 `+`/`-` 欄。增刪底色的透明度是 `TINT`（`55`）：內建 `changes` mod 用的 `18` 實測太淡。
 
 ### 窗格標題
 
