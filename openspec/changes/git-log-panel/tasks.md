@@ -1,10 +1,10 @@
 ## 1. git 的判斷邏輯（`mods/aidea/git.js`、`tests/git.test.mjs`）
 
-- [ ] 1.1 先寫測試：`parseRefs`（含附註標籤）、`splitRemote`、`refsByCommit`、`headState`（design D4、D5、D10）
-- [ ] 1.2 先寫測試：`buildTree`、`flattenTree`（收合、搜尋）
-- [ ] 1.3 先寫測試：`parseLog`、`parseNumstat`、`diffRows`（含截斷與二進位）、`formatDate`、`nextPage`
-- [ ] 1.4 先寫測試：`checkoutPlan` 與各操作的 git 參數，含遠端名稱有 `/`、同名本地分支的三種情況、完整的 ref 名稱（design D6）
-- [ ] 1.4a 先寫測試：`blockedBy`（含兩種同時發生）、`indexOnly`、Smart Checkout 各指令的參數（design D6a）
+- [x] 1.1 先寫測試：`parseRefs`（含附註標籤）、`splitRemote`、`refsByCommit`、`headState`（design D4、D5、D10）
+- [x] 1.2 先寫測試：`buildTree`、`flattenTree`（收合、搜尋）
+- [x] 1.3 先寫測試：`parseLog`、`parseNumstat`、`diffRows`（含截斷與二進位）、`formatDate`、`nextPage`
+- [x] 1.4 先寫測試：`checkoutPlan` 與各操作的 git 參數，含遠端名稱有 `/`、同名本地分支的三種情況、完整的 ref 名稱（design D6）
+- [x] 1.4a 先寫測試：`blockedBy`（含兩種同時發生）、`indexOnly`、Smart Checkout 各指令的參數（design D6a）
 - [ ] 1.4b 先寫測試：`runPlan`、`smartCheckout`、`keepChanges`、`rollBack` 在暫存目錄的真 repo 上跑 design D10 列的每一種情況
 - [ ] 1.5 實作 `mods/aidea/git.js`，測試全過
 
