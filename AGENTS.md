@@ -83,6 +83,16 @@ herdr-app check ~/.config/herdr-app/mods/aidea
 - 內部做法變了：更新 `docs/internals.md`。
 - 新的判斷邏輯盡量放進 `mods/aidea/dock.js`、`mods/aidea/find.js`、`mods/aidea/click.js`、`mods/aidea/tree.js`、`mods/aidea/fsops.js` 這類不匯入 Herdr 的模組，先寫測試再實作。
 
+## 基本要件：做出來的東西要能加進其他 layout
+
+這個 mod 是要給別人用的，不能只在 Kay 自己的 layout 上能用。凡是需要 layout 節點才會出現的東西（按鈕、面板，以及之後新增的任何區塊），都要滿足：
+
+- 用 `aidea: Add to This Layout` 就能加進去，不需要使用者手動改 JSON。新增一種節點時，命令、`RECIPE.md` 的手動步驟、`mods/aidea/setup.js` 與它的測試要一起更新。
+- 至少在標準型的 layout 上能加入並正常使用。標準型是指「側欄、分頁列、工作區、狀態列」這種結構，以 `pixel-hq` 與 Herdr 預設的 `main` 為準。`terminals`、`win98` 這類結構特殊的 layout 盡力支援，放不進去時用通知說明缺了什麼，不能亂插或弄壞版面。
+- 「正常使用」包含該區塊本來該有的互動，例如面板的寬高能不能拖曳，不只是節點放得進去。
+- 設計階段就要對這幾個 layout 的結構確認放得進去：把放置邏輯對 `~/.config/herdr-app/layouts/` 底下的檔案跑一遍（唯讀），並把這些形狀寫成 `tests/setup.test.mjs` 的案例。
+- 收尾前要在 `pixel-hq` 的複製品上實機確認一次（複製品用完刪掉），不能只在 `herdr-skillshare` 上看過就算。做不到的項目列為已知限制，寫進 `docs/spec.md`，不能默默略過。
+
 ## layout 檔
 
 停靠面板與按鈕要在 layout 檔裡加節點才會出現（節點內容見 `RECIPE.md`）。安裝腳本不碰 layout 檔，這是手動編輯：改之前先把 `~/.config/herdr-app/layouts/<名稱>.json` 備份到 repo 外，只新增節點，不動既有節點，改完在 `~/.config/herdr-app/AGENTS.local.md` 記一筆。
