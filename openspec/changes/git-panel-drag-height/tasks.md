@@ -15,6 +15,13 @@
 - [x] 3.3 `docs/internals.md`：容器的規則與補救的條件
 - [x] 3.4 `AGENTS.md`：節點一致性那條提到容器節點
 
+## 3a. 寫入改用命令列程式（實機在 `main` 上發現的問題，design D4a）
+
+- [ ] 3a.1 先寫測試：`setCommand`、`setFailure`、`depthOf`；五種 layout 的形狀加了容器之後都產生得出參數
+- [ ] 3a.2 實作 `setup.js` 的三個函式；`setupview.js` 改用 `exec("herdr-app", …)` 寫入、找不到程式時退回 `run()`、任何失敗都通知
+- [ ] 3a.3 `docs/spec.md`、`docs/internals.md`、`RECIPE.md`：寫明深度限制、寫入的方式與失敗時的通知
+- [ ] 3a.4 重新安裝後在 `main` 上用命令從頭跑一次：出現 `main-aidea`、節點都在、有成功的通知
+
 ## 4. 安裝與實機確認（開始前停下來問 Kay）
 
 - [ ] 4.1 `scripts/install.sh --dry-run` 給 Kay 看，Kay 存檔後安裝

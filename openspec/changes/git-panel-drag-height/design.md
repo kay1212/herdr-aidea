@@ -100,6 +100,40 @@
 - 補救與新增其他項目同時發生時只用 `aidea added to …`，不另外提可以調整高度。
 - 新增 git 面板時包不包容器不另外通知，使用者不需要知道。
 
+### D4a 寫入的方式：改用 `herdr-app` 命令列程式
+
+實機在 `main` 上發現（2026-12-07）：Herdr 對 mod 傳給它的參數有巢狀深度的上限，超過時 `run()` 會丟出 `TypeError: a host argument may not nest more than 16 levels deep`。`main` 的版面樹本來就深，加了容器之後超過上限：
+
+| layout | layout 檔 | 加容器之前送出的 | 加容器之後送出的 |
+| --- | --- | --- | --- |
+| `main` | 15 | 16 | 18（超過） |
+| `pixel-hq` | 12 | 13 | 15 |
+| `herdr-skillshare` | 14 | 15 | 15 |
+| `terminals` | 7 | 10 | 10 |
+| `win98` | 10 | 11 | 11 |
+
+（數字是物件與陣列的層數，量的是送給 `layout.set` 的整個參數。）`setupview.js` 的 `add()` 沒有接例外，所以命令在 `main` 與它的複製品上無聲結束：沒有寫入，也沒有通知。
+
+用暫時的診斷 mod 在 `main` 的複製品上試過兩種送法：
+
+- 把版面轉成 JSON 字串再交給 `run("layout.set", …)`：不丟錯，但沒有寫入。
+- `exec("herdr-app", ["do", "layout.set", JSON.stringify({ layout: tree })])`：結束碼 0、回傳 `{"ok": true}`，50 毫秒內寫入，複製品的 `cloned_from` 保留。
+
+決定：
+
+- 寫入版面一律用 `exec("herdr-app", ["do", "layout.set", <JSON>])`，不分深淺。只有一條路徑要維護，而且命令列會回傳結果（結束碼與訊息），`run()` 什麼都不回傳。
+- `exec` 啟動不了（找不到 `herdr-app`）時退回 `run("layout.set", …)`，並接住它可能丟出的例外。這樣沒有命令列程式的環境在不深的 layout 上仍然能用。
+- `layout.clone` 的參數很淺，維持用 `run()`。
+- 寫入之後的確認不變：仍然等 `landed()` 成立才通知成功。
+- `add()` 的任何失敗都要通知，不能無聲結束：命令列回傳非 0 或錯誤訊息、退回的 `run()` 丟例外、以及其他沒預期到的例外，都顯示錯誤通知，內文帶上原因。版面太深而且沒有命令列程式可用時，通知要說明是這個原因，並指向 `RECIPE.md` 的手動步驟。
+- 組參數與判斷結果的部分寫成 `setup.js` 的純函式（`setCommand(tree)`、`setFailure(result)`、`depthOf(value)`），可以測試；`tests/setup.test.mjs` 另外加一組案例，確認五種 layout 的形狀在加了容器之後不論多深都產生得出合法的參數。
+
+替代方案：
+
+- 直接寫 layout 檔。沒選：Herdr 自己也會寫這個檔，有互相覆蓋的風險。
+- 超過深度才走命令列。沒選：兩條路徑都要測，而深度的算法與 Herdr 的算法差一層就會判斷錯。
+- 不包容器以免變深。沒選：沒有容器面板就不能拖，那是這個 change 的目的。
+
 ### D5 文件
 
 - `RECIPE.md`：手動步驟補上「那一層有 `resizable: false` 時，把包含工作區的節點與 git 面板包進一個 `column`」，附節點範例。現有兩處與新行為矛盾的敘述要改寫：「不要為了它另外包一層節點」，以及「底部邊界能不能用滑鼠拖曳還沒有驗證，不能拖的話高度要改 layout 檔」。
@@ -149,6 +183,8 @@
 2. 還原：用備份蓋回 layout 檔；repo 還原後重新安裝。
 
 ## Open Questions
+
+- 實機確認 2026-12-07：`pixel-hq` 的複製品與 `herdr-skillshare` 都由 Kay 拖過確認；`main` 的複製品在用命令列路徑寫入節點之後也由 Kay 拖過確認，面板在圓角卡片下方佔滿寬度的位置 Kay 認為可以接受。`main` 上「用命令本身從頭加入」要等 D4a 實作並重新安裝之後才驗證。
 
 - 外部審查 2026-12-07：一位判定通過；另一位 4 條 Important、4 條 Minor，逐條對照程式與 layout 檔確認後全部成立，已修：補救的條件改成直接用 `belowWork`（原條件會誤動被搬到更外層的面板）、補救沿用外層的 `gap` 並在右側面板放完之後才定位、通知的內文與等級沿用 `gaps(plan.missing)` 並與規格對齊、文件清單補上 LS-02／LS-10／LS-12 與 `RECIPE.md` 兩處舊敘述、`main` 不算進已驗證、三個測試案例。
 

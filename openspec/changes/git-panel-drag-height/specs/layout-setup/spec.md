@@ -71,3 +71,21 @@ layout 已經有 `aidea-git-panel` 時，如果它所在的 `column` 就是「�
 #### Scenario: 補上容器時仍然缺按鈕
 - **WHEN** layout 的 git 面板不能拖曳、沒有按鈕，也沒有 id 是 `tabs` 的區塊，執行命令
 - **THEN** git 面板被包進可拖曳的容器，通知說明 git 面板現在可以調整高度，並說明沒有按鈕、可以用 ⌥⌘E
+
+## ADDED Requirements
+
+### Requirement: 寫入不受版面深度影響，失敗一定通知
+
+命令 SHALL 能把節點寫進巢狀很深的 layout，包含 Herdr 預設的 `main`（在 `main` 上是寫進它的複製品）。命令執行過程中的任何失敗 SHALL 以通知告訴使用者，並 SHALL 說明原因；命令 SHALL NOT 在沒有寫入的情況下無聲結束，也 SHALL NOT 在沒有確認寫入的情況下通知成功。
+
+#### Scenario: 在 Herdr 預設的 main 執行
+- **WHEN** 目前的 layout 是 `main`，執行命令
+- **THEN** 出現並切換到 `main-aidea`，它有按鈕、停靠面板、底部 git 面板（連同可拖曳的容器）與連結登記，通知顯示已加入
+
+#### Scenario: 寫入被拒絕
+- **WHEN** Herdr 拒絕這次寫入
+- **THEN** layout 沒有被改到一半，通知顯示失敗與原因
+
+#### Scenario: 執行途中出現沒預期到的錯誤
+- **WHEN** 命令執行途中出現例外
+- **THEN** 通知顯示失敗與原因，命令不會無聲結束
