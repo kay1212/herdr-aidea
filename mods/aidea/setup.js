@@ -4,8 +4,9 @@
 // told apart by name before anything is written. A layout() tree carries no marker for them.
 export const SHIPPED = ["main", "terminals", "win98"];
 
-// Keep these three in step with the nodes shown in RECIPE.md.
+// Keep these four in step with the nodes shown in RECIPE.md.
 const button = () => ({ id: "aidea-toggle", type: "block", size: { px: 84 }, content: { mod: "aidea", props: { role: "toggle" } } });
+const gitButton = () => ({ id: "agita-toggle", type: "block", size: { px: 84 }, content: { mod: "aidea", props: { role: "git-toggle" } } });
 const panel = () => ({
   id: "aidea-panel", type: "column", hidden: true, size: { px: 620 }, min: 380, max: 1400,
   children: [{ id: "aidea", type: "block", content: { mod: "aidea", props: { role: "dock" } } }],
@@ -112,18 +113,26 @@ function misplacedGit(tree) {
 }
 
 export function planSetup(input) {
-  const none = { button: false, panel: false, git: false, gitSplit: false, links: false };
-  if (!isNode(input)) return { tree: input, added: none, missing: { button: false, panel: true, git: true }, changed: false, complete: false };
+  const none = { button: false, gitButton: false, panel: false, git: false, gitSplit: false, links: false };
+  if (!isNode(input)) return { tree: input, added: none, missing: { button: false, gitButton: false, panel: true, git: true }, changed: false, complete: false };
   const tree = JSON.parse(JSON.stringify(input));
-  const hasButton = has(tree, "aidea-toggle"), hasPanel = has(tree, "aidea-panel"), hasGit = has(tree, "aidea-git-panel"), hasLinks = linked(tree);
+  const hasButton = has(tree, "aidea-toggle"), hasPanel = has(tree, "aidea-panel"), hasGit = has(tree, "aidea-git-panel"), hasGitButton = has(tree, "agita-toggle"), hasLinks = linked(tree);
   const tabs = locate(tree, (n) => n.id === "tabs");
   const work = locate(tree, (n) => n.content?.tab === "active");
   // Wrapping the work block in a row for the right panel adds no column, so this can be decided before anything moves.
-  const missing = { button: !hasButton && !placeable(tabs), panel: !hasPanel && !placeable(work), git: !hasGit && !belowWork(tree) };
+  const missing = { button: !hasButton && !placeable(tabs), gitButton: false, panel: !hasPanel && !placeable(work), git: !hasGit && !belowWork(tree) };
   // Without a panel the button and the link registration would lead nowhere.
-  const added = missing.panel ? none : { button: !hasButton && !missing.button, panel: !hasPanel, git: !hasGit && !missing.git, gitSplit: false, links: !hasLinks };
+  // The git panel may be placed later in this same run, so a missing one only blocks its button when it cannot be placed either.
+  const wantsGitButton = !hasGitButton && (hasGit || (!missing.panel && !missing.git));
+  const roomForGitButton = hasButton ? placeable(locate(tree, (n) => n.id === "aidea-toggle")) : placeable(tabs);
+  missing.gitButton = wantsGitButton && !roomForGitButton;
+  const added = missing.panel ? none : { button: !hasButton && !missing.button, gitButton: wantsGitButton && roomForGitButton, panel: !hasPanel, git: !hasGit && !missing.git, gitSplit: false, links: !hasLinks };
   const taken = allIds(tree);
   if (added.button) putBeside(tabs, button(), { id: "aidea-tabs-row", fixed: true }, taken);
+  if (added.gitButton) {
+    const anchor = locate(tree, (n) => n.id === "aidea-toggle") ?? locate(tree, (n) => n.id === "tabs");
+    putBeside(anchor, gitButton(), { id: "aidea-tabs-row", fixed: true }, taken);
+  }
   if (added.panel) putBeside(work, panel(), { id: "aidea-work" }, taken);
   // Located only now: the right panel may have wrapped the work block in a new row since the plan began.
   if (added.git) {
@@ -147,15 +156,15 @@ export function planSetup(input) {
     tree,
     added,
     missing,
-    changed: added.button || added.panel || added.git || added.gitSplit || added.links,
-    complete: has(tree, "aidea-toggle") && has(tree, "aidea-panel") && has(tree, "aidea-git-panel") && linked(tree),
+    changed: added.button || added.gitButton || added.panel || added.git || added.gitSplit || added.links,
+    complete: has(tree, "aidea-toggle") && has(tree, "agita-toggle") && has(tree, "aidea-panel") && has(tree, "aidea-git-panel") && linked(tree),
   };
 }
 
 // Re-planning cannot confirm a write: "nothing to add" is also what a layout with no place for the panel returns.
 export function landed(tree, added) {
   if (!isNode(tree)) return false;
-  return (!added.button || has(tree, "aidea-toggle")) && (!added.panel || has(tree, "aidea-panel")) && (!added.git || has(tree, "aidea-git-panel"))
+  return (!added.button || has(tree, "aidea-toggle")) && (!added.gitButton || has(tree, "agita-toggle")) && (!added.panel || has(tree, "aidea-panel")) && (!added.git || has(tree, "aidea-git-panel"))
     && (!added.gitSplit || draggable(locate(tree, (n) => n.id === "aidea-git-panel")?.parent)) && (!added.links || linked(tree));
 }
 
