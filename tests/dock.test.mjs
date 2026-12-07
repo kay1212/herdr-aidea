@@ -150,4 +150,5 @@ test("crumbParts splits inside the project and keeps a leading slash outside it"
   assert.deepEqual(crumbParts(null, "/tmp/review.md"), ["/tmp", "review.md"]);
   assert.deepEqual(crumbParts("/p/a", "/review.md"), ["/review.md"]);
   assert.deepEqual(crumbParts("/p/src", "/p/src2/x.js"), ["/p", "src2", "x.js"]);
+  assert.deepEqual(crumbParts("/", "/tmp/x"), ["/tmp", "x"]);
 });
