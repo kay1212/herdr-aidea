@@ -12,9 +12,9 @@
 
 ## 3. 面板處理要求（`mods/aidea/editor.js`）
 
-- [ ] 3.1 `render` 處理 `aidea.open` 時（面板）：在進入等待之前，先用 `requestDir(req, this.root)` 取目錄，再把這個目錄傳給 `contextAfterRequest`（不是 `req.from`，舊格式沒有 `from` 的要求也涵蓋到）同步更新 `this.context`；經 `this.roots` 快取或 `L.gitRoot` 取根目錄；等待之後只在 `this.seen === req.n` 時才 `switchTo` 並 `open`，不檢查 `this.moves`；目錄是 `null` 時不查不切，直接開檔。編輯窗格不變。`aidea.diff` 不變（design D1）
-- [ ] 3.2 `open`：工作區沒有專案時不呼叫 `pushRecent`（design D3）
-- [ ] 3.3 `renderCrumbs` 改用 `crumbParts(this.root, tab.path)`（design D2）
+- [x] 3.1 `render` 處理 `aidea.open` 時（面板）：在進入等待之前，先用 `requestDir(req, this.root)` 取目錄，再把這個目錄傳給 `contextAfterRequest`（不是 `req.from`，舊格式沒有 `from` 的要求也涵蓋到）同步更新 `this.context`；經 `this.roots` 快取或 `L.gitRoot` 取根目錄；等待之後只在 `this.seen === req.n` 時才 `switchTo` 並 `open`，不檢查 `this.moves`；目錄是 `null` 時不查不切，直接開檔。編輯窗格不變。`aidea.diff` 不變（design D1）
+- [x] 3.2 `open`：工作區沒有專案時不呼叫 `pushRecent`（design D3）
+- [x] 3.3 `renderCrumbs` 改用 `crumbParts(this.root, tab.path)`（design D2）
 
 ## 4. 文件
 
