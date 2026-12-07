@@ -93,7 +93,7 @@ Esc 先關右鍵選單，再關指令列，最後關結果面板。
 要讓目前的 layout 有它，打開命令面板執行 `aidea: Add to This Layout`：
 
 - 按鈕加在分頁列區塊（id 是 `tabs`）的右邊，面板加在顯示目前分頁的區塊右邊，底部 git 面板加在顯示目前分頁的區塊所在 `column` 裡、包含該區塊的那個子節點的正下方，並登記終端機連結。
-- 寫入用命令列程式 `herdr-app`（要在 PATH 上）：Herdr 預設的 `main` 這類巢狀很深的 layout，不經過它寫不進去。找不到 `herdr-app` 而且 layout 太深時，通知會說這個 layout 太深、寫不進去而且找不到 `herdr-app`，請改照下面的手動步驟。任何失敗都會以 `Could not change "<layout>"` 的通知說明原因。
+- 寫入先直接交給 Herdr；只有 layout 巢狀太深（例如 Herdr 預設的 `main`，直接寫會超過 Herdr 對參數的深度上限）時才改用命令列程式 `herdr-app`（要在 PATH 上）。這時如果 `herdr-app` 無法執行，通知會說這個 layout 太深、無法直接寫入、`herdr-app` 無法執行與原因，請改照下面的手動步驟。任何失敗都會以 `Could not change "<layout>"` 的通知說明原因。
 - 目前是 Herdr 內建的 layout（`main`、`terminals`、`win98`）時，會先複製成 `<名稱>-aidea` 再加，因為內建的 layout 不能改結構。
 - 放底部 git 面板的那個 `column` 是 `resizable: false`（例如 `pixel-hq`、Herdr 預設的 `main`）時，命令把工作區那一列與 git 面板包進新的 `column`（`aidea-git-split`），面板的上緣才拖得動；以前版本放進去而拖不動的 layout，再執行一次就補救。
 - 找不到分頁列區塊時不加按鈕，用 cmd-alt-e 開關面板；往上找不到任何 `column` 時不加底部 git 面板，其餘照加；通知會說明缺了哪一項。找不到放右側面板的位置時什麼都不改，並用通知說明。

@@ -80,10 +80,12 @@ mods/aidea-setup/
 **流程（`setupview.js`）**
 
 - `run()` 回傳 `null`，失敗也不丟例外（參數太深除外，見下），指令在呼叫返回後才套用。所以每一步都是「送出，然後每 50ms 重讀，最多 1 秒」。實測 `layout.set` 約 50ms、`layout.clone` 約 100ms。
-- 寫入版面用 `exec("herdr-app", setCommand(tree), { timeout: 10000 })`，不用 `run("layout.set", …)`。原因：Herdr 對 mod 傳給它的參數有巢狀深度上限，超過 16 層時 `run()` 丟 `TypeError: a host argument may not nest more than 16 levels deep`。2026-12-07 實測 `main` 的版面檔 15 層，加了容器之後送出的參數是 18 層，所以在 `main` 與它的複製品上會丟錯；`pixel-hq` 加了容器是 15 層，`herdr-skillshare` 15 層，`terminals` 與 `win98` 各 10、11 層。把版面轉成 JSON 字串交給 `run()` 不丟錯但也沒有寫入。命令列把版面當字串收，同一棵樹結束碼 0、stdout `{"ok": true}`，50ms 內寫入。`depthOf()`（層數的算法：物件或陣列各算一層，基本型別 0）只用在測試與錯誤訊息，不用來決定走哪條路。
-- 結果由 `setFailure()` 判斷：結束碼 0 而且 stdout 是 `{"ok": true}` 才算成功；有 `error` 欄位、非 0 結束碼、stdout 不是 JSON、空的回應都回傳原因字串，顯示在失敗通知的內文。成功之後仍然要等 `landed()` 成立才通知成功。
-- `exec` 啟動不了（找不到 `herdr-app`）時退回 `run("layout.set", …)` 並接住例外；例外訊息含 `nest` 時，通知說明這個 layout 太深、寫不進去而且找不到 `herdr-app`，指向 `RECIPE.md`。`layout.clone` 的參數很淺，仍然用 `run()`。
-- `add()` 把整個流程包在 `try/catch`，任何沒預期到的例外都以 `Could not change "<layout>"` 的錯誤通知顯示，內文是例外訊息。以前沒有這層，所以 `main` 上的寫入失敗是無聲結束。
+- 寫入版面先用 `run("layout.set", { layout: tree })`（包在 `try/catch`），因為它在同一個時間點就把命令交給 Herdr，中間沒有空窗。`layout.set` 不能指定 layout 名稱，它改的是執行當下顯示的那一個，所以任何拉長「送出到生效」的做法都會讓使用者在中間切換 layout 時改到別的 layout。
+- Herdr 對 mod 傳給它的參數有巢狀深度上限，超過 16 層時 `run()` 丟 `TypeError: a host argument may not nest more than 16 levels deep`。2026-12-07 實測 `main` 的版面檔 15 層，加了容器之後送出的參數是 18 層，所以在 `main` 與它的複製品上會丟錯；`pixel-hq` 加了容器是 15 層，`herdr-skillshare` 15 層，`terminals` 與 `win98` 各 10、11 層。把版面轉成 JSON 字串交給 `run()` 不丟錯但也沒有寫入；`run()` 丟這個錯時沒有寫入任何東西，所以接著走第二條路不會寫兩次。
+- 只有 `run()` 丟的例外訊息含 `nest` 時，才改用 `exec("herdr-app", setCommand(tree), { timeout: 5000 })`：命令列把版面當字串收，同一棵樹結束碼 0、stdout `{"ok": true}`，50ms 內寫入。走這條路之前先確認 `shared("layout")` 仍是目標，不是就回報「layout 換了」而不寫入。命令列要另外啟動程式，送出到生效之間仍有空窗，只能檢查加短逾時，列為已知問題（KI-37）。`depthOf()`（物件或陣列各算一層，基本型別 0）只用在測試與錯誤訊息。
+- 命令列的結果由 `setFailure()` 判斷，只讀 stdout 最後一個非空白行（前面多印的警告不算）：`{"ok": true}` 才算成功；`error` 欄位、非 0 結束碼、最後一行不是 JSON、空的回應都回傳原因字串，顯示在失敗通知的內文。成功之後仍然要等 `landed()` 成立才通知成功。
+- `exec` 啟動不了或逾時時回報失敗（版面太深、`herdr-app` 無法執行，加上拒絕的訊息），不再退回 `run()`，因為它已經試過而且失敗。`run()` 丟出其他例外時回報失敗並帶上訊息。`layout.clone` 的參數很淺，仍然用 `run()`。
+- `add()` 把整個流程包在 `try/catch`，任何沒預期到的例外都以 `Could not change "<layout>"` 的錯誤通知顯示，內文是例外訊息；`<layout>` 是命令開始時的那一個（內建 layout 複製之後是複製品），不是出錯當下顯示的。以前沒有這層，所以 `main` 上的寫入失敗是無聲結束。
 - 每次重讀都先看 `shared("layout")` 還是不是目標。使用者在等待時切走就停止，不對切過去的 layout 做任何事。
 - 內建 layout 用名稱判斷（`SHIPPED`：`main`、`terminals`、`win98`），在寫入之前就分流去複製。原因：`layout()` 沒有可以分辨內建 layout 的欄位，而對內建 layout 試寫會讓 Herdr 跳出 `layout.set failed` 的錯誤通知。Herdr 之後新增內建 layout 的話要把名稱加進 `SHIPPED`；沒加的後果是使用者看到 Herdr 的錯誤通知加上我們的寫入失敗通知，不會弄壞東西。
 - 1×1 的 `popup` overlay 會活過 `layout.clone` 造成的 layout 切換（實測），所以複製之後可以接著寫入與通知。
