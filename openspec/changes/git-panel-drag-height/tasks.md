@@ -17,9 +17,9 @@
 
 ## 3a. 寫入改用命令列程式（實機在 `main` 上發現的問題，design D4a）
 
-- [ ] 3a.1 先寫測試：`setCommand`、`setFailure`、`depthOf`；五種 layout 的形狀加了容器之後都產生得出參數
-- [ ] 3a.2 實作 `setup.js` 的三個函式；`setupview.js` 改用 `exec("herdr-app", …)` 寫入、找不到程式時退回 `run()`、任何失敗都通知
-- [ ] 3a.3 `docs/spec.md`、`docs/internals.md`、`RECIPE.md`：寫明深度限制、寫入的方式與失敗時的通知
+- [x] 3a.1 先寫測試：`setCommand`、`setFailure`、`depthOf`；五種 layout 的形狀加了容器之後都產生得出參數
+- [x] 3a.2 實作 `setup.js` 的三個函式；`setupview.js` 改用 `exec("herdr-app", …)` 寫入、找不到程式時退回 `run()`、任何失敗都通知
+- [x] 3a.3 `docs/spec.md`、`docs/internals.md`、`RECIPE.md`：寫明深度限制、寫入的方式與失敗時的通知
 - [ ] 3a.4 重新安裝後在 `main` 上用命令從頭跑一次：出現 `main-aidea`、節點都在、有成功的通知
 
 ## 4. 安裝與實機確認（開始前停下來問 Kay）
