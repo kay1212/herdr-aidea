@@ -58,7 +58,10 @@ export class SetupView {
     if (written !== "ok") return this.report(written, target);
     const where = origin ? `"${target}" (a copy of "${origin}")` : `"${target}"`;
     const body = gaps(plan.missing);
-    return notify({ title: `aidea added to ${where}`, body, level: body ? "warning" : "success" });
+    const { gitSplit, ...rest } = plan.added;
+    const onlyRepaired = gitSplit && !Object.values(rest).some(Boolean);
+    const title = onlyRepaired ? `aidea git panel can now be resized in ${where}` : `aidea added to ${where}`;
+    return notify({ title, body, level: body ? "warning" : "success" });
   }
 
   report(outcome, target) {

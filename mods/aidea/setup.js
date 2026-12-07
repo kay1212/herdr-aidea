@@ -85,8 +85,34 @@ function putBeside(spot, added, wrapper, taken) {
   parent.children[at] = row;
 }
 
+// The git panel's top edge can only be dragged when the column holding it allows resizing, and Herdr gives
+// `resizable: false` columns no draggable edges at all. A fresh column around the work block and the panel has its own edges.
+function wrapWithGit(column, holder, git, taken) {
+  const at = column.children.indexOf(holder);
+  const box = { id: freshId("aidea-git-split", taken), type: "column" };
+  if (column.gap !== undefined) box.gap = column.gap;
+  for (const key of ["size", "min", "max"]) {
+    if (holder[key] === undefined) continue;
+    box[key] = holder[key];
+    delete holder[key];
+  }
+  box.children = [holder, git];
+  column.children[at] = box;
+}
+
+const draggable = (column) => !!column && column.type === "column" && column.resizable !== false;
+
+// Only the spot the command itself used to put the panel in counts; a panel the person moved is left alone.
+function misplacedGit(tree) {
+  const spot = belowWork(tree);
+  const git = locate(tree, (n) => n.id === "aidea-git-panel");
+  if (!spot || !git || git.parent !== spot.column || spot.column.resizable !== false) return null;
+  const at = spot.column.children.indexOf(git.node);
+  return at > 0 && spot.column.children[at - 1] === spot.holder ? { ...spot, git: git.node } : null;
+}
+
 export function planSetup(input) {
-  const none = { button: false, panel: false, git: false, links: false };
+  const none = { button: false, panel: false, git: false, gitSplit: false, links: false };
   if (!isNode(input)) return { tree: input, added: none, missing: { button: false, panel: true, git: true }, changed: false, complete: false };
   const tree = JSON.parse(JSON.stringify(input));
   const hasButton = has(tree, "aidea-toggle"), hasPanel = has(tree, "aidea-panel"), hasGit = has(tree, "aidea-git-panel"), hasLinks = linked(tree);
@@ -95,20 +121,33 @@ export function planSetup(input) {
   // Wrapping the work block in a row for the right panel adds no column, so this can be decided before anything moves.
   const missing = { button: !hasButton && !placeable(tabs), panel: !hasPanel && !placeable(work), git: !hasGit && !belowWork(tree) };
   // Without a panel the button and the link registration would lead nowhere.
-  const added = missing.panel ? none : { button: !hasButton && !missing.button, panel: !hasPanel, git: !hasGit && !missing.git, links: !hasLinks };
+  const added = missing.panel ? none : { button: !hasButton && !missing.button, panel: !hasPanel, git: !hasGit && !missing.git, gitSplit: false, links: !hasLinks };
   const taken = allIds(tree);
   if (added.button) putBeside(tabs, button(), { id: "aidea-tabs-row", fixed: true }, taken);
   if (added.panel) putBeside(work, panel(), { id: "aidea-work" }, taken);
+  // Located only now: the right panel may have wrapped the work block in a new row since the plan began.
   if (added.git) {
     const { column, holder } = belowWork(tree);
-    column.children.splice(column.children.indexOf(holder) + 1, 0, gitPanel());
+    if (column.resizable === false) {
+      wrapWithGit(column, holder, gitPanel(), taken);
+      added.gitSplit = true;
+    } else {
+      column.children.splice(column.children.indexOf(holder) + 1, 0, gitPanel());
+    }
+  } else if (hasGit && !missing.panel) {
+    const stuck = misplacedGit(tree);
+    if (stuck) {
+      stuck.column.children.splice(stuck.column.children.indexOf(stuck.git), 1);
+      wrapWithGit(stuck.column, stuck.holder, stuck.git, taken);
+      added.gitSplit = true;
+    }
   }
   if (added.links) tree.link_handlers = [...(Array.isArray(tree.link_handlers) ? tree.link_handlers : []), "aidea"];
   return {
     tree,
     added,
     missing,
-    changed: added.button || added.panel || added.git || added.links,
+    changed: added.button || added.panel || added.git || added.gitSplit || added.links,
     complete: has(tree, "aidea-toggle") && has(tree, "aidea-panel") && has(tree, "aidea-git-panel") && linked(tree),
   };
 }
@@ -116,7 +155,8 @@ export function planSetup(input) {
 // Re-planning cannot confirm a write: "nothing to add" is also what a layout with no place for the panel returns.
 export function landed(tree, added) {
   if (!isNode(tree)) return false;
-  return (!added.button || has(tree, "aidea-toggle")) && (!added.panel || has(tree, "aidea-panel")) && (!added.git || has(tree, "aidea-git-panel")) && (!added.links || linked(tree));
+  return (!added.button || has(tree, "aidea-toggle")) && (!added.panel || has(tree, "aidea-panel")) && (!added.git || has(tree, "aidea-git-panel"))
+    && (!added.gitSplit || draggable(locate(tree, (n) => n.id === "aidea-git-panel")?.parent)) && (!added.links || linked(tree));
 }
 
 export function pickCloneName(name, existing) {
