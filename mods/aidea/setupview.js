@@ -1,8 +1,10 @@
 import { div } from "gpui-kit";
-import { run, layout, layouts, shared, notify, closeOverlay, checking } from "herdr";
-import { SHIPPED, planSetup, landed, pickCloneName } from "./setup.js";
+import { exec, run, layout, layouts, shared, notify, closeOverlay, checking } from "herdr";
+import { SHIPPED, planSetup, landed, pickCloneName, setCommand, setFailure, depthOf } from "./setup.js";
 
-const WAIT_MS = 1000, STEP_MS = 50;
+const WAIT_MS = 1000, STEP_MS = 50, WRITE_TIMEOUT_MS = 10000;
+
+const sentence = (text) => `${String(text).trim().replace(/[.\s]+$/, "")}. `;
 
 const gaps = (missing) => [
   missing.button ? "No place for the button: use ⌥⌘E." : "",
@@ -33,6 +35,40 @@ export class SetupView {
   }
 
   async add(cx) {
+    try {
+      await this.addTo(cx);
+    } catch (e) {
+      let target = "this layout";
+      try { target = `"${shared("layout")}"`; } catch {}
+      notify({ title: `Could not change ${target}`, body: `${sentence(e?.message ?? e)}See RECIPE.md to add aidea by hand.`, level: "error" });
+    }
+  }
+
+  // The CLI takes the layout as a string, which sidesteps the host's nesting limit on command arguments.
+  async write(tree) {
+    let result;
+    try {
+      result = await exec("herdr-app", setCommand(tree), { timeout: WRITE_TIMEOUT_MS });
+    } catch {
+      return this.writeInProcess(tree);
+    }
+    return setFailure(result);
+  }
+
+  writeInProcess(tree) {
+    try {
+      run("layout.set", { layout: tree });
+      return null;
+    } catch (e) {
+      const message = String(e?.message ?? e);
+      if (/nest/i.test(message)) {
+        return `This layout is nested too deeply (${depthOf({ layout: tree })} levels) to write without herdr-app, and herdr-app was not found`;
+      }
+      return message;
+    }
+  }
+
+  async addTo(cx) {
     let target = shared("layout"), origin = null;
     let plan = planSetup(layout());
     // Checked before `changed`: a layout with no place for the panel also plans no change.
@@ -52,7 +88,8 @@ export class SetupView {
       target = copy;
       plan = planSetup(layout());
     }
-    run("layout.set", { layout: plan.tree });
+    const refused = await this.write(plan.tree);
+    if (refused) return this.report("failed", target, refused);
     // The person may switch layouts while this waits; the name check keeps a different layout from passing for this one.
     const written = await this.settle(cx, () => (shared("layout") !== target ? "moved" : landed(layout(), plan.added) ? "ok" : null));
     if (written !== "ok") return this.report(written, target);
@@ -64,11 +101,11 @@ export class SetupView {
     return notify({ title, body, level: body ? "warning" : "success" });
   }
 
-  report(outcome, target) {
+  report(outcome, target, reason) {
     if (outcome === "moved") {
       return notify({ title: `The layout changed while aidea was being added to "${target}"`, body: "Run the command again there.", level: "warning" });
     }
-    return notify({ title: `Could not change "${target}"`, body: "See RECIPE.md to add aidea by hand.", level: "error" });
+    return notify({ title: `Could not change "${target}"`, body: `${reason ? sentence(reason) : ""}See RECIPE.md to add aidea by hand.`, level: "error" });
   }
 
   render() {

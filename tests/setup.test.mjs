@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SHIPPED, planSetup, landed, pickCloneName } from "../mods/aidea/setup.js";
+import { SHIPPED, planSetup, landed, pickCloneName, setCommand, setFailure, depthOf } from "../mods/aidea/setup.js";
 
 const tabs = (extra = {}) => ({ id: "tabs", type: "block", content: { mod: "any-tabs" }, ...extra });
 const main = (extra = {}) => ({ id: "main", type: "block", content: { tab: "active" }, ...extra });
@@ -548,4 +548,72 @@ test("landed：gitSplit 為真時面板的上一層必須可以拖", () => {
   assert.equal(landed(null, added), false);
   assert.equal(landed({ id: "root", type: "row", children: [] }, added), false);
   assert.equal(landed(before, { ...added, gitSplit: false }), true);
+});
+
+const deepShape = () => {
+  let inner = mainShape();
+  for (let i = 0; i < 6; i++) inner = { id: `nest-${i}`, type: "row", children: [inner] };
+  return inner;
+};
+
+test("depthOf：基本型別 0、空物件 1、每多一層物件或陣列加 1", () => {
+  assert.equal(depthOf("x"), 0);
+  assert.equal(depthOf(null), 0);
+  assert.equal(depthOf({}), 1);
+  assert.equal(depthOf([]), 1);
+  assert.equal(depthOf({ a: [] }), 2);
+  assert.equal(depthOf({ a: 1, b: { c: [{ d: 1 }] } }), 4);
+});
+
+test("setCommand：參數是 do、layout.set 與包著 layout 的 JSON", () => {
+  const tree = { id: "root", type: "row", children: [] };
+  const args = setCommand(tree);
+  assert.equal(args.length, 3);
+  assert.deepEqual(args.slice(0, 2), ["do", "layout.set"]);
+  assert.deepEqual(JSON.parse(args[2]), { layout: tree });
+});
+
+test("setCommand：五種 layout 的形狀與很深的樹都產生得出能還原成規劃結果的參數", () => {
+  const shapes = { rows: rows(), columns: columns(), draggableWork: draggableWork(), main: mainShape(), pixelHq: hqShape(), deep: deepShape() };
+  for (const [name, input] of Object.entries(shapes)) {
+    const { tree } = planSetup(input);
+    const args = setCommand(tree);
+    assert.equal(args.length, 3, name);
+    assert.ok(args.every((a) => typeof a === "string"), name);
+    assert.deepEqual(JSON.parse(args[2]), { layout: tree }, name);
+  }
+});
+
+test("很深的樹：加了容器之後比 Herdr 對參數的上限 16 層還深，仍然產生得出參數", () => {
+  const { tree } = planSetup(deepShape());
+  assert.ok(depthOf({ layout: tree }) >= 18);
+  assert.deepEqual(JSON.parse(setCommand(tree)[2]), { layout: tree });
+});
+
+test("setFailure：結束碼 0 且 stdout 是 ok 才算成功", () => {
+  assert.equal(setFailure({ code: 0, stdout: '{"ok": true}', stderr: "" }), null);
+  assert.equal(setFailure({ code: 0, stdout: '{"ok":true}\n', stderr: "" }), null);
+});
+
+test("setFailure：非 0 結束碼回報原因，優先用 stdout 的 error，其次 stderr", () => {
+  assert.match(setFailure({ code: 1, stdout: "", stderr: "boom" }), /boom/);
+  assert.match(setFailure({ code: 2, stdout: '{"error": "nope"}', stderr: "" }), /nope/);
+  assert.match(setFailure({ code: 3, stdout: "", stderr: "" }), /3/);
+});
+
+test("setFailure：結束碼 0 但 stdout 有 error 欄位", () => {
+  const reason = setFailure({ code: 0, stdout: '{"error": "Only supported click/look fields can change"}', stderr: "" });
+  assert.match(reason, /Only supported click\/look fields can change/);
+});
+
+test("setFailure：stdout 不是 JSON、空的 stdout 配 stderr、全空", () => {
+  assert.match(setFailure({ code: 0, stdout: "garbage", stderr: "" }), /garbage/);
+  assert.match(setFailure({ code: 0, stdout: "", stderr: "warn text" }), /warn text/);
+  assert.equal(typeof setFailure({ code: 0, stdout: "", stderr: "" }), "string");
+  assert.equal(typeof setFailure(null), "string");
+});
+
+test("setFailure：JSON 但不是 ok 也不是 error 時不算成功", () => {
+  assert.equal(typeof setFailure({ code: 0, stdout: '{"ok": false}', stderr: "" }), "string");
+  assert.equal(typeof setFailure({ code: 0, stdout: "[]", stderr: "" }), "string");
 });

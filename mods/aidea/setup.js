@@ -162,3 +162,32 @@ export function landed(tree, added) {
 export function pickCloneName(name, existing) {
   return freshId(`${name}-aidea`, new Set(existing ?? []));
 }
+
+export function depthOf(value) {
+  if (value === null || typeof value !== "object") return 0;
+  let deepest = 0;
+  for (const child of Object.values(value)) deepest = Math.max(deepest, depthOf(child));
+  return deepest + 1;
+}
+
+// Herdr refuses a mod command argument nested more than 16 levels; the CLI takes the same layout as a string.
+export function setCommand(tree) {
+  return ["do", "layout.set", JSON.stringify({ layout: tree })];
+}
+
+export function setFailure(result) {
+  if (!result || typeof result !== "object") return "no result from herdr-app";
+  const stdout = typeof result.stdout === "string" ? result.stdout.trim() : "";
+  const stderr = typeof result.stderr === "string" ? result.stderr.trim() : "";
+  let parsed;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch {
+    parsed = undefined;
+  }
+  if (parsed && typeof parsed === "object" && typeof parsed.error === "string") return parsed.error;
+  if (result.code !== 0) return stderr || stdout || `herdr-app exited with code ${result.code}`;
+  if (parsed && typeof parsed === "object" && parsed.ok === true) return null;
+  if (parsed !== undefined) return `unexpected reply from herdr-app: ${stdout}`;
+  return stdout || stderr || "no reply from herdr-app";
+}
