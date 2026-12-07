@@ -80,7 +80,7 @@ mods/aidea-setup/
 **流程（`setupview.js`）**
 
 - `run()` 回傳 `null`，失敗也不丟例外（參數太深除外，見下），指令在呼叫返回後才套用。所以每一步都是「送出，然後每 50ms 重讀，最多 1 秒」。實測 `layout.set` 約 50ms、`layout.clone` 約 100ms。
-- 寫入版面先用 `run("layout.set", { layout: tree })`（包在 `try/catch`），因為它在同一個時間點就把命令交給 Herdr，中間沒有空窗。`layout.set` 不能指定 layout 名稱，它改的是執行當下顯示的那一個，所以任何拉長「送出到生效」的做法都會讓使用者在中間切換 layout 時改到別的 layout。
+- 寫入版面先用 `run("layout.set", { layout: tree })`（包在 `try/catch`），因為它在同一個時間點就把命令交給 Herdr，跟這個做法出現之前一樣，不會多出新的空窗（命令在 `run()` 回傳之後很短的時間內生效）。`layout.set` 不能指定 layout 名稱，它改的是執行當下顯示的那一個，所以任何拉長「送出到生效」的做法都會讓使用者在中間切換 layout 時改到別的 layout。
 - Herdr 對 mod 傳給它的參數有巢狀深度上限，超過 16 層時 `run()` 丟 `TypeError: a host argument may not nest more than 16 levels deep`。2026-12-07 實測 `main` 的版面檔 15 層，加了容器之後送出的參數是 18 層，所以在 `main` 與它的複製品上會丟錯；`pixel-hq` 加了容器是 15 層，`herdr-skillshare` 15 層，`terminals` 與 `win98` 各 10、11 層。把版面轉成 JSON 字串交給 `run()` 不丟錯但也沒有寫入；`run()` 丟這個錯時沒有寫入任何東西，所以接著走第二條路不會寫兩次。
 - 只有 `run()` 丟的例外訊息含 `nest` 時，才改用 `exec("herdr-app", setCommand(tree), { timeout: 5000 })`：命令列把版面當字串收，同一棵樹結束碼 0、stdout `{"ok": true}`，50ms 內寫入。走這條路之前先確認 `shared("layout")` 仍是目標，不是就回報「layout 換了」而不寫入。命令列要另外啟動程式，送出到生效之間仍有空窗，只能檢查加短逾時，列為已知問題（KI-37）。`depthOf()`（物件或陣列各算一層，基本型別 0）只用在測試與錯誤訊息。
 - 命令列的結果由 `setFailure()` 判斷，讀 stdout 裡最後一段能解析的 JSON（從最後一個以 `{` 開頭的行讀到結尾；`herdr-app` 實際印出的是排版過、跨多行的 JSON，前面也可能多印警告）：`{"ok": true}` 才算成功；`error` 欄位、非 0 結束碼、找不到 JSON、空的回應都回傳原因字串，顯示在失敗通知的內文。成功之後仍然要等 `landed()` 成立才通知成功。
