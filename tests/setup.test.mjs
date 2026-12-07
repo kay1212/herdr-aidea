@@ -196,7 +196,8 @@ test("link_handlers：已有別的項目時加在最後，已有 aidea 時不動
 });
 
 test("輸入的樹不被改動", () => {
-  for (const make of [rows, columns]) {
+  const gitPanelInPlace = () => installed({ git: { id: "aidea-git-panel", type: "column", hidden: true, size: { px: 320 }, children: [{ id: "aidea-git", type: "block" }] } });
+  for (const make of [rows, columns, mainShape, gitPanelInPlace]) {
     const tree = make();
     const before = JSON.stringify(tree);
     planSetup(tree);
@@ -232,7 +233,7 @@ test("landed：added 裡為真的每一項都要在樹裡", () => {
   }
 });
 
-const kay = () => ({
+const draggableWork = () => ({
   id: "root", type: "row", children: [
     { id: "sidebar", type: "column" },
     {
@@ -245,8 +246,8 @@ const kay = () => ({
   ],
 });
 
-test("Kay 的 layout：底部面板插在 work-body 與 status 之間，不新增包裝", () => {
-  const plan = planSetup(kay());
+test("工作欄可以拖曳的 layout（沒有 resizable: false）：底部面板插在 work-body 與 status 之間，不新增包裝", () => {
+  const plan = planSetup(draggableWork());
   assert.deepEqual(ids(find(plan.tree, "work")), ["tabs-row", "work-body", "aidea-git-panel", "status"]);
   assert.deepEqual(ids(find(plan.tree, "work-body")), ["main", "aidea-panel"]);
   assert.deepEqual(plan.added, { button: true, panel: true, git: true, gitSplit: false, links: true });
@@ -286,7 +287,7 @@ test("沒有任何 column：其他照加，git 記成 missing", () => {
 });
 
 test("只缺底部面板：只加它，其他節點維持原樣", () => {
-  const tree = planSetup(kay()).tree;
+  const tree = planSetup(draggableWork()).tree;
   const work = find(tree, "work");
   work.children = work.children.filter((c) => c.id !== "aidea-git-panel");
   const plan = planSetup(tree);
@@ -302,7 +303,7 @@ test("已有底部面板但沒有 column 可放：不算 missing.git", () => {
 });
 
 test("已經有按鈕、面板與連結、沒有底部面板：只加底部面板", () => {
-  const tree = planSetup(kay()).tree;
+  const tree = planSetup(draggableWork()).tree;
   const work = find(tree, "work");
   work.children = work.children.filter((c) => c.id !== "aidea-git-panel");
   const before = JSON.stringify(find(tree, "work-body"));
@@ -312,8 +313,8 @@ test("已經有按鈕、面板與連結、沒有底部面板：只加底部面�
 
 test("landed：底部面板在樹裡才算", () => {
   const added = { button: false, panel: false, git: true, gitSplit: false, links: false };
-  assert.equal(landed(planSetup(kay()).tree, added), true);
-  assert.equal(landed(kay(), added), false);
+  assert.equal(landed(planSetup(draggableWork()).tree, added), true);
+  assert.equal(landed(draggableWork(), added), false);
 });
 
 test("pickCloneName：沒重名、重名一次、重名多次", () => {
@@ -377,12 +378,12 @@ test("持有者的 size、min、max 搬到容器，持有者上不再有", () =>
   assert.deepEqual([body.size, body.min, body.max], [undefined, undefined, undefined]);
 });
 
-test("外層可拖（terminals、win98 的形狀）：不包容器", () => {
-  const plan = planSetup(kay());
+test("外層可拖（工作欄沒有 resizable: false）：不包容器", () => {
+  const plan = planSetup(draggableWork());
   assert.equal(find(plan.tree, SPLIT), null);
   assert.deepEqual(ids(find(plan.tree, "work")), ["tabs-row", "work-body", "aidea-git-panel", "status"]);
   assert.equal(plan.added.gitSplit, false);
-  const explicit = kay();
+  const explicit = draggableWork();
   find(explicit, "work").resizable = true;
   assert.equal(planSetup(explicit).added.gitSplit, false);
 });
@@ -440,6 +441,18 @@ test("補救：只多容器，git 面板的 size 與 hidden 保留，added 只�
   assert.equal(plan.complete, true);
   assert.deepEqual(find(plan.tree, "aidea-git-panel"), git);
   assert.deepEqual(ids(find(plan.tree, "work")), ["tabs-row", SPLIT, "work-bottom"]);
+  assert.deepEqual(ids(find(plan.tree, SPLIT)), ["work-body", "aidea-git-panel"]);
+});
+
+test("補救時仍然缺按鈕：容器照補，按鈕記成 missing", () => {
+  const git = { id: "aidea-git-panel", type: "column", hidden: true, size: { px: 320 }, min: 160, max: 900, children: [{ id: "aidea-git", type: "block", content: { mod: "aidea", props: { role: "git" } } }] };
+  const tree = installed({ git });
+  const work = find(tree, "work");
+  work.children[0] = { id: "heading", type: "block", size: { px: 46 } };
+  const plan = planSetup(tree);
+  assert.deepEqual(plan.added, { button: false, panel: false, git: false, gitSplit: true, links: false });
+  assert.equal(plan.missing.button, true);
+  assert.equal(plan.changed, true);
   assert.deepEqual(ids(find(plan.tree, SPLIT)), ["work-body", "aidea-git-panel"]);
 });
 
