@@ -625,3 +625,10 @@ test("setFailure：只看 stdout 最後一個非空白行，前面的警告不�
   assert.equal(typeof onlyWarning, "string");
   assert.match(onlyWarning, /warning: stale cache/);
 });
+
+test("setFailure：herdr-app 實際印出的是排版過、跨多行的 JSON", () => {
+  assert.equal(setFailure({ code: 0, stdout: '{\n  "ok": true\n}\n', stderr: "" }), null);
+  assert.equal(setFailure({ code: 0, stdout: 'warning: something\n{\n  "ok": true\n}\n', stderr: "" }), null);
+  assert.match(setFailure({ code: 1, stdout: '{\n  "error": "nope"\n}\n', stderr: "" }), /nope/);
+  assert.match(setFailure({ code: 0, stdout: 'warning: something\n{\n  "error": "nope"\n}\n', stderr: "" }), /nope/);
+});

@@ -83,7 +83,7 @@ mods/aidea-setup/
 - 寫入版面先用 `run("layout.set", { layout: tree })`（包在 `try/catch`），因為它在同一個時間點就把命令交給 Herdr，中間沒有空窗。`layout.set` 不能指定 layout 名稱，它改的是執行當下顯示的那一個，所以任何拉長「送出到生效」的做法都會讓使用者在中間切換 layout 時改到別的 layout。
 - Herdr 對 mod 傳給它的參數有巢狀深度上限，超過 16 層時 `run()` 丟 `TypeError: a host argument may not nest more than 16 levels deep`。2026-12-07 實測 `main` 的版面檔 15 層，加了容器之後送出的參數是 18 層，所以在 `main` 與它的複製品上會丟錯；`pixel-hq` 加了容器是 15 層，`herdr-skillshare` 15 層，`terminals` 與 `win98` 各 10、11 層。把版面轉成 JSON 字串交給 `run()` 不丟錯但也沒有寫入；`run()` 丟這個錯時沒有寫入任何東西，所以接著走第二條路不會寫兩次。
 - 只有 `run()` 丟的例外訊息含 `nest` 時，才改用 `exec("herdr-app", setCommand(tree), { timeout: 5000 })`：命令列把版面當字串收，同一棵樹結束碼 0、stdout `{"ok": true}`，50ms 內寫入。走這條路之前先確認 `shared("layout")` 仍是目標，不是就回報「layout 換了」而不寫入。命令列要另外啟動程式，送出到生效之間仍有空窗，只能檢查加短逾時，列為已知問題（KI-37）。`depthOf()`（物件或陣列各算一層，基本型別 0）只用在測試與錯誤訊息。
-- 命令列的結果由 `setFailure()` 判斷，只讀 stdout 最後一個非空白行（前面多印的警告不算）：`{"ok": true}` 才算成功；`error` 欄位、非 0 結束碼、最後一行不是 JSON、空的回應都回傳原因字串，顯示在失敗通知的內文。成功之後仍然要等 `landed()` 成立才通知成功。
+- 命令列的結果由 `setFailure()` 判斷，讀 stdout 裡最後一段能解析的 JSON（從最後一個以 `{` 開頭的行讀到結尾；`herdr-app` 實際印出的是排版過、跨多行的 JSON，前面也可能多印警告）：`{"ok": true}` 才算成功；`error` 欄位、非 0 結束碼、找不到 JSON、空的回應都回傳原因字串，顯示在失敗通知的內文。成功之後仍然要等 `landed()` 成立才通知成功。
 - `exec` 啟動不了或逾時時回報失敗（版面太深、`herdr-app` 無法執行，加上拒絕的訊息），不再退回 `run()`，因為它已經試過而且失敗。`run()` 丟出其他例外時回報失敗並帶上訊息。`layout.clone` 的參數很淺，仍然用 `run()`。
 - `add()` 把整個流程包在 `try/catch`，任何沒預期到的例外都以 `Could not change "<layout>"` 的錯誤通知顯示，內文是例外訊息；`<layout>` 是命令開始時的那一個（內建 layout 複製之後是複製品），不是出錯當下顯示的。以前沒有這層，所以 `main` 上的寫入失敗是無聲結束。
 - 每次重讀都先看 `shared("layout")` 還是不是目標。使用者在等待時切走就停止，不對切過去的 layout 做任何事。

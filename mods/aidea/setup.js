@@ -175,17 +175,24 @@ export function setCommand(tree) {
   return ["do", "layout.set", JSON.stringify({ layout: tree })];
 }
 
+// herdr-app prints its reply pretty-printed over several lines, and a warning may come before it:
+// the reply is the last block that parses, read from the last line opening an object.
+function lastJson(stdout) {
+  const lines = stdout.split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!lines[i].trimStart().startsWith("{")) continue;
+    try {
+      return JSON.parse(lines.slice(i).join("\n"));
+    } catch {}
+  }
+  return undefined;
+}
+
 export function setFailure(result) {
   if (!result || typeof result !== "object") return "no result from herdr-app";
   const stdout = typeof result.stdout === "string" ? result.stdout.trim() : "";
   const stderr = typeof result.stderr === "string" ? result.stderr.trim() : "";
-  const lastLine = stdout.split("\n").map((line) => line.trim()).filter(Boolean).pop() ?? "";
-  let parsed;
-  try {
-    parsed = JSON.parse(lastLine);
-  } catch {
-    parsed = undefined;
-  }
+  const parsed = lastJson(stdout);
   if (parsed && typeof parsed === "object" && typeof parsed.error === "string") return parsed.error;
   if (result.code !== 0) return stderr || stdout || `herdr-app exited with code ${result.code}`;
   if (parsed && typeof parsed === "object" && parsed.ok === true) return null;

@@ -129,7 +129,7 @@
 - `layout.clone` 的參數很淺，維持用 `run()`。
 - 寫入之後的確認不變：仍然等 `landed()` 成立才通知成功。
 - `add()` 的任何失敗都要通知，不能無聲結束：命令列回傳非 0 或錯誤訊息、`run()` 丟例外、以及其他沒預期到的例外，都顯示錯誤通知，內文帶上原因。通知標題裡的 layout 名稱用命令開始時記下的那一個，不用出錯當下顯示的。
-- 組參數與判斷結果的部分寫成 `setup.js` 的純函式（`setCommand(tree)`、`setFailure(result)`、`depthOf(value)`），可以測試。`setFailure` 讀命令列輸出的最後一個非空白行，前面多印了警告也不會把成功判成失敗；認不得的輸出一律當成失敗。`tests/setup.test.mjs` 另外加一個跟 `main` 一樣深的版面形狀，確認產生得出合法的參數。
+- 組參數與判斷結果的部分寫成 `setup.js` 的純函式（`setCommand(tree)`、`setFailure(result)`、`depthOf(value)`），可以測試。`setFailure` 讀命令列輸出裡最後一段能解析的 JSON（從最後一個以 `{` 開頭的行讀到結尾）。`herdr-app` 實際印出的是排版過、跨多行的 JSON（實機在 `main` 上發現：只讀最後一行會讀到 `}`，把成功判成失敗），前面多印了警告也不受影響；認不得的輸出一律當成失敗。`tests/setup.test.mjs` 另外加一個跟 `main` 一樣深的版面形狀，確認產生得出合法的參數。
 
 替代方案：
 
