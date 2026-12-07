@@ -6,10 +6,10 @@
 
 ## 2. 按鈕與改名（`mods/aidea/toggle.js`、`main.js`、`gitview.js`、`setupview.js`、`mod.json`、圖檔）
 
-- [ ] 2.1 `toggle.js` 依 `role` 取設定，`aidea` 用 `aidea.svg`，新增 `git-toggle`；`main.js` 把 `git-toggle` 交給 `ToggleView`（design D1、D2）
-- [ ] 2.2 `git add` `mods/aidea/aidea.svg`、`mods/aidea/agita.svg`，`git rm` `mods/aidea/open-aidea.svg`（design D1）
-- [ ] 2.3 面板標題改 `agita`；命令面板項目改 `agita: Toggle Git Panel`、`words` 加 `agita`；`setupview.js` 的 `gaps` 與補救標題改成 D5 的文字（design D5、D6）
-- [ ] 2.4 把 `mods/aidea` 複製到暫存資料夾，對副本跑 `herdr-app check`，沒有錯誤
+- [x] 2.1 `toggle.js` 依 `role` 取設定，`aidea` 用 `aidea.svg`，新增 `git-toggle`；`main.js` 把 `git-toggle` 交給 `ToggleView`（design D1、D2）
+- [x] 2.2 `git add` `mods/aidea/aidea.svg`、`mods/aidea/agita.svg`，`git rm` `mods/aidea/open-aidea.svg`（design D1）
+- [x] 2.3 面板標題改 `agita`；命令面板項目改 `agita: Toggle Git Panel`、`words` 加 `agita`；`setupview.js` 的 `gaps` 與補救標題改成 D5 的文字（design D5、D6）
+- [x] 2.4 把 `mods/aidea` 複製到暫存資料夾，對副本跑 `herdr-app check`，沒有錯誤
 
 ## 3. 文件
 
