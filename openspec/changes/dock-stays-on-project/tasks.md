@@ -23,6 +23,6 @@
 
 ## 5. 安裝與確認
 
-- [ ] 5.1 `node --test` 全部通過；對暫存副本跑 `herdr-app check`；`scripts/install.sh --dry-run`；問過 Kay 後安裝；`herdr-app status` 無錯誤
+- [x] 5.1 `node --test` 全部通過；對暫存副本跑 `herdr-app check`；`scripts/install.sh --dry-run`；問過 Kay 後安裝；`herdr-app status` 無錯誤
 - [ ] 5.2 交給 Kay 確認：在專案終端機點 `/tmp` 的檔案連結，檔案開成分頁、樹不變、麵包屑從 `/` 開始；面板隱藏時在另一個專案的終端機點連結，面板顯示那個專案；從 ⌘E 再開 `/tmp` 的檔案，預覽區顯示檔案內容而不是 `No text preview`；點沒有焦點的另一個終端機裡的連結，開檔之後面板不會在一秒內被拉回原本的專案；pixel-hq 的複製品上也確認一次（切 layout 前先問 Kay，測完切回並刪除複製品）
 - [ ] 5.3 把 `docs/spec.md` 裡確認過的條目改成已驗證
