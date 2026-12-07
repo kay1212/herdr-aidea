@@ -1,8 +1,8 @@
 ## 1. 放置規則（`mods/aidea/setup.js`、`tests/setup.test.mjs`）
 
-- [ ] 1.1 先寫測試：`pixel-hq`、`main`、`terminals` 的形狀加入後是 `tabs`、`aidea-toggle`、`agita-toggle` 依序在同一個不可拖的 `row`；`win98` 不加 agita 按鈕而 `missing.gitButton` 為真；`herdr-skillshare` 的形狀只補 `agita-toggle`，插在 `aidea-toggle` 與 `skillshare-toggle` 之間（design D3、D4）
-- [ ] 1.2 先寫測試：沒有 git 面板而且放不進去時不加 agita 按鈕、`missing.gitButton` 為假；有 `aidea-toggle` 但它的上一層是 `column` 時包 `row`；只缺 agita 按鈕；補容器與補 agita 按鈕同時發生；重複執行沒有變動；`complete`、`changed`、`landed` 算進 agita 按鈕；新節點內容與 D3 相同（design D4）
-- [ ] 1.3 實作 `setup.js`，測試全過
+- [x] 1.1 先寫測試：`pixel-hq`、`main`、`terminals` 的形狀加入後是 `tabs`、`aidea-toggle`、`agita-toggle` 依序在同一個不可拖的 `row`；`win98` 不加 agita 按鈕而 `missing.gitButton` 為真；`herdr-skillshare` 的形狀只補 `agita-toggle`，插在 `aidea-toggle` 與 `skillshare-toggle` 之間（design D3、D4）
+- [x] 1.2 先寫測試：沒有 git 面板而且放不進去時不加 agita 按鈕、`missing.gitButton` 為假；有 `aidea-toggle` 但它的上一層是 `column` 時包 `row`；只缺 agita 按鈕；補容器與補 agita 按鈕同時發生；重複執行沒有變動；`complete`、`changed`、`landed` 算進 agita 按鈕；新節點內容與 D3 相同（design D4）
+- [x] 1.3 實作 `setup.js`，測試全過
 
 ## 2. 按鈕與改名（`mods/aidea/toggle.js`、`main.js`、`gitview.js`、`setupview.js`、`mod.json`、圖檔）
 
