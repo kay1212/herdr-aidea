@@ -727,3 +727,17 @@ test("landed：gitButton 為真時樹裡要有 agita-toggle", () => {
   row.children = row.children.filter((c) => c.id !== "agita-toggle");
   assert.equal(landed(tree, added), false);
 });
+
+test("agita 按鈕：已有 git 面板、右側面板放不進去、tabs 在 stack 裡：missing 與 added 都是 false", () => {
+  const tree = {
+    id: "root", type: "column", children: [
+      { id: "bar", type: "stack", active: "tabs", children: [tabs()] },
+      { id: "aidea-git-panel", type: "column", hidden: true },
+    ],
+  };
+  const plan = planSetup(tree);
+  assert.equal(plan.missing.panel, true);
+  assert.equal(plan.missing.gitButton, false);
+  assert.equal(plan.added.gitButton, false);
+  assert.equal(plan.changed, false);
+});

@@ -125,7 +125,7 @@ export function planSetup(input) {
   // The git panel may be placed later in this same run, so a missing one only blocks its button when it cannot be placed either.
   const wantsGitButton = !hasGitButton && (hasGit || (!missing.panel && !missing.git));
   const roomForGitButton = hasButton ? placeable(locate(tree, (n) => n.id === "aidea-toggle")) : placeable(tabs);
-  missing.gitButton = wantsGitButton && !roomForGitButton;
+  missing.gitButton = !missing.panel && wantsGitButton && !roomForGitButton;
   const added = missing.panel ? none : { button: !hasButton && !missing.button, gitButton: wantsGitButton && roomForGitButton, panel: !hasPanel, git: !hasGit && !missing.git, gitSplit: false, links: !hasLinks };
   const taken = allIds(tree);
   if (added.button) putBeside(tabs, button(), { id: "aidea-tabs-row", fixed: true }, taken);
