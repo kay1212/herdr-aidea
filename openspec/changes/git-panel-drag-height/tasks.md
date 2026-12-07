@@ -1,12 +1,12 @@
 ## 1. 放置規則（`mods/aidea/setup.js`、`tests/setup.test.mjs`）
 
-- [ ] 1.1 先寫測試：外層不可拖時包容器（`main`、`pixel-hq` 的形狀；持有者的尺寸搬到容器；外層與其他子節點不變）；外層可拖時不包（`terminals`、`win98` 的形狀）；先包 `row` 再放 git 面板而且外層不可拖（design D1、D6）
-- [ ] 1.2 先寫測試：補救（`herdr-skillshare` 現在的形狀；外層有 `gap`；持有者有尺寸）、補救與右側面板同時發生、四種不補救的情況（含面板在更外層的反例、右側面板沒有地方放）、容器 id 被占用、重複執行沒有變動、`landed` 與 `added.gitSplit`（design D2、D3）
-- [ ] 1.3 實作 `setup.js`，測試全過
+- [x] 1.1 先寫測試：外層不可拖時包容器（`main`、`pixel-hq` 的形狀；持有者的尺寸搬到容器；外層與其他子節點不變）；外層可拖時不包（`terminals`、`win98` 的形狀）；先包 `row` 再放 git 面板而且外層不可拖（design D1、D6）
+- [x] 1.2 先寫測試：補救（`herdr-skillshare` 現在的形狀；外層有 `gap`；持有者有尺寸）、補救與右側面板同時發生、四種不補救的情況（含面板在更外層的反例、右側面板沒有地方放）、容器 id 被占用、重複執行沒有變動、`landed` 與 `added.gitSplit`（design D2、D3）
+- [x] 1.3 實作 `setup.js`，測試全過
 
 ## 2. 通知（`mods/aidea/setupview.js`）
 
-- [ ] 2.1 只做了補救時的通知，內文與等級沿用 `gaps(plan.missing)`（design D4）
+- [x] 2.1 只做了補救時的通知，內文與等級沿用 `gaps(plan.missing)`（design D4）
 
 ## 3. 文件
 
