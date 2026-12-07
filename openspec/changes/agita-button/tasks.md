@@ -20,10 +20,10 @@
 
 ## 4. 安裝與實機確認（開始前停下來問 Kay）
 
-- [ ] 4.1 `scripts/install.sh --dry-run` 給 Kay 看，Kay 存檔後安裝
-- [ ] 4.2 複製 `pixel-hq` 並執行命令：確認節點結構，截圖確認兩顆按鈕的圖示與文字都完整
-- [ ] 4.3 Kay 在複製品上點 agita 按鈕開關面板，也按 ⌥⌘G 看按鈕外觀跟著變；命令面板搜 `agita` 找得到
-- [ ] 4.4 切回 `herdr-skillshare`，刪掉複製品與它的 `.state` 檔
-- [ ] 4.5 備份 Kay 的 `herdr-skillshare`，執行命令補上 agita 按鈕，確認只多了這個節點，在 `~/.config/herdr-app/AGENTS.local.md` 記一筆
-- [ ] 4.6 `docs/spec.md` 把確認過的條目改成〔已驗證〕（含 4.2 截圖確認過的 DK-01）
-- [ ] 4.7 清掉截圖與暫存檔
+- [x] 4.1 `scripts/install.sh --dry-run` 給 Kay 看，Kay 存檔後安裝
+- [x] 4.2 複製 `pixel-hq` 並執行命令：確認節點結構，截圖確認兩顆按鈕的圖示與文字都完整
+- [x] 4.3 Kay 在複製品上點 agita 按鈕開關面板，也按 ⌥⌘G 看按鈕外觀跟著變；命令面板搜 `agita` 找得到
+- [x] 4.4 切回 `herdr-skillshare`，刪掉複製品與它的 `.state` 檔
+- [x] 4.5 備份 Kay 的 `herdr-skillshare`，執行命令補上 agita 按鈕，確認只多了這個節點，在 `~/.config/herdr-app/AGENTS.local.md` 記一筆
+- [x] 4.6 `docs/spec.md` 把確認過的條目改成〔已驗證〕（含 4.2 截圖確認過的 DK-01）
+- [x] 4.7 清掉截圖與暫存檔
