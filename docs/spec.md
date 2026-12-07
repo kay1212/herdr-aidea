@@ -19,23 +19,23 @@
 
 - **SC-01** 編輯器由六個 mod 組成：`aidea`（編輯窗格、搜尋彈窗、把自己加進 layout 的程式）、`aidea-files`、`aidea-symbols`、`aidea-text`、`aidea-recent`（各自只負責開搜尋彈窗的一個模式）與 `aidea-setup`（開 `aidea` 的 `setup` 畫面）。〔已驗證〕
 - **SC-02** `aidea` 的畫面由開啟時的 `props()` 決定：`view` 為 `"search"` 是搜尋彈窗，`"setup"` 是沒有畫面、只負責把 aidea 加進 layout 的程式（見 LS 章），`"confirm"` 是刪除的確認彈窗（見 UI-38），都沒設定是編輯窗格。〔已驗證〕
-- **SC-08** 另外兩種畫面：`role` 為 `"toggle"` 是分頁列的按鈕，`role` 為 `"dock"` 是停靠面板（見 DK）。〔已驗證〕
-- **SC-09** 第三種：`role` 為 `"git"` 是底部 git 面板（見 GP 章），由 `gitview.js` 的 `GitView` 畫出。〔已驗證〕（主控者 2026-12-04 截圖確認 git 面板的三欄畫面）
+- **SC-08** 另外三種畫面：`role` 為 `"toggle"` 是分頁列的 `aidea` 按鈕，`role` 為 `"git-toggle"` 是分頁列的 agita 按鈕（見 GP-72），`role` 為 `"dock"` 是停靠面板（見 DK）。〔未驗證〕（以前驗證的是 `toggle` 與 `dock` 兩種的版本；`git-toggle` 沒有在實機上試）
+- **SC-09** 再一種：`role` 為 `"git"` 是 agita（底部 git 面板，見 GP 章），由 `gitview.js` 的 `GitView` 畫出。〔已驗證〕（主控者 2026-12-04 截圖確認 agita 的三欄畫面）
 - **SC-03** 編輯窗格以分頁或分割窗格的形式開啟（`tab.new` 或 `pane.split`，帶 `mod: "aidea"`），可用 `props.root` 指定專案根目錄。〔已驗證〕
 - **SC-04** 沒給 `root` 時，編輯窗格取焦點窗格的工作目錄所在的 git 根目錄；不在 git 專案內就用該工作目錄；都取不到則沒有專案，空白頁顯示 `No project folder`。〔未驗證〕
-- **SC-05** 只處理本機檔案。不連網路。寫入的有使用者存檔的那個檔案，以及專案樹右鍵選單建立、搬移、複製的檔案與資料夾、丟進垃圾桶的檔案與資料夾，還有 Herdr 的 shared 狀態與 localStorage。git 面板（見 GP 章）會在使用者按了之後改動 git repo：切換分支、建立新分支、fetch，以及 Smart Checkout 用到的暫存修改、`refs/aidea/smart-checkout/` 底下的備份 ref 與新增的 stash。〔未驗證〕（git 面板改動 repo 的部分 2026-12-04 以 git-script 在丟棄式 repo 確認過；其餘沒有驗證紀錄）
+- **SC-05** 只處理本機檔案。不連網路。寫入的有使用者存檔的那個檔案，以及專案樹右鍵選單建立、搬移、複製的檔案與資料夾、丟進垃圾桶的檔案與資料夾，還有 Herdr 的 shared 狀態與 localStorage。agita（見 GP 章）會在使用者按了之後改動 git repo：切換分支、建立新分支、fetch，以及 Smart Checkout 用到的暫存修改、`refs/aidea/smart-checkout/` 底下的備份 ref 與新增的 stash。〔未驗證〕（agita 改動 repo 的部分 2026-12-04 以 git-script 在丟棄式 repo 確認過；其餘沒有驗證紀錄）
 - **SC-06** 用到的外部程式與缺少時的行為：
 
   | 程式 | 用途 | 缺少或失敗時 |
   | --- | --- | --- |
   | `rg` | 檔案清單、全文搜尋、沒有索引時找宣告 | 檔案清單改用 `git ls-files -co --exclude-standard`；全文搜尋沒有結果 |
   | `codegraph` 加專案根目錄下的 `.codegraph/` | 符號搜尋、跳到定義、找呼叫點、補全的專案符號 | 符號與定義改用 `rg` 猜宣告位置；引用只剩全文結果；補全只有本檔的字 |
-  | `git` | 找專案根目錄；git 面板的讀取與操作（見 GP 章） | 用目錄本身當根目錄；git 面板顯示 git 的錯誤訊息 |
+  | `git` | 找專案根目錄；agita 的讀取與操作（見 GP 章） | 用目錄本身當根目錄；agita 顯示 git 的錯誤訊息 |
   | `ls` | 專案樹 | 專案樹是空的 |
   | `perl`、`mkdir`、`cp`、`rm`、`rmdir`、`sh` | 專案樹右鍵選單的建立、搬移、複製（見 UI-28 至 UI-32、UI-37） | 改名、貼上回報 `Failed: …`；找不到 `perl` 時不退回成 `mv` |
   | `/usr/bin/trash`（macOS 15 起內建） | 專案樹右鍵選單的 Delete…（見 UI-38、UI-39） | 回報 `Failed: …` 且不刪除；不退回成 `rm`，也不自己搬進 `~/.Trash` |
 
-  〔未驗證〕（git 面板用 `git` 讀取與操作 2026-12-04 在實機上看過；各程式缺少或失敗時的情況沒有試）
+  〔未驗證〕（agita 用 `git` 讀取與操作 2026-12-04 在實機上看過；各程式缺少或失敗時的情況沒有試）
 - **SC-07** 「專案有沒有 CodeGraph 索引」每個根目錄只檢查一次，結果一直沿用到 Herdr 重新啟動。〔未驗證〕
 
 ## UI 編輯窗格畫面
@@ -256,7 +256,7 @@
 
 停靠面板是編輯器的另一種形式：它是 layout 內容區右側的一欄，整個視窗共用一個，用分頁列的按鈕顯示或隱藏。要讓某個 layout 有它，得在該 layout 檔加兩個節點（見 `RECIPE.md`）。DK 章「已驗證」的項目是 2026-12-01 在 `herdr-skillshare` layout、深色主題下確認的：一部分用 `herdr-app do layout.toggle` 加截圖，其餘（點擊、按鍵、開檔、切換空間）由 Kay 實際操作。
 
-- **DK-01** 分頁列的按鈕顯示圖示（`mods/aidea/open-aidea.svg`，16×16）與文字 `aidea`，兩者都完整看得到。〔已驗證〕
+- **DK-01** 分頁列的 `aidea` 按鈕顯示圖示（`mods/aidea/aidea.svg`，16×16）與文字 `aidea`，兩者都完整看得到。〔未驗證〕（以前驗證的是圖示為 `mods/aidea/open-aidea.svg` 的版本：2026-12-01 在 `herdr-skillshare`；換成 `aidea.svg` 之後沒有在實機上看過，截圖確認圖示完整顯示留給收尾）
 - **DK-02** 面板顯示時，按鈕呈現選取外觀；面板隱藏時是未選取外觀。〔已驗證〕
 - **DK-03** 點按鈕切換面板的顯示與隱藏。〔已驗證〕
 - **DK-04** layout 裡沒有 `id` 為 `aidea-panel` 的節點時，按鈕以半透明顯示，點了沒有作用。〔未驗證〕
@@ -284,41 +284,43 @@
 
 ## LS 把 aidea 加進 layout
 
-命令面板的 `aidea: Add to This Layout`。節點內容與 DK 章、GP 章、`RECIPE.md` 相同。加入的項目共四項：分頁列按鈕（`aidea-toggle`）、右側停靠面板（`aidea-panel`）、底部 git 面板（`aidea-git-panel`）與根節點 `link_handlers` 裡的 `aidea`。
+命令面板的 `aidea: Add to This Layout`。節點內容與 DK 章、GP 章、`RECIPE.md` 相同。加入的項目共五項：分頁列的 `aidea` 按鈕（`aidea-toggle`）、分頁列的 agita 按鈕（`agita-toggle`）、右側停靠面板（`aidea-panel`）、agita（底部 git 面板，`aidea-git-panel`）與根節點 `link_handlers` 裡的 `aidea`。
 
-change `git-log-panel` 之前這一章只有三項、沒有 git 面板；標〔未驗證〕而附註「以前驗證的是三項的版本」的條目，是行為因為多了第四項或通知文字改了而退回未驗證的。
+change `git-log-panel` 之前這一章只有三項、沒有 agita；標〔未驗證〕而附註「以前驗證的是三項的版本」的條目，是行為因為多了第四項或通知文字改了而退回未驗證的。change `agita-button` 又多了第五項（agita 按鈕）並改了通知文字；附註「以前驗證的是四項的版本」的條目，是因此退回未驗證的。
 
-- **LS-01** 在使用者自己的 layout 執行：分頁列區塊（id 是 `tabs`）右邊出現 `aidea` 按鈕，工作區（顯示目前分頁的區塊）右邊加上隱藏的停靠面板，工作區所在的列下方加上隱藏的底部 git 面板（見 LS-10），根節點的 `link_handlers` 加上 `aidea`。通知 `aidea added to "<layout>"`（四項都加了的 success 通知沒有內文）。〔未驗證〕（四項的版本沒有在新的 layout 上試過：2026-12-04 在 Kay 的 layout 執行時前三項已經在，見 LS-13。以前驗證的是三項的版本：在 `pixel-hq` 的複製品上；通知文字沒有看到這一則）
-- **LS-02** 定位點的上一層是 `row` 時新節點插在它正後面；是 `column` 時把定位點包進新的 `row`（按鈕用 `aidea-tabs-row`，不可拖曳邊界；面板用 `aidea-work`），定位點的 `size`、`min`、`max` 搬到新的 `row`，沿用上一層的 `gap`。〔已驗證〕（`main`、`terminals` 的複製品，按鈕與面板都正常顯示）底部 git 面板不用這條規則：放它的那個 `column` 可以拖曳邊界時，面板直接插進去，不包任何節點、不搬任何尺寸；不能拖曳（`resizable: false`）時，包的是持有者加 git 面板，不是定位點的 `row`，持有者的尺寸搬到容器（見 LS-10、LS-14）。〔未驗證〕（2026-12-04 在 Kay 的 layout 看過的是舊行為：只多了 `aidea-git-panel`、不包節點、不搬尺寸，現在不能拖曳的那一層已經不是這樣；容器的結構 2026-12-07 在 `pixel-hq` 的複製品、`main`（從頭執行）與 `herdr-skillshare`（補救）看過，見 LS-14；持有者的尺寸搬到容器、先包 `aidea-work` 再包容器的形狀沒有在實機上試過）
-- **LS-03** 既有節點不被移除，id 與內容不變，例外只有 LS-02 與 LS-14 搬走的尺寸欄位，以及 LS-15 把舊版放的 git 面板包進容器（節點本身原樣搬動）。〔未驗證〕（2026-12-07 看過一部分：在 `herdr-skillshare` 補救後，除了容器與 Herdr 自己寫的尺寸、隱藏數字，檔案與備份相同；`pixel-hq` 的複製品，原本的 `pixel-hq.json` 與備份逐位元組相同。尺寸搬走的例外沒有在實機上試）
-- **LS-04** 在 Herdr 內建的 layout（`main`、`terminals`、`win98`）執行：先複製成 `<名稱>-aidea`（已存在就加數字）並切過去，在複製品上加入；原本的 layout 不變。通知後面加上 `(a copy of "<原名>")`。〔未驗證〕（以前驗證的是三項的版本：`main`、`terminals`、`win98`；2026-12-07 在 `main` 上從頭執行看過四項的版本：複製成 `main-aidea`、切過去、成功通知帶 `(a copy of "main")`、`main.json` 沒動；`terminals`、`win98` 的四項版本與重名加數字沒有試）
-- **LS-05** 沒有 id 是 `tabs` 的區塊，或它的上一層是 `stack`：不加按鈕，其餘照加；通知說明沒有按鈕、可以用 ⌥⌘E（`No place for the button: use ⌥⌘E.`，level 是 warning）。〔未驗證〕（以前驗證的是三項的版本，文字是 `aidea panel added to …`：`win98`；上一層是 `stack` 的情況沒有試）
+- **LS-01** 在使用者自己的 layout 執行：分頁列區塊（id 是 `tabs`）右邊出現 `aidea` 按鈕，`aidea` 按鈕右邊出現 agita 按鈕（見 LS-19），工作區（顯示目前分頁的區塊）右邊加上隱藏的停靠面板，工作區所在的列下方加上隱藏的 agita 面板（見 LS-10），根節點的 `link_handlers` 加上 `aidea`。通知 `aidea added to "<layout>"`（五項都加了的 success 通知沒有內文）。〔未驗證〕（五項的版本沒有在實機上試過；以前驗證的是四項的版本，四項的版本也沒有在新的 layout 上試過：2026-12-04 在 Kay 的 layout 執行時前三項已經在，見 LS-13。以前驗證的是三項的版本：在 `pixel-hq` 的複製品上；通知文字沒有看到這一則）
+- **LS-02** 定位點的上一層是 `row` 時新節點插在它正後面；是 `column` 時把定位點包進新的 `row`（兩顆按鈕用 `aidea-tabs-row`，不可拖曳邊界；面板用 `aidea-work`），定位點的 `size`、`min`、`max` 搬到新的 `row`，沿用上一層的 `gap`。〔已驗證〕（`main`、`terminals` 的複製品，按鈕與面板都正常顯示）agita 面板不用這條規則：放它的那個 `column` 可以拖曳邊界時，面板直接插進去，不包任何節點、不搬任何尺寸；不能拖曳（`resizable: false`）時，包的是持有者加 agita 面板，不是定位點的 `row`，持有者的尺寸搬到容器（見 LS-10、LS-14）。〔未驗證〕（2026-12-04 在 Kay 的 layout 看過的是舊行為：只多了 `aidea-git-panel`、不包節點、不搬尺寸，現在不能拖曳的那一層已經不是這樣；容器的結構 2026-12-07 在 `pixel-hq` 的複製品、`main`（從頭執行）與 `herdr-skillshare`（補救）看過，見 LS-14；持有者的尺寸搬到容器、先包 `aidea-work` 再包容器的形狀沒有在實機上試過）
+- **LS-03** 既有節點不被移除，id 與內容不變，例外只有 LS-02 與 LS-14 搬走的尺寸欄位，以及 LS-15 把舊版放的 agita 面板包進容器（節點本身原樣搬動）。〔未驗證〕（2026-12-07 看過一部分：在 `herdr-skillshare` 補救後，除了容器與 Herdr 自己寫的尺寸、隱藏數字，檔案與備份相同；`pixel-hq` 的複製品，原本的 `pixel-hq.json` 與備份逐位元組相同。尺寸搬走的例外沒有在實機上試）
+- **LS-04** 在 Herdr 內建的 layout（`main`、`terminals`、`win98`）執行：先複製成 `<名稱>-aidea`（已存在就加數字）並切過去，在複製品上加入；原本的 layout 不變。通知後面加上 `(a copy of "<原名>")`。〔未驗證〕（以前驗證的是三項的版本：`main`、`terminals`、`win98`；2026-12-07 在 `main` 上從頭執行看過四項的版本：複製成 `main-aidea`、切過去、成功通知帶 `(a copy of "main")`、`main.json` 沒動；`terminals`、`win98` 的四項版本與重名加數字沒有試；五項的版本沒有在實機上試）
+- **LS-05** 沒有 id 是 `tabs` 的區塊，或它的上一層是 `stack`：不加 `aidea` 按鈕，其餘照加；通知說明沒有按鈕、可以用 ⌥⌘E（`No place for the aidea button: use ⌥⌘E.`，level 是 warning）。agita 按鈕的錨點（`aidea-toggle`，沒有時是 `tabs`）同樣不能放時不加 agita 按鈕，通知說明可以用 ⌥⌘G（`No place for the agita button: use ⌥⌘G.`，見 LS-19）。〔未驗證〕（以前驗證的是三項的版本，文字是 `aidea panel added to …` 與 `No place for the button: use ⌥⌘E.`：`win98`；上一層是 `stack` 的情況沒有試；agita 按鈕的那一句是新的，沒有在實機上試）
 - **LS-06** 沒有工作區區塊，或它的上一層是 `stack`，或它就是根節點：什麼都不寫，通知 `This layout has no place to dock aidea`。〔未驗證〕
-- **LS-07** 已經有的項目不重複加，只補缺的；沒有東西可以補時不寫入，通知 `aidea is already in "<layout>"`（level 是 info）。仍然缺而且沒有地方放的項目在內文各說一句（`No place for the button: use ⌥⌘E.`、`No place for the git panel.`，空白分隔）。〔未驗證〕（以前驗證的是三項的版本：三項都有的情況；只補缺項與沒有按鈕的那一句沒有試）
-- **LS-08** 寫入後最多等 1 秒，確認畫面上仍是同一個 layout 而且這次要加的每一項（含 git 面板）都在，才通知成功。等待期間 layout 被切換就停止，不寫入也不複製切過去的 layout，通知請使用者在那邊重新執行。確認不到則通知 `Could not change "<layout>"`（內文是 `See RECIPE.md to add aidea by hand.`；寫入本身失敗時內文多一句原因，見 LS-18）。走命令列的那條路在送出前會再確認 layout 沒換（LS-17）。〔未驗證〕（實機試過一次「執行後立刻切換」：切換先完成，命令在切過去的 layout 上判斷，沒有誤報、原本的 layout 沒被改；等待期間才切走的那條路沒有重現出來。2026-12-07 在 `main` 上從頭執行看到寫入確認後才出現成功通知；走命令列那條路的 layout 檢查沒有在實機上試）
+- **LS-07** 已經有的項目不重複加，只補缺的；沒有東西可以補時不寫入，通知 `aidea is already in "<layout>"`（level 是 info）。仍然缺而且沒有地方放的項目在內文各說一句（`No place for the aidea button: use ⌥⌘E.`、`No place for the agita button: use ⌥⌘G.`、`No place for agita.`，依序，空白分隔）。〔未驗證〕（以前驗證的是三項的版本：三項都有的情況；只補缺項與沒有按鈕的那一句沒有試；三句的文字是 change `agita-button` 改的，更早的版本是 `No place for the button: use ⌥⌘E.` 與 `No place for the git panel.`，沒有在實機上試）
+- **LS-08** 寫入後最多等 1 秒，確認畫面上仍是同一個 layout 而且這次要加的每一項（含 agita 面板與 agita 按鈕）都在，才通知成功。等待期間 layout 被切換就停止，不寫入也不複製切過去的 layout，通知請使用者在那邊重新執行。確認不到則通知 `Could not change "<layout>"`（內文是 `See RECIPE.md to add aidea by hand.`；寫入本身失敗時內文多一句原因，見 LS-18）。走命令列的那條路在送出前會再確認 layout 沒換（LS-17）。〔未驗證〕（實機試過一次「執行後立刻切換」：切換先完成，命令在切過去的 layout 上判斷，沒有誤報、原本的 layout 沒被改；等待期間才切走的那條路沒有重現出來。2026-12-07 在 `main` 上從頭執行看到寫入確認後才出現成功通知；走命令列那條路的 layout 檢查沒有在實機上試；agita 按鈕計入確認是 change `agita-button` 加的，沒有在實機上試）
 - **LS-09** 使用者自己的 layout 寫入失敗時不複製，並通知失敗與原因（LS-18）。〔未驗證〕
-- **LS-10** 底部 git 面板放在「從顯示目前分頁的區塊往上找到的第一個 `column`」（外層）裡、包含該區塊的那個子節點（持有者）的正下方。兩種情況：外層可以拖曳邊界（沒有 `resizable: false`，如 `terminals`、`win98`）時直接插進外層，不新增包裝節點；外層是 `resizable: false`（如 `main`、`pixel-hq`）時，把持有者與 git 面板包進新的容器（見 LS-14），容器取代持有者原本的位置。右側面板先放：它若把工作區包進 `aidea-work` 這個 `row`，那個 `row` 就是包含工作區的子節點，所以 git 面板會橫跨終端機與右側面板的下方。放完右側面板之後要重新從根節點走一次到工作區的路徑再決定插在哪裡；外層不能拖曳時，容器包的就是那個 `aidea-work`。中間隔著 `stack` 不影響。〔未驗證〕（2026-12-04 在 Kay 的 layout 看過的是舊行為：git 面板插在 `work-body` 與 `status` 之間，沒有新增包裝節點，現在外層不能拖曳時已經改成包容器；同一次先放右側面板再放 git 面板、中間隔著 `stack`、外層可拖曳而直接插入的情況沒有在實機上試。外層是 `resizable: false` 的情況 2026-12-07 看過：`pixel-hq` 的複製品、`main`（從頭執行）、`herdr-skillshare`，面板在工作區與狀態列之間。對應：layout-setup「用命令把 aidea 加進目前的 layout」：個人 layout、加完之後 git 面板的按鍵可用、定位點的上一層是直向排列）
-- **LS-11** 往上找不到任何 `column`（工作區上一層是 `row`，再往上到根節點都沒有 `column`）時沒有地方放 git 面板：按鈕、右側面板與連結登記照常加入，通知 `aidea added to …` 的內文說 `No place for the git panel.`（level 是 warning）。右側面板沒有地方放時照 LS-06，什麼都不寫。〔未驗證〕（實機沒有試過，只有 `tests/setup.test.mjs`。對應：layout-setup「找不到位置時不亂插」：整個 layout 沒有直向排列）
-- **LS-12** 通知的標題有三款：`aidea added to …`（加了東西）、`aidea is already in "<layout>"`（沒有東西可加）、`aidea git panel can now be resized in "<layout>"`（只做了補救，沒有新增任何項目，見 LS-15；`<layout>` 的寫法與第一款相同，含複製品的說明）。缺的項目放在內文：加了東西但有缺是 warning，四項都在是 success；沒有東西可加是 info；第三款的內文與等級照同一條規則（沒有缺項時沒有內文、success；有缺而且沒有地方放的項目時說明缺項、warning）。補救與新增其他項目同時發生時只用第一款。原本有面板沒按鈕時的標題 `aidea panel added to …` 取消。〔未驗證〕（通知的標題與等級沒有在實機上看過；第三款是新加的，補救後的通知文字實機沒有被記下來。2026-12-07 在 `main` 上從頭執行看過第一款的 success 通知 `aidea added to "main-aidea" (a copy of "main")`。設計 D9、change `git-panel-drag-height` 的 D4）
-- **LS-13** 以前加過按鈕、右側面板與連結登記的 layout 再執行一次：只新增底部 git 面板，其他節點（含面板目前的寬度與顯示狀態）維持原樣，通知顯示已加入。四項都有時不寫入。〔未驗證〕（2026-12-04 在 Kay 的 layout 看過前半：只新增了 `aidea-git-panel`，其他節點只有 Herdr 自己寫入的目前尺寸不同；那次的通知與四項都有時不寫入沒有紀錄。對應：layout-setup「重複執行不重複加入」：這個 change 之前就加過的 layout、已經加過）
-- **LS-14** 外層（見 LS-10）是 `resizable: false` 時，新增 git 面板會同時新增一個 id 為 `aidea-git-split` 的 `column`（不寫 `resizable`，邊界可以拖曳）當容器，它取代持有者在外層的位置，children 依序是持有者、`aidea-git-panel`。持有者原本的 `size`、`min`、`max` 搬到容器上（持有者在容器裡沒有尺寸設定，吃掉面板以外的空間），外層有 `gap` 時容器沿用。外層的 `resizable` 與其他子節點不變，所以分頁列與狀態列的邊界仍然不能拖。id 被占用時加數字（`aidea-git-split-2`）。面板隱藏時容器裡只剩持有者佔空間，版面與沒加之前相同。〔未驗證〕（2026-12-07 實機看過：容器取代持有者的位置、children 依序是持有者與面板、不寫 `resizable`、外層的 `gap` 沿用（`pixel-hq` 的 `work` 有 `gap: 8`）、隱藏時版面沒有多出間距或線、分頁列與狀態列的高度沒變。對象是 `pixel-hq` 的複製品、`main`（從頭執行）與 `herdr-skillshare`（補救）。持有者的 `size`、`min`、`max` 搬到容器與 id 被占用時加數字沒有在實機上試，所以整條維持未驗證）
-- **LS-15** 補救舊版放的 git 面板：layout 已經有 `aidea-git-panel`，同時成立三個條件才動手：它的上一層就是 LS-10 的外層、外層是 `resizable: false`、緊接在它前面的子節點就是持有者（也就是面板還在舊版命令放的位置）。動手時把面板從外層取出，與持有者一起包進 LS-14 的容器，做法與新加入相同（尺寸搬到容器、沿用 `gap`）。面板節點原樣搬進去，保留它目前的高度與 `hidden`；這次的結果與全新加入相同，只是 `added.git` 為假。補救在按鈕與右側面板放完之後才定位；右側面板沒有地方放（什麼都不加）時也不補救。寫入後確認面板的上一層已是可拖曳的 `column` 才通知（LS-12 的第三款，或同時新增了其他項目時照第一款）。再執行一次不再有變動。〔未驗證〕（只有 `tests/setup.test.mjs`，用 `herdr-skillshare` 目前的形狀；2026-12-07 在 Kay 的 `herdr-skillshare` 補救過一次（先備份）：只多了容器，面板的高度與顯示狀態保留，Kay 拖得動；`pixel-hq` 的複製品再執行一次命令沒有變動。補救後的通知文字（LS-12 第三款）沒有被記下來，所以整條維持未驗證。這是命令第一次移動自己以前放的節點，LS-03 的例外因此多了這一種）
+- **LS-10** agita 面板放在「從顯示目前分頁的區塊往上找到的第一個 `column`」（外層）裡、包含該區塊的那個子節點（持有者）的正下方。兩種情況：外層可以拖曳邊界（沒有 `resizable: false`，如 `terminals`、`win98`）時直接插進外層，不新增包裝節點；外層是 `resizable: false`（如 `main`、`pixel-hq`）時，把持有者與 agita 面板包進新的容器（見 LS-14），容器取代持有者原本的位置。右側面板先放：它若把工作區包進 `aidea-work` 這個 `row`，那個 `row` 就是包含工作區的子節點，所以 agita 面板會橫跨終端機與右側面板的下方。放完右側面板之後要重新從根節點走一次到工作區的路徑再決定插在哪裡；外層不能拖曳時，容器包的就是那個 `aidea-work`。中間隔著 `stack` 不影響。〔未驗證〕（2026-12-04 在 Kay 的 layout 看過的是舊行為：面板插在 `work-body` 與 `status` 之間，沒有新增包裝節點，現在外層不能拖曳時已經改成包容器；同一次先放右側面板再放 agita 面板、中間隔著 `stack`、外層可拖曳而直接插入的情況沒有在實機上試。外層是 `resizable: false` 的情況 2026-12-07 看過：`pixel-hq` 的複製品、`main`（從頭執行）、`herdr-skillshare`，面板在工作區與狀態列之間。對應：layout-setup「用命令把 aidea 加進目前的 layout」：個人 layout、加完之後 git 面板的按鍵可用、定位點的上一層是直向排列）
+- **LS-11** 往上找不到任何 `column`（工作區上一層是 `row`，再往上到根節點都沒有 `column`）時沒有地方放 agita 面板：`aidea` 按鈕、右側面板與連結登記照常加入，不加 agita 按鈕，通知 `aidea added to …` 的內文說 `No place for agita.`（level 是 warning，不另外說明缺 agita 按鈕）。右側面板沒有地方放時照 LS-06，什麼都不寫。〔未驗證〕（實機沒有試過，只有 `tests/setup.test.mjs`；以前的版本內文是 `No place for the git panel.`，按鈕也照常加入。對應：layout-setup「找不到位置時不亂插」：整個 layout 沒有直向排列）
+- **LS-12** 通知的標題有三款：`aidea added to …`（加了東西）、`aidea is already in "<layout>"`（沒有東西可加）、`agita can now be resized in "<layout>"`（只做了補救，沒有新增任何項目，見 LS-15；`<layout>` 的寫法與第一款相同，含複製品的說明）。缺的項目放在內文：加了東西但有缺是 warning，五項都在是 success；沒有東西可加是 info；第三款的內文與等級照同一條規則（沒有缺項時沒有內文、success；有缺而且沒有地方放的項目時說明缺項、warning）。補救與新增其他項目同時發生時只用第一款。原本有面板沒按鈕時的標題 `aidea panel added to …` 取消。〔未驗證〕（通知的標題與等級沒有在實機上看過；第三款是新加的，補救後的通知文字實機沒有被記下來；第三款的文字以前是 `aidea git panel can now be resized in …`，改成 agita 之後沒有看過。2026-12-07 在 `main` 上從頭執行看過第一款的 success 通知 `aidea added to "main-aidea" (a copy of "main")`。設計 D9、change `git-panel-drag-height` 的 D4）
+- **LS-13** 以前加過 `aidea` 按鈕、右側面板與連結登記的 layout 再執行一次：新增 agita 面板（必要時連同容器）與 agita 按鈕，其他節點（含面板目前的寬度與顯示狀態）維持原樣，通知顯示已加入。已經有 `aidea` 按鈕、右側面板、agita 面板與連結登記、只缺 agita 按鈕時，只新增 agita 按鈕，放在 `aidea` 按鈕右邊。五項都有時不寫入。〔未驗證〕（以前驗證的是只新增 git 面板的版本：2026-12-04 在 Kay 的 layout 看過前半，只新增了 `aidea-git-panel`，其他節點只有 Herdr 自己寫入的目前尺寸不同；那次的通知與全部都有時不寫入沒有紀錄。現在多新增 agita 按鈕的部分沒有在實機上試。對應：layout-setup「重複執行不重複加入」：這個 change 之前就加過的 layout、只缺 agita 按鈕、已經加過）
+- **LS-14** 外層（見 LS-10）是 `resizable: false` 時，新增 agita 面板會同時新增一個 id 為 `aidea-git-split` 的 `column`（不寫 `resizable`，邊界可以拖曳）當容器，它取代持有者在外層的位置，children 依序是持有者、`aidea-git-panel`。持有者原本的 `size`、`min`、`max` 搬到容器上（持有者在容器裡沒有尺寸設定，吃掉面板以外的空間），外層有 `gap` 時容器沿用。外層的 `resizable` 與其他子節點不變，所以分頁列與狀態列的邊界仍然不能拖。id 被占用時加數字（`aidea-git-split-2`）。面板隱藏時容器裡只剩持有者佔空間，版面與沒加之前相同。〔未驗證〕（2026-12-07 實機看過：容器取代持有者的位置、children 依序是持有者與面板、不寫 `resizable`、外層的 `gap` 沿用（`pixel-hq` 的 `work` 有 `gap: 8`）、隱藏時版面沒有多出間距或線、分頁列與狀態列的高度沒變。對象是 `pixel-hq` 的複製品、`main`（從頭執行）與 `herdr-skillshare`（補救）。持有者的 `size`、`min`、`max` 搬到容器與 id 被占用時加數字沒有在實機上試，所以整條維持未驗證）
+- **LS-15** 補救舊版放的 agita 面板：layout 已經有 `aidea-git-panel`，同時成立三個條件才動手：它的上一層就是 LS-10 的外層、外層是 `resizable: false`、緊接在它前面的子節點就是持有者（也就是面板還在舊版命令放的位置）。動手時把面板從外層取出，與持有者一起包進 LS-14 的容器，做法與新加入相同（尺寸搬到容器、沿用 `gap`）。面板節點原樣搬進去，保留它目前的高度與 `hidden`；這次的結果與全新加入相同，只是 `added.git` 為假。補救在按鈕與右側面板放完之後才定位；右側面板沒有地方放（什麼都不加）時也不補救。寫入後確認面板的上一層已是可拖曳的 `column` 才通知（LS-12 的第三款，或同時新增了其他項目時照第一款）。再執行一次不再有變動。〔未驗證〕（只有 `tests/setup.test.mjs`，用 `herdr-skillshare` 目前的形狀；2026-12-07 在 Kay 的 `herdr-skillshare` 補救過一次（先備份）：只多了容器，面板的高度與顯示狀態保留，Kay 拖得動；`pixel-hq` 的複製品再執行一次命令沒有變動。補救後的通知文字（LS-12 第三款）沒有被記下來，所以整條維持未驗證。這是命令第一次移動自己以前放的節點，LS-03 的例外因此多了這一種）
 - **LS-17** 寫入版面先用 `run("layout.set", …)`，把版面交給 Herdr（跟這個 change 之前相同，沒有新增空窗）。只有它丟出巢狀深度的錯誤（Herdr 對參數的上限是 16 層）時，才改用命令列程式 `herdr-app do layout.set`（版面以 JSON 字串傳入，逾時 5 秒），所以巢狀很深的 layout（例如 Herdr 預設的 `main`，加了容器之後送出的參數 18 層）也能寫進去，在 `main` 上是寫進 `main-aidea`。走命令列之前先確認顯示的仍是目標 layout，不是就通知「layout 換了」而不寫入。〔未驗證〕（上限與命令列路徑是 2026-12-07 用暫時的診斷 mod 在 `main` 的複製品上量到的；2026-12-07 在 `main` 上用命令從頭執行：`run()` 被拒絕、改走 `herdr-app`，節點都寫入、成功通知出現。走命令列之前的 layout 檢查、逾時沒有在實機上試，所以整條維持未驗證）
 - **LS-18** 命令執行中的任何失敗都以通知說明原因，不會無聲結束，標題是 `Could not change "<layout>"`（level 是 error，`<layout>` 是命令開始時的那一個），內文是原因加上 `See RECIPE.md to add aidea by hand.`：`run()` 丟出其他例外（內文是例外訊息）；`run()` 說太深而 `herdr-app` 無法執行或逾時（內文說明版面太深、無法直接寫入、`herdr-app` 無法執行，加上拒絕的訊息，不再退回 `run()`）；命令列回傳非 0 結束碼、`error` 欄位，或最後一段能解析的 JSON（從最後一個以 `{` 開頭的行讀到結尾，`herdr-app` 印的是排版過、跨多行的 JSON）不是 `{"ok": true}`；其他沒預期到的例外。沒有確認寫入前不通知成功（LS-08）。〔未驗證〕（只有純函式 `setFailure`、`setCommand`、`depthOf` 有測試；各條失敗路徑沒有在實機上試。2026-12-07 實機看過一次錯誤通知的樣子（標題 `Could not change "main-aidea"`，內文是回應的文字），那是 `setFailure` 把成功的多行回應誤判成失敗的 bug，已修；命令列回傳 `error` 欄位的拒絕輸出沒有看過）
-- **LS-16** 不補救的情況：面板被使用者搬過位置（例如搬到更外層的 `column`、緊接在整個工作區塊後面，或前一個子節點不是持有者）、面板的上一層本來就可以拖曳、找不到包含工作區的 `column`。這些情況命令不移動面板、也不發補救的通知，也不算進「沒有裝好」：四項都在時照常顯示一般的「已經加過」通知，即使面板其實拖不動。使用者自己把面板放進拖不動的層是他的選擇。〔未驗證〕（只有 `tests/setup.test.mjs`）
+- **LS-16** 不補救的情況：面板被使用者搬過位置（例如搬到更外層的 `column`、緊接在整個工作區塊後面，或前一個子節點不是持有者）、面板的上一層本來就可以拖曳、找不到包含工作區的 `column`。這些情況命令不移動面板、也不發補救的通知，也不算進「沒有裝好」：五項都在時照常顯示一般的「已經加過」通知，即使面板其實拖不動。使用者自己把面板放進拖不動的層是他的選擇。〔未驗證〕（只有 `tests/setup.test.mjs`）
+- **LS-19** agita 按鈕（`agita-toggle`，`block`，84px，`role: "git-toggle"`）放在 `aidea-toggle` 右邊；沒有 `aidea-toggle` 時放在 `tabs` 右邊。錨點的上一層是 `row` 就直接插在錨點右邊，是 `column` 就把錨點包進新的 `aidea-tabs-row`（不可拖曳邊界），與 `aidea` 按鈕的放法相同。錨點要等 `aidea` 按鈕放完才找：`aidea` 按鈕可能剛把 `tabs` 包進新的 `row`；同一次加兩顆時，`aidea` 先放、agita 接在它右邊，兩顆與分頁列在同一個 `row`。要加的前提是這次執行之後 layout 有 agita 面板：沒有就不加，也不算缺項（通知已說 agita 沒有地方放，見 LS-11）；右側面板沒有地方放時整個命令不寫入，agita 按鈕也不加（LS-06）。錨點不能放（沒有錨點、上一層是 `stack` 或錨點是根節點）時不加，缺項通知見 LS-05。預期的結果：`pixel-hq`、`main`、`terminals` 是 `tabs`、`aidea-toggle`、`agita-toggle` 在同一個新的 `aidea-tabs-row`；`win98` 沒有分頁列，不加；`herdr-skillshare` 插在 `aidea-toggle` 與 `skillshare-toggle` 之間。〔未驗證〕（只有 `tests/setup.test.mjs`，實機沒有試過。對應：layout-setup「用命令把 aidea 加進目前的 layout」：個人 layout、分頁列右邊還有別的按鈕、加完之後 agita 按鈕可用）
 
-## GP 底部 git 面板
+## GP agita（底部 git 面板）
 
-停靠在視窗底部、橫跨終端機與右側停靠面板下方的 git 視窗，用 `layout.toggle` 顯示或隱藏。節點內容見 `RECIPE.md`，程式在 `mods/aidea/gitview.js`、`gitactions.js`、`git.js`、`gitflow.js`（見 `docs/internals.md` 第 12 節）。行為、用詞與預設值能對齊 JetBrains 的 Git 視窗就對齊（change `git-log-panel` 的 design D0）。
+agita 是停靠在視窗底部、橫跨終端機與右側停靠面板下方的 git 視窗，用 `layout.toggle` 顯示或隱藏。使用者看到的名稱是 agita（命令面板項目 `agita: Toggle Git Panel`、面板標題 `agita`、分頁列的 agita 按鈕）；節點 id、`role` 與檔名仍是 `aidea-git-panel`、`git`、`git*.js`。節點內容見 `RECIPE.md`，程式在 `mods/aidea/gitview.js`、`gitactions.js`、`git.js`、`gitflow.js`（見 `docs/internals.md` 第 12 節）。行為、用詞與預設值能對齊 JetBrains 的 Git 視窗就對齊（change `git-log-panel` 的 design D0）。
 
 GP 章的每一條都是 2026-12-04 照程式與 change `git-log-panel` 的規格整理出來的。同一天在實機上用三種方式確認過一部分：主控者用 `herdr-app do layout.toggle` 切換面板後截圖；Kay 實際點擊；`aidea.git-script`（見 GP-71）在丟棄式的 repo 上重演點擊，每一步對照 `git status`、`git stash list` 與 ref。標〔已驗證〕的條目，句中描述的每一項都用其中一種方式看過；只看過一部分的仍標〔未驗證〕，附註寫明看過哪些、沒看過哪些。`tests/git.test.mjs`、`tests/gitflow.test.mjs` 與 `tests/gitscript.test.mjs` 涵蓋 `git.js`、`gitflow.js` 與 `git-script` 的判斷與流程（流程在暫存目錄的真 repo 上跑）。每條句尾的「對應」是 change 規格裡的 Requirement 與 Scenario；標「設計」的是規格沒寫成場景、出自 design 或程式的行為。
 
 ### 顯示與隱藏
 
-- **GP-01** layout 有 id 為 `aidea-git-panel` 的節點時，⌥⌘G 或命令面板的 `aidea: Toggle Git Panel` 顯示或隱藏它；顯示時，面板出現在視窗底部，列出目前所在專案的分支與提交。〔未驗證〕（面板在底部顯示並列出分支與提交，主控者 2026-12-04 用 `herdr-app do layout.toggle` 切換後截圖確認；⌥⌘G 與命令面板沒有實際使用的紀錄。對應：git-panel「底部 git 面板的顯示與隱藏」：用按鍵打開、用命令面板關閉）
+- **GP-01** layout 有 id 為 `aidea-git-panel` 的節點時，⌥⌘G、命令面板的 `agita: Toggle Git Panel`（在命令面板輸入 `agita` 找得到）或分頁列的 agita 按鈕（GP-72）顯示或隱藏它；顯示時，面板出現在視窗底部，標題是 `agita`，列出目前所在專案的分支與提交。〔未驗證〕（以前的命令名稱是 `aidea: Toggle Git Panel`、面板標題是 `Git`，改名之後沒有看過。面板在底部顯示並列出分支與提交，主控者 2026-12-04 用 `herdr-app do layout.toggle` 切換後截圖確認；⌥⌘G 與命令面板沒有實際使用的紀錄。對應：git-panel「底部 git 面板的顯示與隱藏」：用按鍵打開、用命令面板關閉、在命令面板搜尋 agita）
 - **GP-02** 面板隱藏時不執行任何 git 指令：兩個計時器每次開頭都先確認面板是顯示中，隱藏時什麼都不做。3 秒的輪詢與操作結束後的重新整理另外要求 Herdr 視窗在前景；250ms 的跟隨專案與載入下一批只要面板顯示就會做，所以視窗在背景時打開面板仍會載入一次，不會停在空白。重新顯示時（以及視窗回到前景時）重新整理一次。〔未驗證〕（視窗在背景時打開面板仍會載入，主控者 2026-12-04 確認；隱藏時不執行 git 沒有在實機上觀察。對應：git-panel「底部 git 面板的顯示與隱藏」）
 - **GP-03** layout 沒有 `aidea-git-panel` 節點時，⌥⌘G 與命令都沒有效果；按鍵仍會執行 `layout.toggle`，由 Herdr 回報找不到節點（同 DK-24）。〔未驗證〕（實機沒有試過。設計 D3）
 - **GP-04** `herdr-app check` 載入畫面時不啟動計時器、不執行 git。〔未驗證〕（`herdr-app check` 通過，但不執行 git 這一點從外面看不到，照程式。設計 D4）
+- **GP-72** 分頁列的 agita 按鈕：`role` 為 `"git-toggle"` 的 `aidea` 畫面只畫一顆按鈕，圖示是 `mods/aidea/agita.svg`（16×16）加文字 `agita`，兩者都完整看得到。外觀依 `aidea-git-panel` 是否顯示，分「開著」（選取外觀）與「關著」（一般外觀），與 `aidea` 按鈕的兩種外觀相同；點按鈕與按 ⌥⌘G 效果相同（都是 `layout.toggle` 帶 `{ "id": "aidea-git-panel" }`），所以用按鍵開關之後按鈕的外觀也跟著變。layout 沒有 `aidea-git-panel` 時按鈕半透明，點了沒有作用也沒有錯誤。與 `aidea` 按鈕共用 `toggle.js` 的 `ToggleView`，只是設定不同（見 `docs/internals.md` 1.5）。節點是 `agita-toggle`，由 `aidea: Add to This Layout` 放進去（LS-19）。〔未驗證〕（只有 `herdr-app check` 與 `tests/setup.test.mjs` 的放置；實機沒有試過，點擊與兩種外觀由 Kay 實際看。對應：git-panel「分頁列的 agita 按鈕」）
 
 ### 跟著專案走與重新整理
 
@@ -365,7 +367,7 @@ GP 章的每一條都是 2026-12-04 照程式與 change `git-log-panel` 的規�
 - **GP-31** 選取的分支已經不存在（被刪掉、fetch 後消失）時退回顯示 `HEAD`。〔未驗證〕（實機沒有試過。對應：git-panel「隱藏再顯示之後保持原樣」）
 - **GP-32** 三欄（分支樹、提交清單、詳情）用可拖曳的分隔線，初始寬度 240、其餘、360。拖曳結束後把左右兩欄的寬度存進 localStorage 的 `aidea.git.cols`，Herdr 重開後套回；中間欄一律填滿剩下的寬度。縮放比例不是 1 時 `on_resize` 回報的單位沒有確認過。〔未驗證〕（Kay 2026-12-04 確認可以拖欄寬；Herdr 重開後套回、縮放比例不是 1 沒有試。對應：git-panel「隱藏再顯示之後保持原樣」：拖過欄寬）
 - **GP-33** 每個 repo 選取的分支與收合的資料夾存在 localStorage 的 `aidea.git:<根目錄>`，Herdr 重開後還在；選取的提交不存。〔未驗證〕（實機沒有試過。設計 D8）
-- **GP-34** 底部面板的上緣可以用滑鼠拖曳，前提是放它的那個 `column` 不是 `resizable: false`。命令對它自己放的面板、或在它會放的位置找到的面板做到這一點：外層不能拖曳時把面板與持有者包進可拖曳的容器（見 LS-10、LS-14），舊版放的面板再執行一次命令就補救（LS-15）。高度受節點的 `min`（160）與 `max`（900）限制。三欄在面板裡拿得到高度，中間欄填滿寬度。〔已驗證〕（Kay 2026-12-07 用滑鼠拖過：`pixel-hq` 的複製品、`herdr-skillshare`（補救之後）、`main` 的複製品都拖得動；在 `pixel-hq` 的複製品也拖到最小與最大、看過隱藏狀態，分頁列與狀態列的高度與固定的邊界沒變。拿得到高度由主控者 2026-12-04 截圖確認。`herdr-skillshare` 與 `main` 的複製品只確認拖得動，沒有特別拖到極端）
+- **GP-34** agita 的上緣可以用滑鼠拖曳，前提是放它的那個 `column` 不是 `resizable: false`。命令對它自己放的面板、或在它會放的位置找到的面板做到這一點：外層不能拖曳時把面板與持有者包進可拖曳的容器（見 LS-10、LS-14），舊版放的面板再執行一次命令就補救（LS-15）。高度受節點的 `min`（160）與 `max`（900）限制。三欄在面板裡拿得到高度，中間欄填滿寬度。〔已驗證〕（Kay 2026-12-07 用滑鼠拖過：`pixel-hq` 的複製品、`herdr-skillshare`（補救之後）、`main` 的複製品都拖得動；在 `pixel-hq` 的複製品也拖到最小與最大、看過隱藏狀態，分頁列與狀態列的高度與固定的邊界沒變。拿得到高度由主控者 2026-12-04 截圖確認。`herdr-skillshare` 與 `main` 的複製品只確認拖得動，沒有特別拖到極端）
 
 ### 右鍵選單
 
@@ -424,7 +426,7 @@ GP 章的每一條都是 2026-12-04 照程式與 change `git-log-panel` 的規�
 
 ### 測試用的命令
 
-- **GP-71** `aidea.git-script`（沒有按鍵，用 `herdr-app do` 送）：git 面板顯示中、有目前 repo、沒有操作在執行時，讀那個 repo 的 `.git/aidea-script.json`，依序重演點分支、點提交、點檔案、選右鍵選單項目、填或取消新分支名稱、按訊息區或標題列的按鈕、輸入分支搜尋，每一步走和滑鼠點擊相同的函式並等到面板靜止（最多 30 秒），再把每一步的結果與畫面狀態寫進 `.git/aidea-script.out.json`；一步失敗就停，之後的步驟記成略過。它只做得到選單與按鈕本來就做得到的事，只作用在面板目前的 repo，不執行其他 git 指令，不讀寫 `.git` 裡這兩個檔案以外的檔案。腳本不存在、讀不到或格式不對時只在狀態列說明，不做任何事；linked worktree（`.git` 是檔案）讀不到腳本。執行中再送一次會被忽略。格式見 `docs/internals.md` 12.12。〔未驗證〕（2026-12-04 實機上用它跑完 GP 章的檢查；腳本不存在或格式不對、linked worktree、執行中再送一次、一步失敗後略過沒有在實機上試，只有單元測試。設計：後續批次的實機檢查用）
+- **GP-71** `aidea.git-script`（沒有按鍵，用 `herdr-app do` 送）：agita 顯示中、有目前 repo、沒有操作在執行時，讀那個 repo 的 `.git/aidea-script.json`，依序重演點分支、點提交、點檔案、選右鍵選單項目、填或取消新分支名稱、按訊息區或標題列的按鈕、輸入分支搜尋，每一步走和滑鼠點擊相同的函式並等到面板靜止（最多 30 秒），再把每一步的結果與畫面狀態寫進 `.git/aidea-script.out.json`；一步失敗就停，之後的步驟記成略過。它只做得到選單與按鈕本來就做得到的事，只作用在面板目前的 repo，不執行其他 git 指令，不讀寫 `.git` 裡這兩個檔案以外的檔案。腳本不存在、讀不到或格式不對時只在狀態列說明，不做任何事；linked worktree（`.git` 是檔案）讀不到腳本。執行中再送一次會被忽略。格式見 `docs/internals.md` 12.12。〔未驗證〕（2026-12-04 實機上用它跑完 GP 章的檢查；腳本不存在或格式不對、linked worktree、執行中再送一次、一步失敗後略過沒有在實機上試，只有單元測試。設計：後續批次的實機檢查用）
 
 ## SR 搜尋彈窗
 
@@ -468,17 +470,17 @@ GP 章的每一條都是 2026-12-04 照程式與 change `git-log-panel` 的規�
   | --- | --- |
   | ⇧⌘E | 在目前窗格右邊分割出一個編輯窗格 |
   | ⌥⌘E | 顯示或隱藏停靠面板，與點分頁列按鈕相同（見 DK-23） |
-  | ⌥⌘G | 顯示或隱藏底部 git 面板（見 GP-01） |
+  | ⌥⌘G | 顯示或隱藏 agita，與點分頁列的 agita 按鈕相同（見 GP-01、GP-72） |
   | ⇧⌘O | 開搜尋彈窗的 `files` 模式 |
   | ⌘O | 開搜尋彈窗的 `symbols` 模式 |
   | ⇧⌘F | 開搜尋彈窗的 `text` 模式 |
   | ⌘E | 開搜尋彈窗的 `recent` 模式 |
 
-  〔未驗證〕（⌥⌘G 沒有實際按過的紀錄，2026-12-04 的實機確認是用 `herdr-app do layout.toggle` 切換 git 面板；其餘的鍵沒有驗證紀錄）
+  〔未驗證〕（⌥⌘G 沒有實際按過的紀錄，2026-12-04 的實機確認是用 `herdr-app do layout.toggle` 切換 agita；其餘的鍵沒有驗證紀錄）
 - **KY-02** `aidea-files` 這個小 mod 會開搜尋彈窗的 `files` 模式，然後關掉自己。〔已驗證〕
 - **KY-05** 另外三個小 mod 以同樣方式開各自的模式。這條路徑不帶根目錄與初始搜尋字，根目錄依 SR-02 決定。〔未驗證〕
 - **KY-03** `mod:aidea` 區段有 24 個鍵，對應 CM 章的指令，與 `mods/aidea/editor.js` 的 `KEYS` 一致。目的是在編輯窗格有焦點時蓋過同鍵的全域功能：⌘W（關分頁）、⌘D（分割窗格）、⌘B（開關側欄）、⌘[ 與 ⌘]（切換 agent）、⌘1（選第一個分頁）、⌘/（說明）、⇧⌘[ 與 ⇧⌘]（切換分頁）。〔未驗證〕
-- **KY-04** 命令面板有七個項目：`aidea: Add to This Layout`（見 LS 章）、`aidea: Toggle Git Panel`（`layout.toggle` 帶 `{ "id": "aidea-git-panel" }`，見 GP-01），以及：`aidea: Open Editor Beside (split right)`、`aidea: Go to File…`、`aidea: Go to Symbol…`、`aidea: Find in Files…`、`aidea: Recent Files…`。〔已驗證〕（前六項；`aidea: Toggle Git Panel` 未驗證）
+- **KY-04** 命令面板有七個項目：`aidea: Add to This Layout`（見 LS 章）、`agita: Toggle Git Panel`（`layout.toggle` 帶 `{ "id": "aidea-git-panel" }`，見 GP-01），以及：`aidea: Open Editor Beside (split right)`、`aidea: Go to File…`、`aidea: Go to Symbol…`、`aidea: Find in Files…`、`aidea: Recent Files…`。〔已驗證〕（前六項；`agita: Toggle Git Panel` 未驗證，以前的名稱是 `aidea: Toggle Git Panel`）
 
 四個小 mod 存在的原因：`keys.json` 的鍵只能用名稱開一個 mod，不能帶參數，所以沒辦法直接指定搜尋模式。
 
@@ -514,7 +516,7 @@ Herdr 的編輯器元件能做的：讀寫內容、讀寫選取範圍、取代�
 - **KI-11** 透過全域鍵開搜尋彈窗時，不會帶入編輯器內選取的文字；只有工具列按鈕與 `aidea.symbols`、`aidea.text` 指令會（見 CM-22、KY-05）。
 - **KI-12** 檔案被刪除後的存檔行為沒有確認過（見 FS-11）。
 - **KI-14** 同一個根目錄開了兩個編輯窗格時，它們共用同一份「開著的分頁」紀錄（PN-07），後寫入的會蓋掉先寫入的。其中一個窗格重新載入後，還原到的可能是另一個窗格的分頁清單。
-- **KI-15** `mod.json` 的 `focusable` 對所有畫面都生效，所以用鍵盤在窗格間移動焦點（`pane.go`）時，分頁列的 `aidea` 按鈕區塊也可能被當成目標。skillshare 的按鈕是同樣的設定。
+- **KI-15** `mod.json` 的 `focusable` 對所有畫面都生效，所以用鍵盤在窗格間移動焦點（`pane.go`）時，分頁列的 `aidea` 按鈕區塊也可能被當成目標。skillshare 的按鈕是同樣的設定，agita 按鈕區塊也有同樣的限制。
 - **KI-13** 衝突橫幅若是因為存檔被拒而出現，在下一次磁碟檢查（最多 2 秒）之前按 `Load disk version` 只會關掉橫幅，不會載入磁碟上的內容（見 FS-09）。
 - **KI-16** 編輯窗格比 380px 更窄時，符合處面板裡符合的那段文字可能被裁到看不見（見 CM-38）。
 - **KI-17** 一行以名稱結尾時（例如 `class Foo extends Bar`），按著 ⌘ 點那一行右邊的空白，游標落在行尾緊貼著最後一個名稱，會對它跳轉。元件不回報滑鼠實際點在哪，分不出來。
@@ -530,9 +532,9 @@ Herdr 的編輯器元件能做的：讀寫內容、讀寫選取範圍、取代�
 - **KI-28** 監看啟動失敗（超過 Herdr 同時監看的上限、平台不支援）或被 Herdr 回收時，編輯器不會自己重試，直到監看對象改變（換專案、關開專案樹、收起再顯示面板）才再試一次。這段期間專案樹只靠回到視窗時的重讀（UI-44）、展開時的重讀（UI-43）與編輯器內的操作更新。這個情況沒有實際試過（見 UI-47）。
 - **KI-29** 子資料夾裡的 `.git`（例如子模組）不被忽略，它的變動會觸發更新；只有專案自己的頂層 `.git` 被忽略（見 UI-45）。
 - **KI-30** 大量變動下的表現只在模擬的專案量過（6043 個檔案、分支差 4503 個檔案、一次建立 20000 個檔案），量的是 Herdr 的 CPU 用量，不是打字時的手感；真實的工作專案沒有量過。被 `.gitignore` 忽略的資料夾（`node_modules`、`vendor`）的變動也會觸發更新。
-- **KI-31** git 面板的 fetch 不支援需要互動輸入的認證：`exec` 沒有終端機，`GIT_TERMINAL_PROMPT=0` 讓 git 直接失敗；SSH 的 passphrase 提示不受這個變數控制，靠 120 秒的逾時收尾。失敗時顯示 git 的訊息（見 GP-44）。
-- **KI-32** git 面板不支援遠端機器上的 repo：`exec` 只在本機執行，`L.gitRoot` 也只看本機（見 GP-05）。
+- **KI-31** agita 的 fetch 不支援需要互動輸入的認證：`exec` 沒有終端機，`GIT_TERMINAL_PROMPT=0` 讓 git 直接失敗；SSH 的 passphrase 提示不受這個變數控制，靠 120 秒的逾時收尾。失敗時顯示 git 的訊息（見 GP-44）。
+- **KI-32** agita 不支援遠端機器上的 repo：`exec` 只在本機執行，`L.gitRoot` 也只看本機（見 GP-05）。
 - **KI-33** Smart Checkout 成功之後，原本已暫存（`git add` 過）的修改變成未暫存，原本已暫存的新檔案變成未追蹤的檔案；工作目錄的內容都帶過去了，暫存的狀態不保留。已暫存的版本與工作目錄不同時，原本的狀態另存成一筆 stash（見 GP-52、GP-53）。
-- **KI-34** git 面板沒有 Force Checkout（丟掉修改直接切換），留到之後與其他會丟東西的操作一起做；被擋住時只有 `Smart Checkout` 與 `Don't Checkout`（見 GP-48）。同名的本地分支有遠端沒有的提交時，`Checkout` 只切過去並說明，沒有 JetBrains 的「Drop Local Commits」與「Rebase onto Remote」（見 GP-39）。
+- **KI-34** agita 沒有 Force Checkout（丟掉修改直接切換），留到之後與其他會丟東西的操作一起做；被擋住時只有 `Smart Checkout` 與 `Don't Checkout`（見 GP-48）。同名的本地分支有遠端沒有的提交時，`Checkout` 只切過去並說明，沒有 JetBrains 的「Drop Local Commits」與「Rebase onto Remote」（見 GP-39）。
 - **KI-35** Smart Checkout 帶過去的修改有衝突時，衝突的檔案要在 `aidea` 編輯器裡自己解，沒有三欄式的合併工具；只提供 `Keep Changes` 與 `Roll Back`（見 GP-58）。
 - **KI-37** 版面巢狀太深、`run()` 寫不進去而改走 `herdr-app` 的 layout（例如 `main` 的複製品），在命令送出到命令列程式實際套用之間（實測約 50 毫秒，逾時上限設 5 秒）切換 layout 的話，寫入可能落在切過去的那一個、取代它的版面。命令在送出前會確認顯示的仍是目標 layout，並把逾時設短，但 `layout.set` 不能指定 layout 名稱，空窗無法消除。逾時之後子程序有沒有被終止、會在多久之後套用，取決於沒有文件的行為，沒有驗證，所以不能說空窗最長 5 秒。這種情況發生時，「layout 換了」通知寫的「Run the command again there」是錯的建議：被換掉的是切過去的那個 layout，它的版面已經被覆蓋，再執行並不能還原。不深的 layout 走 `run()`，沒有新增這個空窗（命令在 `run()` 回傳之後才套用，這跟這個 change 之前相同）。〔未驗證〕（由程式推得，沒有在實機上重現）

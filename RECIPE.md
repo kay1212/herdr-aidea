@@ -18,7 +18,7 @@
 
 沒有開檔時，主體顯示專案資料夾名稱與十條快捷鍵提示。
 
-底部 git 面板是另一個畫面，見下方「底部 git 面板（選用）」。
+agita（底部 git 面板）是另一個畫面，見下方「agita（底部 git 面板，選用）」。
 
 專案樹會自動跟上編輯器以外的變動（終端機、別的程式建立、刪除、改名、搬移檔案），不需要操作；展開資料夾時與 Herdr 視窗從別的 app 切回來時也會重新讀取。專案自己的 `.git` 裡的變動不觸發更新。
 
@@ -55,7 +55,7 @@
 
 Esc 先關右鍵選單，再關指令列，最後關結果面板。
 
-全域鍵：cmd-shift-e 在目前窗格右邊分割出編輯器；cmd-alt-e 顯示或隱藏停靠面板、cmd-alt-g 顯示或隱藏底部 git 面板（layout 裡要有對應的節點，見下方）；cmd-shift-o、cmd-o、cmd-shift-f、cmd-e 分別開搜尋彈窗的檔案、符號、全文、最近檔案模式。
+全域鍵：cmd-shift-e 在目前窗格右邊分割出編輯器；cmd-alt-e 顯示或隱藏停靠面板、cmd-alt-g 顯示或隱藏 agita（layout 裡要有對應的節點，見下方）；cmd-shift-o、cmd-o、cmd-shift-f、cmd-e 分別開搜尋彈窗的檔案、符號、全文、最近檔案模式。
 
 專案樹右鍵選單：在專案樹的檔案、資料夾或空白處按右鍵，選單出現在滑鼠位置；空白處的對象是專案根目錄。十一個項目，依對象顯示；分隔線把它們分成五組（新增；剪貼與路徑；搜尋；改名；刪除），Delete… 自成最後一組：
 
@@ -92,20 +92,27 @@ Esc 先關右鍵選單，再關指令列，最後關結果面板。
 
 要讓目前的 layout 有它，打開命令面板執行 `aidea: Add to This Layout`：
 
-- 按鈕加在分頁列區塊（id 是 `tabs`）的右邊，面板加在顯示目前分頁的區塊右邊，底部 git 面板加在顯示目前分頁的區塊所在 `column` 裡、包含該區塊的那個子節點的正下方，並登記終端機連結。
+- `aidea` 按鈕加在分頁列區塊（id 是 `tabs`）的右邊，`agita` 按鈕緊接在 `aidea` 按鈕的右邊（沒有 `aidea` 按鈕時加在分頁列區塊右邊）；面板加在顯示目前分頁的區塊右邊，agita 面板加在顯示目前分頁的區塊所在 `column` 裡、包含該區塊的那個子節點的正下方，並登記終端機連結。
 - 寫入先直接交給 Herdr；只有 layout 巢狀太深（例如 Herdr 預設的 `main`，直接寫會超過 Herdr 對參數的深度上限）時才改用命令列程式 `herdr-app`（要在 PATH 上）。這時如果 `herdr-app` 無法執行，通知會說這個 layout 太深、無法直接寫入、`herdr-app` 無法執行與原因，請改照下面的手動步驟。任何失敗都會以 `Could not change "<layout>"` 的通知說明原因。
 - 目前是 Herdr 內建的 layout（`main`、`terminals`、`win98`）時，會先複製成 `<名稱>-aidea` 再加，因為內建的 layout 不能改結構。
-- 放底部 git 面板的那個 `column` 是 `resizable: false`（例如 `pixel-hq`、Herdr 預設的 `main`）時，命令把工作區那一列與 git 面板包進新的 `column`（`aidea-git-split`），面板的上緣才拖得動；以前版本放進去而拖不動的 layout，再執行一次就補救。
-- 找不到分頁列區塊時不加按鈕，用 cmd-alt-e 開關面板；往上找不到任何 `column` 時不加底部 git 面板，其餘照加；通知會說明缺了哪一項。找不到放右側面板的位置時什麼都不改，並用通知說明。
-- 已經加過的不會重複加，只補缺的（例如以前加過按鈕與右側面板的 layout，再執行一次只會多出底部 git 面板）。
+- 放 agita 的那個 `column` 是 `resizable: false`（例如 `pixel-hq`、Herdr 預設的 `main`）時，命令把工作區那一列與 agita 面板包進新的 `column`（`aidea-git-split`），agita 的上緣才拖得動；以前版本放進去而拖不動的 layout，再執行一次就補救。
+- 找不到分頁列區塊時不加兩顆按鈕，用 cmd-alt-e 與 cmd-alt-g 開關面板；往上找不到任何 `column` 時不加 agita 面板與 agita 按鈕，其餘照加；通知會說明缺了哪一項。找不到放右側面板的位置時什麼都不改，並用通知說明。
+- 已經加過的不會重複加，只補缺的（例如以前加過按鈕與右側面板的 layout，再執行一次只會多出 agita 面板與 agita 按鈕）。
 
-命令做不到的 layout（例如分頁列或工作區放在 `stack` 裡），手動在該 layout 檔（`layouts/<名稱>.json`）加三個節點。改之前先備份；Herdr 存檔即時生效。
+命令做不到的 layout（例如分頁列或工作區放在 `stack` 裡），手動在該 layout 檔（`layouts/<名稱>.json`）加四個節點。改之前先備份；Herdr 存檔即時生效。
 
 分頁列所在的 `row` 裡，放在分頁區塊之後：
 
 ```json
 { "id": "aidea-toggle", "type": "block", "size": { "px": 84 },
   "content": { "mod": "aidea", "props": { "role": "toggle" } } }
+```
+
+`agita` 按鈕放在 `aidea-toggle` 之後（沒有 `aidea-toggle` 時放在分頁區塊之後）。layout 沒有 `aidea-git-panel` 時不要加，按鈕只會是停用外觀：
+
+```json
+{ "id": "agita-toggle", "type": "block", "size": { "px": 84 },
+  "content": { "mod": "aidea", "props": { "role": "git-toggle" } } }
 ```
 
 內容區的 `row` 裡，放在終端區塊之後：
@@ -120,9 +127,9 @@ Esc 先關右鍵選單，再關指令列，最後關結果面板。
 
 面板節點的 `id` 必須是 `aidea-panel`，按鈕與開檔都靠它找面板。
 
-底部 git 面板：從顯示目前分頁的區塊（`content.tab` 是 `"active"`）往上找第一個 `column`，把下面這個節點放進那個 `column` 的 `children`，緊接在「包含該區塊的那個子節點」之後。右側面板已經把工作區包進 `row`（`aidea-work`）的話，那個 `row` 就是要找的子節點；中間隔著 `stack` 不影響。往上找不到任何 `column` 就沒有地方放，只用右側面板即可。
+agita 面板：從顯示目前分頁的區塊（`content.tab` 是 `"active"`）往上找第一個 `column`，把下面這個節點放進那個 `column` 的 `children`，緊接在「包含該區塊的那個子節點」之後。右側面板已經把工作區包進 `row`（`aidea-work`）的話，那個 `row` 就是要找的子節點；中間隔著 `stack` 不影響。往上找不到任何 `column` 就沒有地方放，只用右側面板即可。
 
-那個 `column` 有 `"resizable": false` 時，它的邊界都不能拖，面板的上緣也就拖不動。這時不要直接插進去，改成把「包含該區塊的那個子節點」與 git 面板一起包進一個新的 `column`，放在那個子節點原本的位置：把那個子節點的 `size`、`min`、`max` 搬到新的 `column` 上（子節點本身不留尺寸設定），外層有 `gap` 時新的 `column` 也寫同一個值，新的 `column` 不寫 `resizable`。外層的 `resizable` 與其他子節點都不動。
+那個 `column` 有 `"resizable": false` 時，它的邊界都不能拖，面板的上緣也就拖不動。這時不要直接插進去，改成把「包含該區塊的那個子節點」與 agita 面板一起包進一個新的 `column`，放在那個子節點原本的位置：把那個子節點的 `size`、`min`、`max` 搬到新的 `column` 上（子節點本身不留尺寸設定），外層有 `gap` 時新的 `column` 也寫同一個值，新的 `column` 不寫 `resizable`。外層的 `resizable` 與其他子節點都不動。
 
 ```json
 { "id": "aidea-git-split", "type": "column",
@@ -143,9 +150,9 @@ Esc 先關右鍵選單，再關指令列，最後關結果面板。
 
 節點的 `id` 必須是 `aidea-git-panel`，按鍵與命令都靠它找面板。放在直向的 `column` 裡時 `size.px` 是高度，可以用滑鼠拖曳面板的上緣調整（`min`、`max` 限制範圍）。另外在 layout 的根節點加上 `"link_handlers": ["aidea"]`（已有清單就把 `"aidea"` 加進去），終端機連結才會送到編輯器。
 
-**底部 git 面板（選用）：**
+**agita（底部 git 面板，選用）：**
 
-停靠在視窗底部、橫跨終端機與右側停靠面板下方的 git 視窗，行為與用詞盡量對齊 JetBrains 的 Git 視窗。用 cmd-alt-g 或命令面板的 `aidea: Toggle Git Panel` 顯示或隱藏；layout 裡沒有 `aidea-git-panel` 節點時按鍵與命令沒有效果。隱藏時不執行任何 git 指令。
+停靠在視窗底部、橫跨終端機與右側停靠面板下方的 git 視窗，行為與用詞盡量對齊 JetBrains 的 Git 視窗。用 cmd-alt-g、分頁列的 `agita` 按鈕或命令面板的 `agita: Toggle Git Panel` 顯示或隱藏；layout 裡沒有 `aidea-git-panel` 節點時按鍵與命令沒有效果。隱藏時不執行任何 git 指令。
 
 面板顯示焦點所在終端機的資料夾所屬的 git repo，由左到右三欄（寬度可拖曳，會記住）：
 
@@ -166,18 +173,18 @@ Esc 先關右鍵選單，再關指令列，最後關結果面板。
 
 **用什麼做的：**
 
-- `mods/aidea/`：`main.js` 依 `props()` 選畫面（`role: "toggle"` 是分頁列的按鈕，`view: "search"` 是搜尋彈窗，`view: "confirm"` 是刪除的確認彈窗，其餘是編輯器；`role: "dock"` 讓編輯器以停靠面板的方式運作，`role: "git"` 是底部 git 面板）；`gitview.js`（`GitView`，底部 git 面板的畫面與狀態）、`gitactions.js`（面板的右鍵選單、訊息區與會改動 repo 的操作，把 Herdr 的 `exec` 包成執行函式）、`git.js` 與 `gitflow.js`（不匯入 Herdr 的 git 邏輯：`git.js` 組參數、解析輸出、分支樹與切換計畫；`gitflow.js` 是切換與 Smart Checkout 的流程，只匯入 `git.js`，兩者都可用 `node --test` 測）；`editor.js`、`search.js`、`lib.js`、`link.js`、`toggle.js`、`setupview.js`（`view: "setup"`，把按鈕與面板加進目前的 layout）、`treemenu.js`（專案樹右鍵選單的畫面、動作與操作後的同步）、`confirmview.js`（`view: "confirm"`，刪除的確認彈窗，只顯示訊息與按鈕，回覆寫進 shared 狀態 `aidea.confirm`）、`dock.js`、`setup.js`、`tree.js` 與 `fsops.js`（不匯入 Herdr 的判斷邏輯與檔案操作，可用 `node --test` 測；`tree.js` 是選單項目、名稱檢查、路徑改寫等判斷，`fsops.js` 是建立、精確搬移、複製、移到垃圾桶，`exec` 由呼叫的人傳入）；`mod.json` 有 `"place": "none"`、`"focusable": true`、`link_handlers` 與七個 `palette` 項目。
+- `mods/aidea/`：`main.js` 依 `props()` 選畫面（`role: "toggle"` 是分頁列的 `aidea` 按鈕，`role: "git-toggle"` 是 `agita` 按鈕，`view: "search"` 是搜尋彈窗，`view: "confirm"` 是刪除的確認彈窗，其餘是編輯器；`role: "dock"` 讓編輯器以停靠面板的方式運作，`role: "git"` 是 agita）；`gitview.js`（`GitView`，agita 的畫面與狀態）、`gitactions.js`（面板的右鍵選單、訊息區與會改動 repo 的操作，把 Herdr 的 `exec` 包成執行函式）、`git.js` 與 `gitflow.js`（不匯入 Herdr 的 git 邏輯：`git.js` 組參數、解析輸出、分支樹與切換計畫；`gitflow.js` 是切換與 Smart Checkout 的流程，只匯入 `git.js`，兩者都可用 `node --test` 測）；`editor.js`、`search.js`、`lib.js`、`link.js`、`toggle.js`、`setupview.js`（`view: "setup"`，把按鈕與面板加進目前的 layout）、`treemenu.js`（專案樹右鍵選單的畫面、動作與操作後的同步）、`confirmview.js`（`view: "confirm"`，刪除的確認彈窗，只顯示訊息與按鈕，回覆寫進 shared 狀態 `aidea.confirm`）、`dock.js`、`setup.js`、`tree.js` 與 `fsops.js`（不匯入 Herdr 的判斷邏輯與檔案操作，可用 `node --test` 測；`tree.js` 是選單項目、名稱檢查、路徑改寫等判斷，`fsops.js` 是建立、精確搬移、複製、移到垃圾桶，`exec` 由呼叫的人傳入）；`mod.json` 有 `"place": "none"`、`"focusable": true`、`link_handlers` 與七個 `palette` 項目。
 - `mods/aidea-files`、`aidea-symbols`、`aidea-text`、`aidea-recent`：1×1 的 popup，呼叫 `openOverlay({ mod: "aidea", kind: "dialog", frame: "none", width: 860, height: 0.74, props: { view: "search", mode } })` 後關掉自己。按鍵可以用名稱開 mod，但不能帶 props。
 - `mods/aidea-setup`：同樣是 1×1 的 popup，開 `{ mod: "aidea", kind: "popup", frame: "none", width: 1, height: 1, props: { view: "setup" } }` 後關掉自己。
 - 編輯窗格的 props：`{ root }`。搜尋彈窗的 props：`{ view: "search", mode, root?, seed? }`。確認彈窗的 props：`{ view: "confirm", token, title, detail, yes }`（`detail` 顯示對象的相對路徑加 `will be moved to the Trash.`），由編輯器的 Delete… 以 `openOverlay({ mod: "aidea", kind: "dialog", frame: "none", width: 420, height: 170, props })` 開出。
 - 來自 `gpui-kit`：`View`、`div`。
 - 來自 `gpui-base`：`Editor`、`EditorState`、`Input`、`InputState`、`ScrollHandle`、`Scrollbar`、`v_virtual_list`、`VirtualListScrollHandle`、`h_resizable`、`resizable_panel`、`v_flex`、`h_flex`。
 - 來自 `herdr`：`exec`、`readTextFile`、`writeTextFile`、`nextCommand`、`openOverlay`、`closeOverlay`、`panes`、`focused`、`spaces`、`shared`、`setShared`、`run`、`props`、`theme`、`settings`、`window`、`checking`、`watchFolder`、`layout`、`layouts`、`notify`。
-- 執行的 app 指令：`tab.new`、`tab.select`、`pane.focus`、`layout.toggle`（命令面板的 `aidea: Toggle Git Panel` 與 cmd-alt-g 也用它）、`layout.show`、`layout.hide`、`layout.set`、`layout.clone`。
-- 執行的外部程式：`git`（git 面板：讀取用 `for-each-ref`、`remote`、`symbolic-ref`、`rev-parse`、`rev-list --count`、`log`、`show`，都加 `--no-optional-locks`；改動用 `switch`、`merge --ff-only`、`fetch --all --prune`，Smart Checkout 另用 `stash create`、`stash store`、`stash list`、`update-ref`、`diff`（`--cached --quiet`、`--name-only`）、`reset`、`restore`、`read-tree`、`rev-parse`，並以 `env LC_ALL=C` 執行）、`rg`、`codegraph`（`query`、`callers`，帶 `--json`）、`git rev-parse --show-toplevel`、`git ls-files`、`ls -1Ap`、`test -d`、`test -f`（diff 分頁的 `Open File`）、`sh -c`（把 `rg` 接到 `head`；建立檔案時用 noclobber）、`perl -e`（精確搬移：只用 `rename`，目的已存在就拒絕）、`mkdir`、`cp -R`、`rm -rf`、`rmdir`（右鍵選單的建立、複製與清理暫存資料夾）、`/usr/bin/trash -s`（右鍵選單的 Delete…）。
-- shared 狀態：`aidea.panes`（根目錄 → 窗格 id）、`aidea.open`（最近一次開檔要求）、`aidea.diff`（最近一次開 diff 分頁的要求）、`aidea.recent`（根目錄 → 最多 40 個路徑）。localStorage：`aidea.tabs:<根目錄>`；git 面板另有 `aidea.git.cols`（左右兩欄的寬度）與 `aidea.git:<根目錄>`（選到的分支與收合的資料夾）。Smart Checkout 進行中會在 repo 裡留一個 `refs/aidea/smart-checkout/<代號>` 的備份 ref，結束時移除（怎麼取回見 `docs/internals.md`）。
+- 執行的 app 指令：`tab.new`、`tab.select`、`pane.focus`、`layout.toggle`（分頁列的 `agita` 按鈕、命令面板的 `agita: Toggle Git Panel` 與 cmd-alt-g 也用它）、`layout.show`、`layout.hide`、`layout.set`、`layout.clone`。
+- 執行的外部程式：`git`（agita：讀取用 `for-each-ref`、`remote`、`symbolic-ref`、`rev-parse`、`rev-list --count`、`log`、`show`，都加 `--no-optional-locks`；改動用 `switch`、`merge --ff-only`、`fetch --all --prune`，Smart Checkout 另用 `stash create`、`stash store`、`stash list`、`update-ref`、`diff`（`--cached --quiet`、`--name-only`）、`reset`、`restore`、`read-tree`、`rev-parse`，並以 `env LC_ALL=C` 執行）、`rg`、`codegraph`（`query`、`callers`，帶 `--json`）、`git rev-parse --show-toplevel`、`git ls-files`、`ls -1Ap`、`test -d`、`test -f`（diff 分頁的 `Open File`）、`sh -c`（把 `rg` 接到 `head`；建立檔案時用 noclobber）、`perl -e`（精確搬移：只用 `rename`，目的已存在就拒絕）、`mkdir`、`cp -R`、`rm -rf`、`rmdir`（右鍵選單的建立、複製與清理暫存資料夾）、`/usr/bin/trash -s`（右鍵選單的 Delete…）。
+- shared 狀態：`aidea.panes`（根目錄 → 窗格 id）、`aidea.open`（最近一次開檔要求）、`aidea.diff`（最近一次開 diff 分頁的要求）、`aidea.recent`（根目錄 → 最多 40 個路徑）。localStorage：`aidea.tabs:<根目錄>`；agita 另有 `aidea.git.cols`（左右兩欄的寬度）與 `aidea.git:<根目錄>`（選到的分支與收合的資料夾）。Smart Checkout 進行中會在 repo 裡留一個 `refs/aidea/smart-checkout/<代號>` 的備份 ref，結束時移除（怎麼取回見 `docs/internals.md`）。
 - `keys.json`：`global` 七個鍵，以及與 `editor.js` 的 `KEYS` 陣列一致的 `mod:aidea` 區段 24 個鍵。
-- 圖檔：`mods/aidea/open-aidea.svg`（按鈕圖示，16×16 全彩）。不連網路。
+- 圖檔：`mods/aidea/aidea.svg`、`mods/aidea/agita.svg`（兩顆按鈕的圖示，16×16 全彩）。不連網路。
 
 **注意事項：**
 
@@ -211,4 +218,4 @@ Esc 先關右鍵選單，再關指令列，最後關結果面板。
 - 在終端機建立或刪除專案裡的檔案，專案樹幾秒內自動跟上；收合的資料夾再展開、切到別的 app 再切回 Herdr 時也會重讀。
 - 以 `{"name":"aidea-files"}` 執行 `mod.open` 會出現搜尋彈窗；四個模式都有結果與預覽。
 - 從彈窗開檔會開在該根目錄既有的編輯窗格。
-- layout 有 `aidea-git-panel` 節點時，以 `layout.toggle` 帶 `{"id":"aidea-git-panel"}` 顯示它，面板列出目前專案的分支與提交；再切換一次隱藏，再顯示後選取的分支與提交不變。（git 面板還沒有在實機上確認過，見 `docs/spec.md` 的 GP 章。）
+- layout 有 `aidea-git-panel` 節點時，以 `layout.toggle` 帶 `{"id":"aidea-git-panel"}` 顯示它，面板列出目前專案的分支與提交；再切換一次隱藏，再顯示後選取的分支與提交不變。（agita 還沒有在實機上確認過，見 `docs/spec.md` 的 GP 章。）
