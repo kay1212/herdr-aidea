@@ -388,7 +388,7 @@ export class GitView {
     const head = repo?.head;
     const current = this.headerText();
     return h_flex().h(28).flex_none().px(10).gap(8).items_center().border_b(1).border_color(t.border).bg(t.chrome).text_size(12)
-      .child(div().font_semibold().child("Git"))
+      .child(div().font_semibold().child("agita"))
       .when(Boolean(repo), (el) => el
         .child(div().text_color(t.muted).child(L.basename(repo.root)))
         .child(div().flex_1().min_w(0).truncate().text_color(head?.kind === "detached" ? t.ansi3 ?? t.foreground : t.dim).child(current)))

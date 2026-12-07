@@ -15,9 +15,10 @@ Herdr 內的 JetBrains 風格程式編輯器。2026-11-27 建立，Kay 自用。
 ```
 mods/aidea/
   mod.json     manifest：focusable、連結處理規則、命令面板項目
-  main.js      進入點，依 props().view 選擇畫面（編輯窗格、search、setup、confirm，另有 toggle、dock 與 git）
+  main.js      進入點，依 props().view 選擇畫面（編輯窗格、search、setup、confirm，另有 toggle、git-toggle、dock 與 git）
   editor.js    編輯窗格（EditorView）
   search.js    搜尋彈窗（SearchView）
+  toggle.js    分頁列的兩顆按鈕（ToggleView：aidea 與 agita，見 1.5）；圖檔 aidea.svg、agita.svg 在同一個資料夾
   lib.js       共用函式：檔案清單、rg、CodeGraph、大綱解析、文字位置換算
   find.js      檔案內尋找的純邏輯，不匯入 Herdr 模組（測試在 tests/find.test.mjs）
   click.js     點擊跳轉的判斷邏輯，不匯入 Herdr 模組（測試在 tests/click.test.mjs）
@@ -29,10 +30,10 @@ mods/aidea/
   fsops.js     檔案操作（建立、精確搬移、複製、丟進垃圾桶），完全沒有 import，exec 由呼叫的人傳入（測試在 tests/fsops.test.mjs，對暫存資料夾的真實檔案執行）
   treemenu.js  右鍵選單的畫面、各項目的動作、操作後的同步（見 1.7）
   difftab.js   編輯窗格裡的 diff 分頁：開分頁、讀 diff、畫 diff、釋放捲動 handle（見 3 的「diff 分頁」與 12.11）
-  gitview.js   底部 git 面板（GitView）：畫面、每個 repo 的狀態、重新整理與輪詢（見 12）
-  gitactions.js git 面板的右鍵選單、新分支輸入列、訊息區與會改動 repo 的操作；把 Herdr 的 exec 包成執行函式（見 12）
+  gitview.js   agita（底部 git 面板，GitView）：畫面、每個 repo 的狀態、重新整理與輪詢（見 12）
+  gitactions.js agita 的右鍵選單、新分支輸入列、訊息區與會改動 repo 的操作；把 Herdr 的 exec 包成執行函式（見 12）
   gitscript.js git-script 命令：照 .git/aidea-script.json 走面板的點擊路徑，把畫面狀態寫進 .git/aidea-script.out.json（見 12.12）
-  git.js       git 面板的純邏輯：組參數、解析輸出、分支樹、diff 列、切換計畫、git-script 的步驟檢查與畫面狀態；完全沒有 import（測試在 tests/git.test.mjs 與 tests/gitscript.test.mjs）
+  git.js       agita 的純邏輯：組參數、解析輸出、分支樹、diff 列、切換計畫、git-script 的步驟檢查與畫面狀態；完全沒有 import（測試在 tests/git.test.mjs 與 tests/gitscript.test.mjs）
   gitflow.js   切換與 Smart Checkout 的流程（runPlan、smartCheckout、keepChanges、rollBack），只匯入 git.js（測試在 tests/gitflow.test.mjs，對暫存目錄的真 repo 執行）
   confirmview.js 刪除的確認彈窗（ConfirmView）：只顯示訊息與兩個按鈕，把回覆寫進 shared 狀態，不碰檔案（見 1.7 的「刪除」）
 
@@ -47,7 +48,8 @@ mods/aidea-setup/
 
 ## 1.5 停靠面板（2026-12-01 新增）
 
-- `main.js` 依 `props()` 多兩個分支：`role: "toggle"` 用 `toggle.js` 的 `ToggleView`；`role: "dock"` 仍是 `EditorView`，只是 `this.dock` 為真。
+- `main.js` 依 `props()` 多兩個分支：`role` 是 `"toggle"` 或 `"git-toggle"` 用 `toggle.js` 的 `ToggleView`；`role: "dock"` 仍是 `EditorView`，只是 `this.dock` 為真。
+- `ToggleView` 一個 class、兩種設定：`init` 依 `props().role` 從 `BUTTONS` 取設定，沒認得的 role 退回 `toggle`。`toggle` 是元素 id `aidea-toggle-button`、圖檔 `mods/aidea/aidea.svg`、文字 `aidea`、面板 `aidea-panel`；`git-toggle` 是 `agita-toggle-button`、`mods/aidea/agita.svg`、`agita`、`aidea-git-panel`。外觀都由 `dock.js` 的 `panelState(layout(), 面板 id)` 決定（顯示是選取色、隱藏是一般色、layout 沒有那個節點是半透明且不能按），點擊執行 `layout.toggle` 帶那個面板的 id，與 ⌥⌘G、⌥⌘E 走同一個命令。不另寫 class，因為兩顆按鈕只差這四個值；也不把兩顆畫在同一個節點，因為已經裝好的 layout 裡 `aidea-toggle` 的寬度寫死 84px，得改既有節點。
 - **工作區**：一個專案根目錄的全部狀態（`root`、`tabs`、`active`、`bar`、`panel`、`back`、`forward`、`cursor`、`tree`、`focusOn`）放在 `newWorkspace()` 產生的物件裡。`EditorView` 上同名的屬性是檔尾用 `Object.defineProperty` 定義的存取子，讀寫的都是 `this.ws`。換專案就是換 `this.ws`。
 - 非同步工作跨過 `await` 之後不能再讀 `this.root` 或 `this.tree`（可能已經換了工作區）：先把 `this.ws`、`root`、`tree` 存進區域變數，回來後比對 `this.ws` 是否還是同一個。`loadDir`、`definition`、`usages` 都這樣做。
 - 面板模式：`this.workspaces`（根目錄 → 工作區）、`this.order`（最近使用順序）、`this.blank`（沒有專案時的空工作區）。`follow()` 在 400ms 的 `tick` 裡算情境，變了才 `switchTo()`；`this.moves` 用來丟掉過期的非同步切換。
@@ -68,20 +70,26 @@ mods/aidea-setup/
 
 **判斷（`setup.js`）**
 
-- `planSetup(tree)`：輸入 `layout()` 的樹，回傳新的樹與 `added`（`button`、`panel`、`git`、`gitSplit`、`links`）、`missing`、`changed`、`complete`。不改動輸入。
-- 定位點：按鈕找 id 是 `tabs` 的區塊，面板找 `content.tab === "active"` 的區塊。不用 mod 名稱找，因為每個 layout 的分頁列 mod 都不同。
+- `planSetup(tree)`：輸入 `layout()` 的樹，回傳新的樹與 `added`（`button`、`gitButton`、`panel`、`git`、`gitSplit`、`links`）、`missing`、`changed`、`complete`。不改動輸入。
+- 定位點：`aidea` 按鈕找 id 是 `tabs` 的區塊，面板找 `content.tab === "active"` 的區塊。不用 mod 名稱找，因為每個 layout 的分頁列 mod 都不同。
 - 上一層是 `row` 就插在後面；是 `column` 就包一層 `row`，把定位點的尺寸欄位搬到外層；是 `stack` 或定位點是根節點就不加。`stack` 用 `active` 指著直接子節點的 id，包一層會讓它指到不存在的子節點；根節點被取代會丟掉 `titlebar`、`link_handlers` 這些視窗層級的欄位。
-- 沒有地方放面板時三項都不加：沒有面板，按鈕與連結登記都沒有用。
-- `belowWork(tree)`：從工作區往上第一個 `column`（外層）與它裡面包含工作區的子節點（持有者）。它同時是「命令把 git 面板放在哪裡」的定義：放置與補救都用它，所以補救的判斷與放置不會各自漂移。
-- `wrapWithGit(column, holder, git, taken)`：唯一的包裝函式，放置與補救共用。建立 `aidea-git-split`（`freshId`，`type: "column"`，不寫 `resizable`），外層有 `gap` 就沿用，持有者的 `size`、`min`、`max` 搬到容器，容器取代持有者原本的位置，children 是持有者、git 面板。共用同一個函式，補救的結果才會和全新加入的結果一樣。為什麼要包：Herdr 的 `resizable: false` 讓那一層的每條邊界都不能拖，但不影響子層，所以面板要放進一個新的、可以拖的 `column` 裡。
+- 沒有地方放面板時其餘項目都不加：沒有面板，按鈕與連結登記都沒有用。
+- agita 按鈕（`gitButton()`，節點 `agita-toggle`）的放置規則：
+  - 加入的前提：layout 沒有 `agita-toggle`，而且這次執行之後 layout 會有 agita 面板，也就是 `hasGit || (!missing.panel && !missing.git)`。寫成這樣，右側面板放不進去（整批不加）時 `missing.gitButton` 也是假；agita 面板沒有地方放時按鈕不加，也不列為缺項，因為通知已經說 agita 沒有地方放。
+  - 錨點是 `aidea-toggle`（已經有的，或這次剛加的），沒有時是 `tabs`。錨點要等 `aidea` 按鈕放完才找：`aidea` 按鈕可能剛把 `tabs` 包進新的 `row`，放之前找到的 `tabs` 位置已經過期。
+  - 用同一個 `putBeside(錨點, gitButton(), { id: "aidea-tabs-row", fixed: true })`：上一層是 `row` 就插在錨點右邊，是 `column` 就包一個不可拖曳的 `row`。同一次加兩顆時，`aidea` 先放，agita 接在它右邊，兩顆在同一個 `row` 裡。
+  - `missing.gitButton`（要加但錨點放不下：沒有錨點，或錨點的上一層是 `stack`／根節點）在任何東西移動之前就判斷：`aidea` 按鈕這次會加時，加完它一定在 `row` 裡，所以看 `tabs` 放不放得下；不會加時錨點就是現有的 `aidea-toggle`。
+  - 每個回傳路徑的 `added` 與 `missing` 都帶 `gitButton`（輸入不是物件、沒有東西可加時是假）。
+- `belowWork(tree)`：從工作區往上第一個 `column`（外層）與它裡面包含工作區的子節點（持有者）。它同時是「命令把 agita 面板放在哪裡」的定義：放置與補救都用它，所以補救的判斷與放置不會各自漂移。
+- `wrapWithGit(column, holder, git, taken)`：唯一的包裝函式，放置與補救共用。建立 `aidea-git-split`（`freshId`，`type: "column"`，不寫 `resizable`），外層有 `gap` 就沿用，持有者的 `size`、`min`、`max` 搬到容器，容器取代持有者原本的位置，children 是持有者、agita 面板。共用同一個函式，補救的結果才會和全新加入的結果一樣。為什麼要包：Herdr 的 `resizable: false` 讓那一層的每條邊界都不能拖，但不影響子層，所以面板要放進一個新的、可以拖的 `column` 裡。
 - 放置：外層 `resizable === false` 才呼叫 `wrapWithGit`，否則直接插在持有者後面、行為與以前相同；`added.gitSplit` 只在包了容器時為真（新加入或補救）。
 - 補救（`misplacedGit`）：三個條件都成立才動手。(1) layout 已經有 `aidea-git-panel`；(2) 它的上一層就是 `belowWork(tree).column`，而且那個 `column` 是 `resizable: false`；(3) 外層裡緊接在它前面的子節點就是 `belowWork(tree).holder`。只看「前一個子節點包含工作區」不夠：使用者把面板搬到更外層的 `column`、緊接在整個工作區塊後面時也會成立，那不是命令放的位置，不該動。右側面板沒有地方放時（`missing.panel`）整個 `added` 是 `none`，也不補救。
-- 定位的時機：git 面板的放置與補救都排在按鈕與右側面板之後，並重新呼叫 `belowWork`。右側面板可能剛把工作區包進 `aidea-work` 這個 `row`，事先記下的持有者到那時已經不是外層的直接子節點；用更新後的樹，容器包的才是 `aidea-work`，工作區原本的尺寸最後落在容器上。
-- `complete` 維持「四項都在」，不看能不能拖。使用者自己把面板搬進拖不動的層是他的選擇，不該每次執行都被當成沒裝好。
-- `landed` 多一項：`added.gitSplit` 為真時，寫入後 `aidea-git-panel` 的上一層必須是 `resizable !== false` 的 `column`。只做補救時沒有新增任何一項，只有這一條能判斷寫入有沒有成功。
-- 通知（`setupview.js`）：只做了補救（`gitSplit` 為真而其他 `added` 都為假）時標題是 `aidea git panel can now be resized in "<layout>"`，內文與等級仍用 `gaps(plan.missing)`；同時新增了別的項目就照原本的標題。
+- 定位的時機：agita 面板的放置與補救都排在按鈕與右側面板之後，並重新呼叫 `belowWork`。右側面板可能剛把工作區包進 `aidea-work` 這個 `row`，事先記下的持有者到那時已經不是外層的直接子節點；用更新後的樹，容器包的才是 `aidea-work`，工作區原本的尺寸最後落在容器上。
+- `complete` 維持「五項都在」（含 `agita-toggle`），不看能不能拖。使用者自己把面板搬進拖不動的層是他的選擇，不該每次執行都被當成沒裝好。
+- `landed` 多算 `gitButton`（`added.gitButton` 為真時寫入後要有 `agita-toggle`）；另外多一項：`added.gitSplit` 為真時，寫入後 `aidea-git-panel` 的上一層必須是 `resizable !== false` 的 `column`。只做補救時沒有新增任何一項，只有這一條能判斷寫入有沒有成功。
+- 通知（`setupview.js`）：只做了補救（`gitSplit` 為真而其他 `added` 都為假）時標題是 `agita can now be resized in "<layout>"`，內文與等級仍用 `gaps(plan.missing)`；同時新增了別的項目（包含只補了 agita 按鈕）就照原本的標題 `aidea added to …`。`gaps` 依序輸出 `No place for the aidea button: use ⌥⌘E.`（`missing.button`）、`No place for the agita button: use ⌥⌘G.`（`missing.gitButton`）、`No place for agita.`（`missing.git`），空白分隔。
 - `landed(tree, added)`：寫入後確認用。不能用「再跑一次 `planSetup` 看 `changed`」，沒有地方可加時 `changed` 也是假。
-- 節點內容寫在 `setup.js` 開頭，要與 `RECIPE.md` 的節點一致；容器節點由 `wrapWithGit` 建立，`RECIPE.md` 的容器範例也要一致。
+- 節點內容寫在 `setup.js` 開頭（按鈕、agita 按鈕、右側面板、agita 面板四個），要與 `RECIPE.md` 的節點一致；容器節點由 `wrapWithGit` 建立，`RECIPE.md` 的容器範例也要一致。
 
 **流程（`setupview.js`）**
 
@@ -401,7 +409,7 @@ mod 無法得知自己的窗格 id，所以：
 
 ### diff 分頁
 
-git 面板要看某個提交的某個檔案時，編輯器開一個 diff 分頁（`difftab.js` 的 `openDiffTab`）。分頁物件是 `{ path: null, state: null, diff, dirty: false, ... }`，`diff` 存 `root`、`hash`、`path`（repo 內的相對路徑）、`file`（工作目錄裡的絕對路徑）、讀到的列、`canOpen`，以及這個分頁自己的兩個捲動 handle（`VirtualListScrollHandle` 給縱向的虛擬清單、`ScrollHandle` 給橫向捲動），關分頁或工作區被丟掉時 `releaseDiff` 釋放。同一個 `hash` 加 `path` 只開一個。
+agita 要看某個提交的某個檔案時，編輯器開一個 diff 分頁（`difftab.js` 的 `openDiffTab`）。分頁物件是 `{ path: null, state: null, diff, dirty: false, ... }`，`diff` 存 `root`、`hash`、`path`（repo 內的相對路徑）、`file`（工作目錄裡的絕對路徑）、讀到的列、`canOpen`，以及這個分頁自己的兩個捲動 handle（`VirtualListScrollHandle` 給縱向的虛擬清單、`ScrollHandle` 給橫向捲動），關分頁或工作區被丟掉時 `releaseDiff` 釋放。同一個 `hash` 加 `path` 只開一個。
 
 它沒有 `state`，所以編輯器裡以 `tab.state` 把關的地方都自然跳過它：存檔、尋找取代、跳到行、結構、補全、定義、引用、行操作、`tick` 的游標、`pollDisk`、點擊跳轉（編輯器元素根本不畫）、`here()`／`record()`（不進歷史）。另外明確排除的地方：
 
@@ -451,7 +459,7 @@ Herdr 會在第一次看到時把 `aidea` 加進個人 layout 的 `link_handlers
 
 要改的是本 repo 根目錄的 `keys.json`（只含編輯器的鍵），再用 `scripts/install.sh` 合併進 Herdr 的 `keys.json`。
 
-- `global`：`cmd-shift-e` → `pane.split { direction: "right", mod: "aidea" }`（在目前窗格右邊開編輯器，root 取該窗格 `cwd` 的 git toplevel）、`cmd-shift-o` → `mod.open:aidea-files`、`cmd-o` → `mod.open:aidea-symbols`、`cmd-shift-f` → `mod.open:aidea-text`、`cmd-e` → `mod.open:aidea-recent`、`cmd-alt-e` → `layout.toggle:aidea-panel`（顯示或隱藏停靠面板）、`cmd-alt-g` → `layout.toggle:aidea-git-panel`（顯示或隱藏底部 git 面板）。分頁列按鈕在 layout 沒有面板節點時不呼叫指令；按鍵沒有這層檢查，會照樣執行並由 Herdr 回報找不到節點。
+- `global`：`cmd-shift-e` → `pane.split { direction: "right", mod: "aidea" }`（在目前窗格右邊開編輯器，root 取該窗格 `cwd` 的 git toplevel）、`cmd-shift-o` → `mod.open:aidea-files`、`cmd-o` → `mod.open:aidea-symbols`、`cmd-shift-f` → `mod.open:aidea-text`、`cmd-e` → `mod.open:aidea-recent`、`cmd-alt-e` → `layout.toggle:aidea-panel`（顯示或隱藏停靠面板）、`cmd-alt-g` → `layout.toggle:aidea-git-panel`（顯示或隱藏 agita）。分頁列的兩顆按鈕在 layout 沒有面板節點時不呼叫指令；按鍵沒有這層檢查，會照樣執行並由 Herdr 回報找不到節點。
 - `mod:aidea`：24 個鍵對應 `aidea.<指令>`，目的是蓋過全域的 `cmd-w`（關 Herdr 分頁）、`cmd-d`、`cmd-b`、`cmd-[`、`cmd-]`、`cmd-1`、`cmd-/`。
 
 安裝腳本不寫死區段名稱：repo 的 `keys.json` 裡除了 `global` 以外的每個區段都整段比對、整段寫入，安裝紀錄（`.install-state/<hash>/keys.json`）記下 `global` 與所有這些區段。紀錄裡有、repo 已經沒有的區段會從 Herdr 的 `keys.json` 移除（Herdr 那邊改過就回報 drift，結束碼 2）。
@@ -488,7 +496,7 @@ mod 資料夾也一樣跟著安裝紀錄走：`files.sha256` 裡出現過、repo
 | --- | --- | --- |
 | `rg` | 檔案清單、全文搜尋、無索引時找定義 | 檔案清單退回 `git ls-files`，全文搜尋無結果 |
 | `codegraph` 加專案內 `.codegraph/` | 符號搜尋、定義、呼叫者 | 退回 `rg` 文字比對，引用只剩全文結果 |
-| `git` | 找專案根目錄；git 面板的讀取與操作（見 12） | 用目錄本身當根；git 面板顯示 git 的錯誤訊息 |
+| `git` | 找專案根目錄；agita 的讀取與操作（見 12） | 用目錄本身當根；agita 顯示 git 的錯誤訊息 |
 | `ls` | 專案樹 | 專案樹為空；已經讀過的資料夾在 `ls` 逾時或執行失敗時保留原本的清單（見 1.8） |
 | Herdr 的 `watchFolder` | 專案樹自動更新（見 1.8） | 監看不啟動，專案樹靠回到視窗與展開時的重讀更新 |
 | `perl`、`mkdir`、`cp`、`rm`、`rmdir`、`sh` | 右鍵選單的建立、搬移、複製（見 1.7） | 對應的選單動作回報失敗，其餘功能不受影響 |
@@ -547,15 +555,15 @@ herdr-app do pane.close '{"pane":"<測試窗格 id>"}'
 | 右鍵選單的尺寸 | `tree.js` 開頭的 `MENU_WIDTH`、`ITEM_HEIGHT`、`SEPARATOR_HEIGHT`、`MENU_PADDING` |
 | 專案樹更新的等待與上限 | `tree.js` 的 `REFRESH_DELAY`（500）與 `REFRESH_DELAY_MAX`（2000） |
 | 輪詢頻率 | `editor.js` `init` 的兩個 `cx.timer.every` |
-| git 面板的輪詢與分批載入的間隔 | `gitview.js` `init` 的兩個 `cx.timer.every`（3000 與 250） |
+| agita 的輪詢與分批載入的間隔 | `gitview.js` `init` 的兩個 `cx.timer.every`（3000 與 250） |
 | 提交清單每批的筆數、離尾端多近就載入 | `git.js` 的 `PAGE`（200）與 `NEAR_END`（50） |
 | diff 的行數與單行長度上限 | `git.js` 的 `DIFF_MAX_LINES`（1500）與 `DIFF_MAX_LINE_LENGTH`（4000） |
 | 會改動 repo 的指令的逾時 | `gitactions.js` 的 `OP_TIMEOUT`（60 秒）與 `FETCH_TIMEOUT`（120 秒） |
-| git 面板的右鍵選單項目與文字 | `gitactions.js` 的 `menuItems`；選單尺寸是同檔開頭的 `MENU_WIDTH`、`ITEM_HEIGHT`、`MENU_PADDING` |
-| git 面板的欄寬、列高 | `gitview.js` 的 `DEFAULT_COLS`（240、360）、`ROW`（22）與 `renderBody` 的 `size_range` |
+| agita 的右鍵選單項目與文字 | `gitactions.js` 的 `menuItems`；選單尺寸是同檔開頭的 `MENU_WIDTH`、`ITEM_HEIGHT`、`MENU_PADDING` |
+| agita 的欄寬、列高 | `gitview.js` 的 `DEFAULT_COLS`（240、360）、`ROW`（22）與 `renderBody` 的 `size_range` |
 | 底部面板的初始高度與位置 | `setup.js` 的 `gitPanel()` 與 `belowWork()`；`RECIPE.md` 的節點要同步 |
 
-## 12. git 面板（2026-12-04 新增）
+## 12. agita（底部 git 面板，2026-12-04 新增）
 
 底部 git 視窗：分支樹、提交清單、提交詳情與 diff；切分支、checkout 提交、新分支、fetch、Smart Checkout。行為見 `docs/spec.md` 的 GP 章。change 的設計在 `openspec/changes/git-log-panel/design.md`，這一節記的是實作與取捨。
 
@@ -580,7 +588,7 @@ herdr-app do pane.close '{"pane":"<測試窗格 id>"}'
 - `gitflow.js`：只匯入 `git.js`。四個流程 `runPlan`、`smartCheckout`、`keepChanges`、`rollBack`，執行 git 的函式由呼叫者傳入。design D1 原本把它們寫在 `git.js`，實作時拆出來，讓 `git.js` 維持「沒有任何 import」。
 - `gitactions.js`：右鍵選單（`menuItems`、`renderGitMenu`）、新分支輸入列、訊息區（`renderNotice`）、`checkout`／`smart`／`keep`／`roll`／`fetchAll` 這些把流程的結果翻成訊息的函式，以及把 `exec` 包成執行函式的 `gitRunner`。匯入 Herdr，不能單元測。
 - `gitview.js`：`GitView`，畫面、每個 repo 的狀態、重新整理、輪詢、分批載入；點檔案時用 `lib.js` 的 `openDiff` 請編輯器開 diff 分頁，自己不畫 diff。匯入 `lib.js`（`gitRoot`、`openDiff`、`basename`）與 `dock.js`（`panelState`、`nextContext`、`touch`、`pickEviction`）。
-- `main.js`：`p.role === "git"` 時用 `GitView`。`mod.json` 的 `palette` 多一條 `aidea: Toggle Git Panel`，根目錄 `keys.json` 的 `global` 多 `cmd-alt-g`。
+- `main.js`：`p.role === "git"` 時用 `GitView`。`mod.json` 的 `palette` 多一條 `agita: Toggle Git Panel`（`words` 含 `agita`；原本叫 `aidea: Toggle Git Panel`），根目錄 `keys.json` 的 `global` 多 `cmd-alt-g`。
 - `setup.js`：多一個節點 `gitPanel()` 與 `belowWork()` 找位置；`planSetup` 的 `added`、`missing` 各多 `git` 欄位（見 1.6）。
 
 ### 12.3 讀取指令
@@ -718,16 +726,16 @@ git update-ref -d refs/aidea/smart-checkout/<代號>   # 確定不需要之後�
 
 ### 12.11 其他
 
-- `Add to This Layout`：見 1.6；底部 git 面板放在「從顯示目前分頁的區塊往上找到的第一個 `column` 裡、包含該區塊的那個子節點」的正下方，右側面板先放、git 面板後放並重新找定位點（右側面板可能把工作區包進了新的 `row`）。
+- `Add to This Layout`：見 1.6；agita 面板放在「從顯示目前分頁的區塊往上找到的第一個 `column` 裡、包含該區塊的那個子節點」的正下方，右側面板先放、agita 面板後放並重新找定位點（右側面板可能把工作區包進了新的 `row`）。
 - 右鍵選單：分支樹與提交清單的 `on_item_secondary_click` 只記下 `view.menuTarget`，根元素的 `on_mouse_down("right")` 才開選單（`openGitMenu`），因為列裡面的元素不能各自有 `on_click`／右鍵處理。選單自己畫，做法同 `treemenu.js`，位置換算用 `tree.js` 的 `menuPosition`。
-- diff 開在編輯器的分頁裡（`difftab.js`），不在 git 面板。面板點檔案時呼叫 `L.openDiff(root, { hash, path, binary })`，寫 shared `aidea.diff`（`{ root, hash, path, binary, n, at, target }`）；它與 `openFile` 共用 `lib.js` 的 `request`，所以接手的編輯器、`layout.show`／`tab.select`／`tab.new` 的規則都相同。編輯器在 `render` 裡用同一個 `requestFor` 判斷，另用 `this.seenDiff` 記住處理過的 `n`（與開檔的 `this.seen` 分開，兩種要求不會互相吃掉）。
+- diff 開在編輯器的分頁裡（`difftab.js`），不在 agita。面板點檔案時呼叫 `L.openDiff(root, { hash, path, binary })`，寫 shared `aidea.diff`（`{ root, hash, path, binary, n, at, target }`）；它與 `openFile` 共用 `lib.js` 的 `request`，所以接手的編輯器、`layout.show`／`tab.select`／`tab.new` 的規則都相同。編輯器在 `render` 裡用同一個 `requestFor` 判斷，另用 `this.seenDiff` 記住處理過的 `n`（與開檔的 `this.seen` 分開，兩種要求不會互相吃掉）。
 - diff 的畫法照 Herdr 內建 `changes` mod：`diffRows` 逐行轉成列（`@@`、`+`、`-` 各一種樣式，舊行號 `old` 與新行號 `new` 分開），用虛擬清單畫；mod 之間不能互相匯入，所以寫在 `git.js`。`diffRows` 對沒有 `@@` 的輸入回 `Binary file changed`，但 `fileDiffRows` 在呼叫它之前先擋掉沒有 `@@` 的輸出：檔案清單標了 `binary`（numstat 的 `-`）才顯示 `Binary file changed`，其他（空檔案、只改權限）顯示 `No text diff`。`exec` 被拒絕時由 `diffFailure` 判斷：訊息提到 `too large`、`exceed` 或 `MiB` 才當成超過 8 MiB 的上限（這個訊息的實際內容沒有確認過），其他照原文顯示。
 - 沒有做的（design Non-Goals）：線圖、篩選、cherry-pick、merge、revert、reset、squash、pull、push、暫存與提交、stash 管理、刪除或改名分支、Force Checkout、鍵盤上下鍵選取、遠端機器。
 - 已驗證與未驗證：`git.js` 與 `gitflow.js` 有單元與流程測試；畫面都還沒有在實機上看過。右鍵選單與點擊無法用指令送出，原本要靠 Kay 手動操作（清單在 change 的 tasks.md 7.4）；現在可以用 `git-script`（12.12）走同樣的點擊路徑。
 
 ### 12.12 `git-script`：從腳本檔操作面板
 
-`herdr-app do aidea.git-script` 送一個沒有參數的命令給每個顯示中的 aidea。編輯器不認得它（`command()` 的 `switch` 走到 `default`），git 面板（`GitView` 的 `nextCommand()` 迴圈）收到後，在面板顯示中而且有目前 repo 時執行一次。這個迴圈只認 `git-script` 與 `"focus"`（取焦點），其他命令（編輯器的也會送到這裡）一律不理。`herdr-app check` 時 `init()` 提早結束，迴圈不會啟動。
+`herdr-app do aidea.git-script` 送一個沒有參數的命令給每個顯示中的 aidea。編輯器不認得它（`command()` 的 `switch` 走到 `default`），agita（`GitView` 的 `nextCommand()` 迴圈）收到後，在面板顯示中而且有目前 repo 時執行一次。這個迴圈只認 `git-script` 與 `"focus"`（取焦點），其他命令（編輯器的也會送到這裡）一律不理。`herdr-app check` 時 `init()` 提早結束，迴圈不會啟動。
 
 檔案（都在面板目前 repo 的根目錄底下）：
 

@@ -10,8 +10,9 @@ const sentence = (text) => {
 };
 
 const gaps = (missing) => [
-  missing.button ? "No place for the button: use ⌥⌘E." : "",
-  missing.git ? "No place for the git panel." : "",
+  missing.button ? "No place for the aidea button: use ⌥⌘E." : "",
+  missing.gitButton ? "No place for the agita button: use ⌥⌘G." : "",
+  missing.git ? "No place for agita." : "",
 ].filter(Boolean).join(" ") || undefined;
 
 export class SetupView {
@@ -103,7 +104,7 @@ export class SetupView {
     const body = gaps(plan.missing);
     const { gitSplit, ...rest } = plan.added;
     const onlyRepaired = gitSplit && !Object.values(rest).some(Boolean);
-    const title = onlyRepaired ? `aidea git panel can now be resized in ${where}` : `aidea added to ${where}`;
+    const title = onlyRepaired ? `agita can now be resized in ${where}` : `aidea added to ${where}`;
     return notify({ title, body, level: body ? "warning" : "success" });
   }
 
