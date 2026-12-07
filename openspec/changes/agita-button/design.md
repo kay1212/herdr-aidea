@@ -115,3 +115,13 @@ const gitButton = () => ({ id: "agita-toggle", type: "block", size: { px: 84 }, 
 ## Open Questions
 
 - 外部審查 2026-12-07：0 Critical、2 Important、3 Minor。採納：`docs/spec.md` 漏列的同步項目（KY-04、KI-15、DK-01 退回、LS 項目數）、放置判斷的三個實作細節、`No place for the aidea button`、`herdr-app check` 對副本跑。未採納：`agita.svg` 綠色節點的位置（圖是 Kay 畫的，放大看線端與圓圈相接，是否調整由 Kay 決定）。
+
+- 最終審查 2026-12-07（整個分支）：0 Critical、0 Important；三項清理已修（RECIPE.md 過時的附註、LS-02 的驗證附註、`toggle.js` 改用 `init(p)`）。留下不改的：
+  - `docs/spec.md` DK 章開頭寫「加兩個節點」：DK 講的是停靠面板本身，仍然正確。
+  - DK-02、DK-03 沒有註明 `ToggleView` 改寫過：`toggle` 的設定就是原本的值，程式路徑沒變。
+  - GP-72 不在數字順序上，只影響閱讀順序。
+  - `tests/setup.test.mjs` 的 `terminals`、`win98` 形狀是近似的：審查者對真正的 layout 檔跑過 `planSetup`，結果相同。
+  - `aidea.svg`、`agita.svg` 裡的 `<!-- ... -->` 註解寫的是「是什麼」：圖是 Kay 畫的，要不要清掉由 Kay 決定。
+  - `"aidea-git-panel"` 在 `toggle.js`、`gitview.js`、`setup.js` 各寫一次；可以考慮在 `dock.js` 匯出常數。
+  - 已經有 `aidea-toggle` 但它的上一層是 `stack` 或根節點時，agita 按鈕記成缺項，不會退回放在 `tabs` 右邊。符合規格；有人回報再考慮改，屆時要同步改規格。
+  - 停用外觀（layout 沒有 `aidea-git-panel`）與 `main`、`terminals`、`win98` 上的放置沒有實機確認（GP-72、LS-19 維持〔未驗證〕）。
