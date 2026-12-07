@@ -22,5 +22,5 @@
 - [ ] 4.3 Kay 在複製品上用滑鼠拖一次 git 面板的高度（含拖到最小與最大）
 - [ ] 4.4 切回 `herdr-skillshare`，刪掉複製品
 - [ ] 4.5 備份 Kay 的 `herdr-skillshare`，執行命令（補救），確認只多了容器，Kay 拖一次高度，在 `~/.config/herdr-app/AGENTS.local.md` 記一筆
-- [ ] 4.6 `docs/spec.md` 把確認過的條目改成〔已驗證〕：只算實際拖過的 `pixel-hq` 與 `herdr-skillshare`，`main` 寫明未驗證
+- [ ] 4.6 `docs/spec.md` 把確認過的條目改成〔已驗證〕：只算實際拖過的 `pixel-hq` 與 `herdr-skillshare`，`main` 寫明未驗證；Kay 實際拖過之後移除已知限制 KI-36（3.2 先保留並改寫，文件不在看到之前宣稱可以拖）
 - [ ] 4.7 清掉截圖與暫存檔
