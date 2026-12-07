@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   PANEL_ID, MAX_WORKSPACES, REQUEST_TTL, findNode, panelState, nextContext, touch, pickEviction, requestFor,
+  requestDir, contextAfterRequest, crumbParts,
 } from "../mods/aidea/dock.js";
 
 const tree = {
@@ -117,4 +118,36 @@ test("requestFor: handled, expired and missing requests are ignored", () => {
   assert.equal(requestFor(req, { role: "dock", root: null, seen: null, now: 1000 + REQUEST_TTL }), false);
   assert.equal(requestFor(null, { role: "dock", root: null, seen: null, now: 1500 }), false);
   assert.equal(REQUEST_TTL, 20000);
+});
+
+test("requestDir prefers the source, then the panel's project, then the file's project", () => {
+  assert.equal(requestDir({ from: "/p/b", root: "/p/c" }, "/p/a"), "/p/b");
+  assert.equal(requestDir({ root: "/p/c" }, "/p/a"), "/p/a");
+  assert.equal(requestDir({ from: "", root: "/p/c" }, null), "/p/c");
+  assert.equal(requestDir({}, null), null);
+});
+
+test("contextAfterRequest uses the focused terminal, then the request, then the space", () => {
+  const space = { id: "s1", folder: "/p/space" };
+  assert.deepEqual(contextAfterRequest({ space: "s1", cwd: "/p/b" }, space, "/p/a"), { space: "s1", dir: "/p/b" });
+  assert.deepEqual(contextAfterRequest({ space: "s1", cwd: null }, space, "/p/a"), { space: "s1", dir: "/p/a" });
+  assert.deepEqual(contextAfterRequest(null, { id: "s2", folder: "/p/space" }, null), { space: "s2", dir: "/p/space" });
+  assert.deepEqual(contextAfterRequest(null, null, null), { space: null, dir: null });
+});
+
+test("follow() sees no change right after a request", () => {
+  const space = { id: "s1", folder: "/p/space" };
+  for (const focus of [{ space: "s1", cwd: "/p/b" }, { space: "s1", cwd: null }]) {
+    const c = contextAfterRequest(focus, space, "/p/a");
+    assert.equal(nextContext(c, focus, space), c);
+  }
+});
+
+test("crumbParts splits inside the project and keeps a leading slash outside it", () => {
+  assert.deepEqual(crumbParts("/p/a", "/p/a/src/x.js"), ["src", "x.js"]);
+  assert.deepEqual(crumbParts("/p/a/", "/p/a/src/x.js"), ["src", "x.js"]);
+  assert.deepEqual(crumbParts("/p/a", "/tmp/review.md"), ["/tmp", "review.md"]);
+  assert.deepEqual(crumbParts(null, "/tmp/review.md"), ["/tmp", "review.md"]);
+  assert.deepEqual(crumbParts("/p/a", "/review.md"), ["/review.md"]);
+  assert.deepEqual(crumbParts("/p/src", "/p/src2/x.js"), ["/p", "src2", "x.js"]);
 });

@@ -48,3 +48,23 @@ export function requestFor(req, { role, root, seen, now }) {
   if (role === "dock") return target === "dock";
   return target === "pane" && req.root === root;
 }
+
+const firstDir = (...dirs) => dirs.find((d) => typeof d === "string" && d !== "") ?? null;
+
+// The panel stays on the project the request came from; the file's own project is only a last resort,
+// so a file outside the project opens as a tab without moving the tree.
+export function requestDir(req, currentRoot) {
+  return firstDir(req?.from, currentRoot, req?.root);
+}
+
+// Recorded before the panel switches, so follow() finds nothing changed and leaves it where the request put it.
+export function contextAfterRequest(focus, activeSpace, dir) {
+  return { space: focus?.space ?? activeSpace?.id ?? null, dir: firstDir(focus?.cwd, dir, activeSpace?.folder) };
+}
+
+export function crumbParts(root, path) {
+  const base = root && root.length > 1 ? root.replace(/\/+$/, "") : root;
+  if (base && path.startsWith(`${base}/`)) return path.slice(base.length + 1).split("/");
+  const [, first, ...rest] = path.split("/");
+  return [`/${first}`, ...rest];
+}
