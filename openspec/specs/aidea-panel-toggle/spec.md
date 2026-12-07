@@ -152,7 +152,7 @@
 - **THEN** 目前窗格右邊分割出一個編輯窗格，停靠面板的顯示狀態不變
 
 ### Requirement: 分頁列的 aidea 按鈕
-`aidea` mod 以 `props.role` 為 `"toggle"` 開啟時 SHALL 只畫一顆按鈕，內容是 `mods/aidea/open-aidea.svg` 圖示（16×16）加文字 `aidea`。按鈕 SHALL 依目前 layout 中 `id` 為 `aidea-panel` 的節點是否顯示，呈現「開著」或「關著」兩種外觀。按鈕的圖示與文字 SHALL 完整顯示，不被所在的區塊切掉。
+`aidea` mod 以 `props.role` 為 `"toggle"` 開啟時 SHALL 只畫一顆按鈕，內容是 `mods/aidea/aidea.svg` 圖示（16×16）加文字 `aidea`。按鈕 SHALL 依目前 layout 中 `id` 為 `aidea-panel` 的節點是否顯示，呈現「開著」或「關著」兩種外觀。按鈕的圖示與文字 SHALL 完整顯示，不被所在的區塊切掉。
 
 #### Scenario: 面板隱藏時點按鈕
 - **WHEN** `aidea-panel` 節點是隱藏的，使用者點按鈕
@@ -168,7 +168,7 @@
 
 #### Scenario: 按鈕的內容
 - **WHEN** 分頁列顯示這顆按鈕
-- **THEN** 按鈕上是 `open-aidea.svg` 的圖示與文字 `aidea`，兩者都完整看得到
+- **THEN** 按鈕上是 `aidea.svg` 的圖示與文字 `aidea`，兩者都完整看得到
 
 ### Requirement: 專案外的檔案
 面板的工作區 SHALL 能開啟不在其專案根目錄底下的檔案，開啟後專案樹 SHALL NOT 改變。這樣的分頁，麵包屑 SHALL 從 `/` 開始顯示完整路徑。專案外的檔案 SHALL 記進目前專案的最近檔案清單；清單 SHALL 顯示它的完整路徑，預覽 SHALL 顯示它的內容，選它 SHALL 開啟同一個檔案。
