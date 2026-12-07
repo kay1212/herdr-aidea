@@ -13,10 +13,10 @@
 
 ## 3. 文件
 
-- [ ] 3.1 `RECIPE.md`：新節點與手動步驟、圖檔清單、命令面板項目；「git 面板」改用 agita（design D6）
-- [ ] 3.2 `docs/spec.md`：DK-01 改圖檔並退回〔未驗證〕；GP 章新增 agita 按鈕條目（〔未驗證〕）、改命令面板與標題；KY-04 改命令面板項目名稱；KI-15 補上 agita 按鈕區塊有同樣的限制；LS 章開頭的項目數從四項改五項，改寫有變的條目（LS-01、LS-05、LS-07、LS-12、LS-13 等，改過的部分退回〔未驗證〕）；用詞改 agita
-- [ ] 3.3 `docs/internals.md`：`ToggleView` 的兩種設定、放置規則；用詞改 agita
-- [ ] 3.4 `AGENTS.md`：節點一致性那條改成四個節點加容器；用詞改 agita
+- [x] 3.1 `RECIPE.md`：新節點與手動步驟、圖檔清單、命令面板項目；「git 面板」改用 agita（design D6）
+- [x] 3.2 `docs/spec.md`：DK-01 改圖檔並退回〔未驗證〕；GP 章新增 agita 按鈕條目（〔未驗證〕）、改命令面板與標題；KY-04 改命令面板項目名稱；KI-15 補上 agita 按鈕區塊有同樣的限制；LS 章開頭的項目數從四項改五項，改寫有變的條目（LS-01、LS-05、LS-07、LS-12、LS-13 等，改過的部分退回〔未驗證〕）；用詞改 agita
+- [x] 3.3 `docs/internals.md`：`ToggleView` 的兩種設定、放置規則；用詞改 agita
+- [x] 3.4 `AGENTS.md`：節點一致性那條改成四個節點加容器；用詞改 agita
 
 ## 4. 安裝與實機確認（開始前停下來問 Kay）
 
