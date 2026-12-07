@@ -93,7 +93,9 @@ Esc 先關右鍵選單，再關指令列，最後關結果面板。
 要讓目前的 layout 有它，打開命令面板執行 `aidea: Add to This Layout`：
 
 - 按鈕加在分頁列區塊（id 是 `tabs`）的右邊，面板加在顯示目前分頁的區塊右邊，底部 git 面板加在顯示目前分頁的區塊所在 `column` 裡、包含該區塊的那個子節點的正下方，並登記終端機連結。
+- 寫入先直接交給 Herdr；只有 layout 巢狀太深（例如 Herdr 預設的 `main`，直接寫會超過 Herdr 對參數的深度上限）時才改用命令列程式 `herdr-app`（要在 PATH 上）。這時如果 `herdr-app` 無法執行，通知會說這個 layout 太深、無法直接寫入、`herdr-app` 無法執行與原因，請改照下面的手動步驟。任何失敗都會以 `Could not change "<layout>"` 的通知說明原因。
 - 目前是 Herdr 內建的 layout（`main`、`terminals`、`win98`）時，會先複製成 `<名稱>-aidea` 再加，因為內建的 layout 不能改結構。
+- 放底部 git 面板的那個 `column` 是 `resizable: false`（例如 `pixel-hq`、Herdr 預設的 `main`）時，命令把工作區那一列與 git 面板包進新的 `column`（`aidea-git-split`），面板的上緣才拖得動；以前版本放進去而拖不動的 layout，再執行一次就補救。
 - 找不到分頁列區塊時不加按鈕，用 cmd-alt-e 開關面板；往上找不到任何 `column` 時不加底部 git 面板，其餘照加；通知會說明缺了哪一項。找不到放右側面板的位置時什麼都不改，並用通知說明。
 - 已經加過的不會重複加，只補缺的（例如以前加過按鈕與右側面板的 layout，再執行一次只會多出底部 git 面板）。
 
@@ -118,7 +120,18 @@ Esc 先關右鍵選單，再關指令列，最後關結果面板。
 
 面板節點的 `id` 必須是 `aidea-panel`，按鈕與開檔都靠它找面板。
 
-底部 git 面板：從顯示目前分頁的區塊（`content.tab` 是 `"active"`）往上找第一個 `column`，把下面這個節點放進那個 `column` 的 `children`，緊接在「包含該區塊的那個子節點」之後。右側面板已經把工作區包進 `row`（`aidea-work`）的話，那個 `row` 就是要找的子節點；中間隔著 `stack` 不影響。往上找不到任何 `column` 就沒有地方放，只用右側面板即可。不要為了它另外包一層節點。
+底部 git 面板：從顯示目前分頁的區塊（`content.tab` 是 `"active"`）往上找第一個 `column`，把下面這個節點放進那個 `column` 的 `children`，緊接在「包含該區塊的那個子節點」之後。右側面板已經把工作區包進 `row`（`aidea-work`）的話，那個 `row` 就是要找的子節點；中間隔著 `stack` 不影響。往上找不到任何 `column` 就沒有地方放，只用右側面板即可。
+
+那個 `column` 有 `"resizable": false` 時，它的邊界都不能拖，面板的上緣也就拖不動。這時不要直接插進去，改成把「包含該區塊的那個子節點」與 git 面板一起包進一個新的 `column`，放在那個子節點原本的位置：把那個子節點的 `size`、`min`、`max` 搬到新的 `column` 上（子節點本身不留尺寸設定），外層有 `gap` 時新的 `column` 也寫同一個值，新的 `column` 不寫 `resizable`。外層的 `resizable` 與其他子節點都不動。
+
+```json
+{ "id": "aidea-git-split", "type": "column",
+  "children": [ <包含該區塊的那個子節點>, <下面的 aidea-git-panel> ] }
+```
+
+那個 `column` 沒有 `resizable: false` 時，直接插在子節點之後，不用包。
+
+以前版本的命令把面板直接放進了拖不動的 `column` 的話，再執行一次 `aidea: Add to This Layout` 就會修好，做法跟上面一樣；手動修的話，把 `aidea-git-panel` 搬進同樣的新 `column` 即可。
 
 ```json
 { "id": "aidea-git-panel", "type": "column", "hidden": true,
@@ -128,7 +141,7 @@ Esc 先關右鍵選單，再關指令列，最後關結果面板。
   ] }
 ```
 
-節點的 `id` 必須是 `aidea-git-panel`，按鍵與命令都靠它找面板。放在直向的 `column` 裡時 `size.px` 是高度；底部邊界能不能用滑鼠拖曳還沒有驗證，不能拖的話高度要改 layout 檔。另外在 layout 的根節點加上 `"link_handlers": ["aidea"]`（已有清單就把 `"aidea"` 加進去），終端機連結才會送到編輯器。
+節點的 `id` 必須是 `aidea-git-panel`，按鍵與命令都靠它找面板。放在直向的 `column` 裡時 `size.px` 是高度，可以用滑鼠拖曳面板的上緣調整（`min`、`max` 限制範圍）。另外在 layout 的根節點加上 `"link_handlers": ["aidea"]`（已有清單就把 `"aidea"` 加進去），終端機連結才會送到編輯器。
 
 **底部 git 面板（選用）：**
 

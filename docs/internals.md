@@ -62,16 +62,30 @@ mods/aidea-setup/
 
 **判斷（`setup.js`）**
 
-- `planSetup(tree)`：輸入 `layout()` 的樹，回傳新的樹與 `added`、`missing`、`changed`、`complete`。不改動輸入。
+- `planSetup(tree)`：輸入 `layout()` 的樹，回傳新的樹與 `added`（`button`、`panel`、`git`、`gitSplit`、`links`）、`missing`、`changed`、`complete`。不改動輸入。
 - 定位點：按鈕找 id 是 `tabs` 的區塊，面板找 `content.tab === "active"` 的區塊。不用 mod 名稱找，因為每個 layout 的分頁列 mod 都不同。
 - 上一層是 `row` 就插在後面；是 `column` 就包一層 `row`，把定位點的尺寸欄位搬到外層；是 `stack` 或定位點是根節點就不加。`stack` 用 `active` 指著直接子節點的 id，包一層會讓它指到不存在的子節點；根節點被取代會丟掉 `titlebar`、`link_handlers` 這些視窗層級的欄位。
 - 沒有地方放面板時三項都不加：沒有面板，按鈕與連結登記都沒有用。
+- `belowWork(tree)`：從工作區往上第一個 `column`（外層）與它裡面包含工作區的子節點（持有者）。它同時是「命令把 git 面板放在哪裡」的定義：放置與補救都用它，所以補救的判斷與放置不會各自漂移。
+- `wrapWithGit(column, holder, git, taken)`：唯一的包裝函式，放置與補救共用。建立 `aidea-git-split`（`freshId`，`type: "column"`，不寫 `resizable`），外層有 `gap` 就沿用，持有者的 `size`、`min`、`max` 搬到容器，容器取代持有者原本的位置，children 是持有者、git 面板。共用同一個函式，補救的結果才會和全新加入的結果一樣。為什麼要包：Herdr 的 `resizable: false` 讓那一層的每條邊界都不能拖，但不影響子層，所以面板要放進一個新的、可以拖的 `column` 裡。
+- 放置：外層 `resizable === false` 才呼叫 `wrapWithGit`，否則直接插在持有者後面、行為與以前相同；`added.gitSplit` 只在包了容器時為真（新加入或補救）。
+- 補救（`misplacedGit`）：三個條件都成立才動手。(1) layout 已經有 `aidea-git-panel`；(2) 它的上一層就是 `belowWork(tree).column`，而且那個 `column` 是 `resizable: false`；(3) 外層裡緊接在它前面的子節點就是 `belowWork(tree).holder`。只看「前一個子節點包含工作區」不夠：使用者把面板搬到更外層的 `column`、緊接在整個工作區塊後面時也會成立，那不是命令放的位置，不該動。右側面板沒有地方放時（`missing.panel`）整個 `added` 是 `none`，也不補救。
+- 定位的時機：git 面板的放置與補救都排在按鈕與右側面板之後，並重新呼叫 `belowWork`。右側面板可能剛把工作區包進 `aidea-work` 這個 `row`，事先記下的持有者到那時已經不是外層的直接子節點；用更新後的樹，容器包的才是 `aidea-work`，工作區原本的尺寸最後落在容器上。
+- `complete` 維持「四項都在」，不看能不能拖。使用者自己把面板搬進拖不動的層是他的選擇，不該每次執行都被當成沒裝好。
+- `landed` 多一項：`added.gitSplit` 為真時，寫入後 `aidea-git-panel` 的上一層必須是 `resizable !== false` 的 `column`。只做補救時沒有新增任何一項，只有這一條能判斷寫入有沒有成功。
+- 通知（`setupview.js`）：只做了補救（`gitSplit` 為真而其他 `added` 都為假）時標題是 `aidea git panel can now be resized in "<layout>"`，內文與等級仍用 `gaps(plan.missing)`；同時新增了別的項目就照原本的標題。
 - `landed(tree, added)`：寫入後確認用。不能用「再跑一次 `planSetup` 看 `changed`」，沒有地方可加時 `changed` 也是假。
-- 節點內容寫在 `setup.js` 開頭，要與 `RECIPE.md` 的節點一致。
+- 節點內容寫在 `setup.js` 開頭，要與 `RECIPE.md` 的節點一致；容器節點由 `wrapWithGit` 建立，`RECIPE.md` 的容器範例也要一致。
 
 **流程（`setupview.js`）**
 
-- `run()` 回傳 `null`，失敗也不丟例外，指令在呼叫返回後才套用。所以每一步都是「送出，然後每 50ms 重讀，最多 1 秒」。實測 `layout.set` 約 50ms、`layout.clone` 約 100ms。
+- `run()` 回傳 `null`，失敗也不丟例外（參數太深除外，見下），指令在呼叫返回後才套用。所以每一步都是「送出，然後每 50ms 重讀，最多 1 秒」。實測 `layout.set` 約 50ms、`layout.clone` 約 100ms。
+- 寫入版面先用 `run("layout.set", { layout: tree })`（包在 `try/catch`），因為它在同一個時間點就把命令交給 Herdr，跟這個做法出現之前一樣，不會多出新的空窗（命令在 `run()` 回傳之後很短的時間內生效）。`layout.set` 不能指定 layout 名稱，它改的是執行當下顯示的那一個，所以任何拉長「送出到生效」的做法都會讓使用者在中間切換 layout 時改到別的 layout。
+- Herdr 對 mod 傳給它的參數有巢狀深度上限，超過 16 層時 `run()` 丟 `TypeError: a host argument may not nest more than 16 levels deep`。2026-12-07 實測 `main` 的版面檔 15 層，加了容器之後送出的參數是 18 層，所以在 `main` 與它的複製品上會丟錯；`pixel-hq` 加了容器是 15 層，`herdr-skillshare` 15 層，`terminals` 與 `win98` 各 10、11 層。把版面轉成 JSON 字串交給 `run()` 不丟錯但也沒有寫入；`run()` 丟這個錯時沒有寫入任何東西，所以接著走第二條路不會寫兩次。
+- 只有 `run()` 丟的例外訊息含 `nest` 時，才改用 `exec("herdr-app", setCommand(tree), { timeout: 5000 })`：命令列把版面當字串收，同一棵樹結束碼 0、stdout `{"ok": true}`，50ms 內寫入。走這條路之前先確認 `shared("layout")` 仍是目標，不是就回報「layout 換了」而不寫入。命令列要另外啟動程式，送出到生效之間仍有空窗，只能檢查加短逾時，列為已知問題（KI-37）。`depthOf()`（物件或陣列各算一層，基本型別 0）只用在測試與錯誤訊息。
+- 命令列的結果由 `setFailure()` 判斷，讀 stdout 裡最後一段能解析的 JSON（從最後一個以 `{` 開頭的行讀到結尾；`herdr-app` 實際印出的是排版過、跨多行的 JSON，前面也可能多印警告）：`{"ok": true}` 才算成功；`error` 欄位、非 0 結束碼、找不到 JSON、空的回應都回傳原因字串，顯示在失敗通知的內文。成功之後仍然要等 `landed()` 成立才通知成功。
+- `exec` 啟動不了或逾時時回報失敗（版面太深、`herdr-app` 無法執行，加上拒絕的訊息），不再退回 `run()`，因為它已經試過而且失敗。`run()` 丟出其他例外時回報失敗並帶上訊息。`layout.clone` 的參數很淺，仍然用 `run()`。
+- `add()` 把整個流程包在 `try/catch`，任何沒預期到的例外都以 `Could not change "<layout>"` 的錯誤通知顯示，內文是例外訊息；`<layout>` 是命令開始時的那一個（內建 layout 複製之後是複製品），不是出錯當下顯示的。以前沒有這層，所以 `main` 上的寫入失敗是無聲結束。
 - 每次重讀都先看 `shared("layout")` 還是不是目標。使用者在等待時切走就停止，不對切過去的 layout 做任何事。
 - 內建 layout 用名稱判斷（`SHIPPED`：`main`、`terminals`、`win98`），在寫入之前就分流去複製。原因：`layout()` 沒有可以分辨內建 layout 的欄位，而對內建 layout 試寫會讓 Herdr 跳出 `layout.set failed` 的錯誤通知。Herdr 之後新增內建 layout 的話要把名稱加進 `SHIPPED`；沒加的後果是使用者看到 Herdr 的錯誤通知加上我們的寫入失敗通知，不會弄壞東西。
 - 1×1 的 `popup` overlay 會活過 `layout.clone` 造成的 layout 切換（實測），所以複製之後可以接著寫入與通知。

@@ -79,7 +79,7 @@ herdr-app check ~/.config/herdr-app/mods/aidea
 - 改了行為：更新 `docs/spec.md` 的對應條目。新行為寫成新條目並標〔未驗證〕；實際驗證過才改成〔已驗證〕。修掉「已知問題」就把那一條移除。
 - 改快捷鍵：同時改 `mods/aidea/editor.js` 的 `KEYS` 與根目錄 `keys.json` 的 `mod:aidea`。兩者要一致。
 - 改搜尋彈窗的尺寸：`mods/aidea/editor.js` 一處與四個 `aidea-*` 各一處，共五處。
-- 改按鈕或面板的節點內容：`RECIPE.md` 的節點與 `mods/aidea/setup.js` 開頭的三個節點（按鈕、右側面板、底部 git 面板）要一致。
+- 改按鈕或面板的節點內容：`RECIPE.md` 的節點與 `mods/aidea/setup.js` 開頭的三個節點（按鈕、右側面板、底部 git 面板）以及 `wrapWithGit` 建立的容器節點 `aidea-git-split` 要一致。
 - 內部做法變了：更新 `docs/internals.md`。
 - 新的判斷邏輯盡量放進 `mods/aidea/dock.js`、`mods/aidea/find.js`、`mods/aidea/click.js`、`mods/aidea/tree.js`、`mods/aidea/fsops.js` 這類不匯入 Herdr 的模組，先寫測試再實作。
 
