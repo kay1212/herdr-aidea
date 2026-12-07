@@ -288,18 +288,21 @@
 change `git-log-panel` 之前這一章只有三項、沒有 git 面板；標〔未驗證〕而附註「以前驗證的是三項的版本」的條目，是行為因為多了第四項或通知文字改了而退回未驗證的。
 
 - **LS-01** 在使用者自己的 layout 執行：分頁列區塊（id 是 `tabs`）右邊出現 `aidea` 按鈕，工作區（顯示目前分頁的區塊）右邊加上隱藏的停靠面板，工作區所在的列下方加上隱藏的底部 git 面板（見 LS-10），根節點的 `link_handlers` 加上 `aidea`。通知 `aidea added to "<layout>"`（四項都加了的 success 通知沒有內文）。〔未驗證〕（四項的版本沒有在新的 layout 上試過：2026-12-04 在 Kay 的 layout 執行時前三項已經在，見 LS-13。以前驗證的是三項的版本：在 `pixel-hq` 的複製品上；通知文字沒有看到這一則）
-- **LS-02** 定位點的上一層是 `row` 時新節點插在它正後面；是 `column` 時把定位點包進新的 `row`（按鈕用 `aidea-tabs-row`，不可拖曳邊界；面板用 `aidea-work`），定位點的 `size`、`min`、`max` 搬到新的 `row`，沿用上一層的 `gap`。底部 git 面板不包任何節點，不搬任何尺寸。〔已驗證〕（`main`、`terminals` 的複製品，按鈕與面板都正常顯示；底部 git 面板不包節點、不搬尺寸：2026-12-04 在 Kay 的 layout 執行後只多了 `aidea-git-panel`）
-- **LS-03** 既有節點不被移除，id 與內容不變，例外只有 LS-02 搬走的尺寸欄位。〔未驗證〕
+- **LS-02** 定位點的上一層是 `row` 時新節點插在它正後面；是 `column` 時把定位點包進新的 `row`（按鈕用 `aidea-tabs-row`，不可拖曳邊界；面板用 `aidea-work`），定位點的 `size`、`min`、`max` 搬到新的 `row`，沿用上一層的 `gap`。〔已驗證〕（`main`、`terminals` 的複製品，按鈕與面板都正常顯示）底部 git 面板不用這條規則：放它的那個 `column` 可以拖曳邊界時，面板直接插進去，不包任何節點、不搬任何尺寸；不能拖曳（`resizable: false`）時，包的是持有者加 git 面板，不是定位點的 `row`，持有者的尺寸搬到容器（見 LS-10、LS-14）。〔未驗證〕（2026-12-04 在 Kay 的 layout 看過的是舊行為：只多了 `aidea-git-panel`、不包節點、不搬尺寸，現在不能拖曳的那一層已經不是這樣；新行為沒有在實機上試過）
+- **LS-03** 既有節點不被移除，id 與內容不變，例外只有 LS-02 與 LS-14 搬走的尺寸欄位，以及 LS-15 把舊版放的 git 面板包進容器（節點本身原樣搬動）。〔未驗證〕
 - **LS-04** 在 Herdr 內建的 layout（`main`、`terminals`、`win98`）執行：先複製成 `<名稱>-aidea`（已存在就加數字）並切過去，在複製品上加入；原本的 layout 不變。通知後面加上 `(a copy of "<原名>")`。〔未驗證〕（以前驗證的是三項的版本：`main`、`terminals`、`win98`；重名加數字沒有試）
 - **LS-05** 沒有 id 是 `tabs` 的區塊，或它的上一層是 `stack`：不加按鈕，其餘照加；通知說明沒有按鈕、可以用 ⌥⌘E（`No place for the button: use ⌥⌘E.`，level 是 warning）。〔未驗證〕（以前驗證的是三項的版本，文字是 `aidea panel added to …`：`win98`；上一層是 `stack` 的情況沒有試）
 - **LS-06** 沒有工作區區塊，或它的上一層是 `stack`，或它就是根節點：什麼都不寫，通知 `This layout has no place to dock aidea`。〔未驗證〕
 - **LS-07** 已經有的項目不重複加，只補缺的；沒有東西可以補時不寫入，通知 `aidea is already in "<layout>"`（level 是 info）。仍然缺而且沒有地方放的項目在內文各說一句（`No place for the button: use ⌥⌘E.`、`No place for the git panel.`，空白分隔）。〔未驗證〕（以前驗證的是三項的版本：三項都有的情況；只補缺項與沒有按鈕的那一句沒有試）
 - **LS-08** 寫入後最多等 1 秒，確認畫面上仍是同一個 layout 而且這次要加的每一項（含 git 面板）都在，才通知成功。等待期間 layout 被切換就停止，不寫入也不複製切過去的 layout，通知請使用者在那邊重新執行。確認不到則通知 `Could not change "<layout>"`。〔未驗證〕（實機試過一次「執行後立刻切換」：切換先完成，命令在切過去的 layout 上判斷，沒有誤報、原本的 layout 沒被改；等待期間才切走的那條路沒有重現出來）
 - **LS-09** 使用者自己的 layout 寫入失敗時不複製。〔未驗證〕
-- **LS-10** 底部 git 面板放在「從顯示目前分頁的區塊往上找到的第一個 `column`」裡、包含該區塊的那個子節點的正下方，不新增包裝節點。右側面板先放：它若把工作區包進 `aidea-work` 這個 `row`，那個 `row` 就是包含工作區的子節點，所以 git 面板會橫跨終端機與右側面板的下方。放完右側面板之後要重新從根節點走一次到工作區的路徑再決定插在哪裡。中間隔著 `stack` 不影響。〔未驗證〕（2026-12-04 在 Kay 的 layout 看過：git 面板插在 `work-body` 與 `status` 之間，沒有新增包裝節點；同一次先放右側面板再放 git 面板、中間隔著 `stack` 沒有在實機上試。對應：layout-setup「用命令把 aidea 加進目前的 layout」：個人 layout、加完之後 git 面板的按鍵可用、定位點的上一層是直向排列）
+- **LS-10** 底部 git 面板放在「從顯示目前分頁的區塊往上找到的第一個 `column`」（外層）裡、包含該區塊的那個子節點（持有者）的正下方。兩種情況：外層可以拖曳邊界（沒有 `resizable: false`，如 `terminals`、`win98`）時直接插進外層，不新增包裝節點；外層是 `resizable: false`（如 `main`、`pixel-hq`）時，把持有者與 git 面板包進新的容器（見 LS-14），容器取代持有者原本的位置。右側面板先放：它若把工作區包進 `aidea-work` 這個 `row`，那個 `row` 就是包含工作區的子節點，所以 git 面板會橫跨終端機與右側面板的下方。放完右側面板之後要重新從根節點走一次到工作區的路徑再決定插在哪裡；外層不能拖曳時，容器包的就是那個 `aidea-work`。中間隔著 `stack` 不影響。〔未驗證〕（2026-12-04 在 Kay 的 layout 看過的是舊行為：git 面板插在 `work-body` 與 `status` 之間，沒有新增包裝節點，現在外層不能拖曳時已經改成包容器；同一次先放右側面板再放 git 面板、中間隔著 `stack` 沒有在實機上試。對應：layout-setup「用命令把 aidea 加進目前的 layout」：個人 layout、加完之後 git 面板的按鍵可用、定位點的上一層是直向排列）
 - **LS-11** 往上找不到任何 `column`（工作區上一層是 `row`，再往上到根節點都沒有 `column`）時沒有地方放 git 面板：按鈕、右側面板與連結登記照常加入，通知 `aidea added to …` 的內文說 `No place for the git panel.`（level 是 warning）。右側面板沒有地方放時照 LS-06，什麼都不寫。〔未驗證〕（實機沒有試過，只有 `tests/setup.test.mjs`。對應：layout-setup「找不到位置時不亂插」：整個 layout 沒有直向排列）
-- **LS-12** 通知的標題統一為 `aidea added to …`（加了東西）與 `aidea is already in "<layout>"`（沒有東西可加），缺的項目放在內文：加了東西但有缺是 warning，四項都在是 success；沒有東西可加是 info。原本有面板沒按鈕時的標題 `aidea panel added to …` 取消。〔未驗證〕（通知的標題與等級沒有在實機上看過。設計 D9）
+- **LS-12** 通知的標題有三款：`aidea added to …`（加了東西）、`aidea is already in "<layout>"`（沒有東西可加）、`aidea git panel can now be resized in "<layout>"`（只做了補救，沒有新增任何項目，見 LS-15；`<layout>` 的寫法與第一款相同，含複製品的說明）。缺的項目放在內文：加了東西但有缺是 warning，四項都在是 success；沒有東西可加是 info；第三款的內文與等級照同一條規則（沒有缺項時沒有內文、success；有缺而且沒有地方放的項目時說明缺項、warning）。補救與新增其他項目同時發生時只用第一款。原本有面板沒按鈕時的標題 `aidea panel added to …` 取消。〔未驗證〕（通知的標題與等級沒有在實機上看過；第三款是新加的。設計 D9、change `git-panel-drag-height` 的 D4）
 - **LS-13** 以前加過按鈕、右側面板與連結登記的 layout 再執行一次：只新增底部 git 面板，其他節點（含面板目前的寬度與顯示狀態）維持原樣，通知顯示已加入。四項都有時不寫入。〔未驗證〕（2026-12-04 在 Kay 的 layout 看過前半：只新增了 `aidea-git-panel`，其他節點只有 Herdr 自己寫入的目前尺寸不同；那次的通知與四項都有時不寫入沒有紀錄。對應：layout-setup「重複執行不重複加入」：這個 change 之前就加過的 layout、已經加過）
+- **LS-14** 外層（見 LS-10）是 `resizable: false` 時，新增 git 面板會同時新增一個 id 為 `aidea-git-split` 的 `column`（不寫 `resizable`，邊界可以拖曳）當容器，它取代持有者在外層的位置，children 依序是持有者、`aidea-git-panel`。持有者原本的 `size`、`min`、`max` 搬到容器上（持有者在容器裡沒有尺寸設定，吃掉面板以外的空間），外層有 `gap` 時容器沿用。外層的 `resizable` 與其他子節點不變，所以分頁列與狀態列的邊界仍然不能拖。id 被占用時加數字（`aidea-git-split-2`）。面板隱藏時容器裡只剩持有者佔空間，版面與沒加之前相同。〔未驗證〕（只有 `tests/setup.test.mjs`；尚未在實機上確認，也沒有拖曳過）
+- **LS-15** 補救舊版放的 git 面板：layout 已經有 `aidea-git-panel`，同時成立三個條件才動手：它的上一層就是 LS-10 的外層、外層是 `resizable: false`、緊接在它前面的子節點就是持有者（也就是面板還在舊版命令放的位置）。動手時把面板從外層取出，與持有者一起包進 LS-14 的容器，做法與新加入相同（尺寸搬到容器、沿用 `gap`）。面板節點原樣搬進去，保留它目前的高度與 `hidden`；這次的結果與全新加入相同，只是 `added.git` 為假。補救在按鈕與右側面板放完之後才定位；右側面板沒有地方放（什麼都不加）時也不補救。寫入後確認面板的上一層已是可拖曳的 `column` 才通知（LS-12 的第三款，或同時新增了其他項目時照第一款）。再執行一次不再有變動。〔未驗證〕（只有 `tests/setup.test.mjs`，用 `herdr-skillshare` 目前的形狀；尚未在實機上補救過。這是命令第一次移動自己以前放的節點，LS-03 的例外因此多了這一種）
+- **LS-16** 不補救的情況：面板被使用者搬過位置（例如搬到更外層的 `column`、緊接在整個工作區塊後面，或前一個子節點不是持有者）、面板的上一層本來就可以拖曳、找不到包含工作區的 `column`。這些情況命令不移動面板、不通知，也不算進「沒有裝好」：四項都在時照常通知已經加過，即使面板其實拖不動。使用者自己把面板放進拖不動的層是他的選擇。〔未驗證〕（只有 `tests/setup.test.mjs`）
 
 ## GP 底部 git 面板
 
@@ -359,7 +362,7 @@ GP 章的每一條都是 2026-12-04 照程式與 change `git-log-panel` 的規�
 - **GP-31** 選取的分支已經不存在（被刪掉、fetch 後消失）時退回顯示 `HEAD`。〔未驗證〕（實機沒有試過。對應：git-panel「隱藏再顯示之後保持原樣」）
 - **GP-32** 三欄（分支樹、提交清單、詳情）用可拖曳的分隔線，初始寬度 240、其餘、360。拖曳結束後把左右兩欄的寬度存進 localStorage 的 `aidea.git.cols`，Herdr 重開後套回；中間欄一律填滿剩下的寬度。縮放比例不是 1 時 `on_resize` 回報的單位沒有確認過。〔未驗證〕（Kay 2026-12-04 確認可以拖欄寬；Herdr 重開後套回、縮放比例不是 1 沒有試。對應：git-panel「隱藏再顯示之後保持原樣」：拖過欄寬）
 - **GP-33** 每個 repo 選取的分支與收合的資料夾存在 localStorage 的 `aidea.git:<根目錄>`，Herdr 重開後還在；選取的提交不存。〔未驗證〕（實機沒有試過。設計 D8）
-- **GP-34** 底部面板的上緣能不能用滑鼠拖曳，取決於放它的那個 `column`：面板不包任何節點（見 LS-10），那個 `column` 是 `resizable: false` 時拖不動，高度要改 layout 檔裡 `aidea-git-panel` 的 `size.px`（見 KI-36）。三欄在面板裡拿得到高度，中間欄填滿寬度。〔未驗證〕（拖不動是靜態檢查五個 layout 檔得出的，沒有實際拖過；拿得到高度由主控者 2026-12-04 截圖確認。設計 Risks）
+- **GP-34** 底部面板的上緣可以用滑鼠拖曳，前提是放它的那個 `column` 不是 `resizable: false`。命令保證這一點：外層不能拖曳時把面板與持有者包進可拖曳的容器（見 LS-10、LS-14），舊版放的面板再執行一次命令就補救（LS-15）。高度受節點的 `min`（160）與 `max`（900）限制。三欄在面板裡拿得到高度，中間欄填滿寬度。〔未驗證〕（沒有實際拖過；拿得到高度由主控者 2026-12-04 截圖確認。直向的層裡 `min`／`max` 有沒有生效也還沒看過。見 KI-36）
 
 ### 右鍵選單
 
@@ -529,4 +532,4 @@ Herdr 的編輯器元件能做的：讀寫內容、讀寫選取範圍、取代�
 - **KI-33** Smart Checkout 成功之後，原本已暫存（`git add` 過）的修改變成未暫存，原本已暫存的新檔案變成未追蹤的檔案；工作目錄的內容都帶過去了，暫存的狀態不保留。已暫存的版本與工作目錄不同時，原本的狀態另存成一筆 stash（見 GP-52、GP-53）。
 - **KI-34** git 面板沒有 Force Checkout（丟掉修改直接切換），留到之後與其他會丟東西的操作一起做；被擋住時只有 `Smart Checkout` 與 `Don't Checkout`（見 GP-48）。同名的本地分支有遠端沒有的提交時，`Checkout` 只切過去並說明，沒有 JetBrains 的「Drop Local Commits」與「Rebase onto Remote」（見 GP-39）。
 - **KI-35** Smart Checkout 帶過去的修改有衝突時，衝突的檔案要在 `aidea` 編輯器裡自己解，沒有三欄式的合併工具；只提供 `Keep Changes` 與 `Roll Back`（見 GP-58）。
-- **KI-36** git 面板的高度在放它的那個 `column` 是 `resizable: false` 的 layout 裡不能用滑鼠拖曳（`herdr-skillshare`、`main`、`pixel-hq`；`terminals` 與 `win98` 可以），只能改 layout 檔裡 `aidea-git-panel` 的 `size.px`（見 GP-34）。要讓它能拖，得把那個 `column` 裡的定位點與 git 面板一起包進一個可拖曳的 `column`，這會改到「不新增包裝節點」的規格，另開 change 處理。
+- **KI-36** git 面板的高度在放它的那個 `column` 是 `resizable: false` 的 layout 裡（`herdr-skillshare`、`main`、`pixel-hq`）原本不能用滑鼠拖曳。修法已經做好：命令把面板與持有者包進可拖曳的容器，舊版放的面板再執行一次命令就補救（LS-14、LS-15）。尚待實機確認：還沒有人用滑鼠拖過包了容器之後的面板，確認後這一條才移除。在那之前，拖不動時高度還是只能改 layout 檔裡 `aidea-git-panel` 的 `size.px`。

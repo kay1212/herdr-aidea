@@ -62,12 +62,20 @@ mods/aidea-setup/
 
 **判斷（`setup.js`）**
 
-- `planSetup(tree)`：輸入 `layout()` 的樹，回傳新的樹與 `added`、`missing`、`changed`、`complete`。不改動輸入。
+- `planSetup(tree)`：輸入 `layout()` 的樹，回傳新的樹與 `added`（`button`、`panel`、`git`、`gitSplit`、`links`）、`missing`、`changed`、`complete`。不改動輸入。
 - 定位點：按鈕找 id 是 `tabs` 的區塊，面板找 `content.tab === "active"` 的區塊。不用 mod 名稱找，因為每個 layout 的分頁列 mod 都不同。
 - 上一層是 `row` 就插在後面；是 `column` 就包一層 `row`，把定位點的尺寸欄位搬到外層；是 `stack` 或定位點是根節點就不加。`stack` 用 `active` 指著直接子節點的 id，包一層會讓它指到不存在的子節點；根節點被取代會丟掉 `titlebar`、`link_handlers` 這些視窗層級的欄位。
 - 沒有地方放面板時三項都不加：沒有面板，按鈕與連結登記都沒有用。
+- `belowWork(tree)`：從工作區往上第一個 `column`（外層）與它裡面包含工作區的子節點（持有者）。它同時是「命令把 git 面板放在哪裡」的定義：放置與補救都用它，所以補救的判斷與放置不會各自漂移。
+- `wrapWithGit(column, holder, git, taken)`：唯一的包裝函式，放置與補救共用。建立 `aidea-git-split`（`freshId`，`type: "column"`，不寫 `resizable`），外層有 `gap` 就沿用，持有者的 `size`、`min`、`max` 搬到容器，容器取代持有者原本的位置，children 是持有者、git 面板。共用同一個函式，補救的結果才會和全新加入的結果一樣。為什麼要包：Herdr 的 `resizable: false` 讓那一層的每條邊界都不能拖，但不影響子層，所以面板要放進一個新的、可以拖的 `column` 裡。
+- 放置：外層 `resizable === false` 才呼叫 `wrapWithGit`，否則直接插在持有者後面、行為與以前相同；`added.gitSplit` 只在包了容器時為真（新加入或補救）。
+- 補救（`misplacedGit`）：三個條件都成立才動手。(1) layout 已經有 `aidea-git-panel`；(2) 它的上一層就是 `belowWork(tree).column`，而且那個 `column` 是 `resizable: false`；(3) 外層裡緊接在它前面的子節點就是 `belowWork(tree).holder`。只看「前一個子節點包含工作區」不夠：使用者把面板搬到更外層的 `column`、緊接在整個工作區塊後面時也會成立，那不是命令放的位置，不該動。右側面板沒有地方放時（`missing.panel`）整個 `added` 是 `none`，也不補救。
+- 定位的時機：git 面板的放置與補救都排在按鈕與右側面板之後，並重新呼叫 `belowWork`。右側面板可能剛把工作區包進 `aidea-work` 這個 `row`，事先記下的持有者到那時已經不是外層的直接子節點；用更新後的樹，容器包的才是 `aidea-work`，工作區原本的尺寸最後落在容器上。
+- `complete` 維持「四項都在」，不看能不能拖。使用者自己把面板搬進拖不動的層是他的選擇，不該每次執行都被當成沒裝好。
+- `landed` 多一項：`added.gitSplit` 為真時，寫入後 `aidea-git-panel` 的上一層必須是 `resizable !== false` 的 `column`。只做補救時沒有新增任何一項，只有這一條能判斷寫入有沒有成功。
+- 通知（`setupview.js`）：只做了補救（`gitSplit` 為真而其他 `added` 都為假）時標題是 `aidea git panel can now be resized in "<layout>"`，內文與等級仍用 `gaps(plan.missing)`；同時新增了別的項目就照原本的標題。
 - `landed(tree, added)`：寫入後確認用。不能用「再跑一次 `planSetup` 看 `changed`」，沒有地方可加時 `changed` 也是假。
-- 節點內容寫在 `setup.js` 開頭，要與 `RECIPE.md` 的節點一致。
+- 節點內容寫在 `setup.js` 開頭，要與 `RECIPE.md` 的節點一致；容器節點由 `wrapWithGit` 建立，`RECIPE.md` 的容器範例也要一致。
 
 **流程（`setupview.js`）**
 
