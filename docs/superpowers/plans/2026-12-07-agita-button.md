@@ -107,7 +107,7 @@ git commit -m "feat: Add to This Layout 加入 agita 按鈕"
 **Files:**
 - Modify: `mods/aidea/toggle.js`、`mods/aidea/main.js`、`mods/aidea/gitview.js`（面板標題那一行，現為 `div().font_semibold().child("Git")`）、`mods/aidea/setupview.js`（`gaps`、補救標題）、`mods/aidea/mod.json`
 - Add: `mods/aidea/aidea.svg`、`mods/aidea/agita.svg`（已在工作目錄，未追蹤；內容不改）
-- Delete: `mods/aidea/open-aidea.svg`（工作目錄已刪，用 `git rm` 記錄）
+- Delete: `mods/aidea/open-aidea.svg`（用 `git rm` 刪除）
 
 **Interfaces:**
 - Consumes: Task 1 的 `missing.gitButton`。
@@ -130,7 +130,7 @@ git commit -m "feat: Add to This Layout 加入 agita 按鈕"
 
 ```bash
 git add mods/aidea/aidea.svg mods/aidea/agita.svg
-git rm --cached mods/aidea/open-aidea.svg
+git rm mods/aidea/open-aidea.svg
 ```
 
 - [ ] **Step 5: 檢查**
