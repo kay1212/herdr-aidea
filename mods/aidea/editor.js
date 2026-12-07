@@ -5,7 +5,7 @@ import {
   theme, settings, window, checking, watchFolder,
 } from "herdr";
 import * as L from "./lib.js";
-import { PANEL_ID, panelState, nextContext, touch, pickEviction, requestFor } from "./dock.js";
+import { PANEL_ID, panelState, nextContext, touch, pickEviction, requestFor, requestDir, contextAfterRequest, crumbParts } from "./dock.js";
 import { MATCH_LIMIT, PANEL_ROWS, findMatches, matchRows, windowStart, stepIndex, keepsQuery, landingStart, firstFrom } from "./find.js";
 import { clickTarget, pressCollapse, atLineStart } from "./click.js";
 import { lockedBy, worthRefresh, visibleDirs, goneDirs, nextDelay, REFRESH_DELAY, REFRESH_DELAY_MAX } from "./tree.js";
@@ -319,7 +319,7 @@ export class EditorView {
       this.active = index;
       this.cursor = null;
       this.tabs[index].state?.focus();
-      L.pushRecent(this.root, path);
+      if (this.root) L.pushRecent(this.root, path);
       this.persist();
     }
   }
@@ -1074,7 +1074,7 @@ export class EditorView {
   }
 
   renderCrumbs(t, tab) {
-    const parts = this.rel(tab.path).split("/");
+    const parts = crumbParts(this.root, tab.path);
     if (tab.state && this.cursor) {
       const offset = tab.state.selected_range().start, items = this.outlineOf(tab);
       const type = findLast(items, (o) => o.offset <= offset && !["function", "method", "const"].includes(o.kind));
@@ -1190,10 +1190,23 @@ export class EditorView {
     const req = shared(L.OPEN_KEY);
     if (requestFor(req, { role, root: this.root, seen: this.seen, now: Date.now() })) {
       this.seen = req.n;
+      let dir = null;
+      if (this.dock) {
+        dir = requestDir(req, this.root);
+        // Set before waiting, or follow() compares a stale context with the focus and drags the panel away.
+        const f = focused(), space = spaces().find((s) => s.active);
+        this.context = contextAfterRequest(f ? { space: f.space, cwd: f.cwd } : null, space ? { id: space.id, folder: space.folder } : null, dir);
+      }
       // Opening a tab that is already loaded moves its selection, which the host refuses during render.
       cx.spawn(async (cx) => {
         await cx.sleep(1);
-        if (this.dock) this.switchTo(req.root, cx);
+        if (this.dock && dir) {
+          const root = this.roots.get(dir) ?? (await L.gitRoot(dir)) ?? dir;
+          this.roots.set(dir, root);
+          // Not this.moves: switchTo bumps it even for the same root, which would drop a request that still stands.
+          if (this.seen !== req.n) return;
+          this.switchTo(root, cx);
+        }
         this.open(req.file, req.line, req.column, cx);
         cx.notify();
       });

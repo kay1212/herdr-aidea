@@ -51,8 +51,14 @@ mods/aidea-setup/
 - **工作區**：一個專案根目錄的全部狀態（`root`、`tabs`、`active`、`bar`、`panel`、`back`、`forward`、`cursor`、`tree`、`focusOn`）放在 `newWorkspace()` 產生的物件裡。`EditorView` 上同名的屬性是檔尾用 `Object.defineProperty` 定義的存取子，讀寫的都是 `this.ws`。換專案就是換 `this.ws`。
 - 非同步工作跨過 `await` 之後不能再讀 `this.root` 或 `this.tree`（可能已經換了工作區）：先把 `this.ws`、`root`、`tree` 存進區域變數，回來後比對 `this.ws` 是否還是同一個。`loadDir`、`definition`、`usages` 都這樣做。
 - 面板模式：`this.workspaces`（根目錄 → 工作區）、`this.order`（最近使用順序）、`this.blank`（沒有專案時的空工作區）。`follow()` 在 400ms 的 `tick` 裡算情境，變了才 `switchTo()`；`this.moves` 用來丟掉過期的非同步切換。
-- `dock.js` 不匯入任何 Herdr 模組，放可以單獨測的判斷：找 layout 節點、情境、最近使用與釋放、開檔要求該由誰處理。測試在 `tests/dock.test.mjs`。
+- `dock.js` 不匯入任何 Herdr 模組，放可以單獨測的判斷：找 layout 節點、情境、最近使用與釋放、開檔要求該由誰處理、面板開檔用哪個目錄（`requestDir`）、開檔後的情境（`contextAfterRequest`）、麵包屑切段（`crumbParts`）。測試在 `tests/dock.test.mjs`。
 - 開檔要求多一個 `target` 欄位（`"dock"` 或 `"pane"`）。`lib.js` 的 `openFile` 看 layout 有沒有 `aidea-panel` 節點來決定；`editor.js` 的 `render` 用 `requestFor()` 判斷要不要處理。
+- 開檔要求另外帶 `from`：終端機連結是 `source.cwd`，搜尋彈窗是它的 `root`。面板處理要求的順序：
+  1. `requestDir(req, this.root)` 取目錄：依序 `from`、面板目前的根目錄、`req.root`。所以檔案在專案外時，面板不換專案，檔案開成目前工作區的分頁；`req.root` 只在面板沒有專案而且要求沒帶 `from` 時才用到。
+  2. 同步（在任何 `await` 之前）用 `contextAfterRequest(焦點, 目前空間, 目錄)` 設 `this.context`，目錄依序取焦點的 `cwd`、上一步的目錄、空間的資料夾。不這樣做的話，`follow()` 會拿過期的情境和焦點比，400ms 內把面板拉走：面板隱藏過（情境停在上次）、從沒顯示過（`this.context` 是 `null`，退回空間的資料夾，而空間的資料夾不一定是終端機的專案）、點的是沒有焦點的終端機裡的連結。之後 `follow()` 用同一個焦點算 `nextContext` 會得到同一個物件，不切換。
+  3. 查 git 根目錄（`this.roots` 快取）。回來後只檢查 `this.seen === req.n`，不檢查 `this.moves`：`switchTo` 對同一個根目錄也會遞增 `moves`，等待期間 `follow()` 只要切過一次（例如先查完同一個專案），要求就會被當成過期，而 `seen` 已記下，檔案永遠不開。只看 `seen` 時，兩個查詢誰先完成都一樣：檔案開在來源的專案。
+  4. `switchTo(根目錄)`，再 `open`。目錄是 `null` 時跳過 3、4 的切換，直接在目前（空白）的工作區開檔。
+- 專案外的檔案：`open`、存檔、磁碟檢查本來就用絕對路徑。用相對路徑的地方另外處理：麵包屑用 `crumbParts`（專案外第一段帶 `/`）；最近檔案清單裡專案外的檔案是絕對路徑，`search.js` 的 `pathOf` 讓預覽與開檔都原樣使用；`open` 在工作區沒有專案時不寫最近檔案清單。
 - 面板的分頁清單存在 `aidea.dock:<根目錄>`，窗格用 `aidea.tabs:<根目錄>`。
 - 實驗確認過的 Herdr 行為：隱藏的節點在 `layout()` 裡有 `hidden: true`；隱藏的區塊計時器照跑；鍵盤焦點在停靠的 mod 上時 `focused()` 不變；焦點在 mod 窗格上時 `focused().cwd` 是 `null`。
 
@@ -386,7 +392,7 @@ Herdr 裡同時有多個終端機與代理程式在動專案檔案，「先 `tes
 mod 無法得知自己的窗格 id，所以：
 
 - shared `aidea.panes`：`{ <root>: <pane id> }`。`claim()` 清掉已不存在的窗格，並把尚未被登記的 aidea 窗格登記給自己的 root。
-- shared `aidea.open`：開檔請求 `{ root, file, line, column, n, at }`。`L.openFile` 寫入後，若該 root 有存活的窗格就 `tab.select` 加 `pane.focus`，否則 `tab.new`。編輯窗格在 `render` 時看到 `n` 沒處理過、`root` 相符、且未超過 20 秒就開檔。
+- shared `aidea.open`：開檔請求 `{ root, file, line, column, n, at, target, from? }`（`from` 只有停靠面板用，見 1.5）。`L.openFile` 寫入後，若該 root 有存活的窗格就 `tab.select` 加 `pane.focus`，否則 `tab.new`。編輯窗格在 `render` 時看到 `n` 沒處理過、`root` 相符、且未超過 20 秒就開檔。
 - shared `aidea.recent`：`{ <root>: [絕對路徑...] }`，最多 40 筆。
 
 同一個 root 有多個 aidea 窗格時，最新開的那個接手登記（`this.mine` 記住自己認領的窗格），所以檔案會開在最新的窗格；它關掉後，仍存活的舊窗格會在下一次 `claim()` 重新登記。

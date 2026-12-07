@@ -70,7 +70,9 @@ export class SearchView {
         out = L.fuzzy(q, list, 300).map(({ item }) => ({ file: item, label: L.basename(item), hint: L.dirname(item) === "/" ? "" : L.dirname(item) }));
       } else if (this.mode === "recent") {
         const list = ((shared(L.RECENT_KEY) ?? {})[this.root] ?? []).map((f) => L.relative(this.root, f));
-        out = L.fuzzy(q, list, 100).map(({ item }) => ({ file: item, label: L.basename(item), hint: L.dirname(item) === "/" ? "" : L.dirname(item) }));
+        // A file outside the project keeps its folder even when that is "/", or it reads like one at the project root.
+        const hint = (item) => (item.startsWith("/") || L.dirname(item) !== "/" ? L.dirname(item) : "");
+        out = L.fuzzy(q, list, 100).map(({ item }) => ({ file: item, label: L.basename(item), hint: hint(item) }));
       } else if (q.length >= 2 && this.mode === "symbols") {
         const found = (await L.searchSymbols(this.root, q, 80)) ?? (await L.grepDeclarations(this.root, q));
         out = found.map((s) => ({ file: s.file, line: s.line, column: s.column, label: s.name, kind: s.kind, hint: s.qualified, doc: s.doc }));
@@ -90,7 +92,7 @@ export class SearchView {
   async loadPreview() {
     const r = this.results[this.at];
     if (!r || this.previews.has(r.file)) return;
-    const text = await readTextFile(`${this.root}/${r.file}`).catch(() => null);
+    const text = await readTextFile(this.pathOf(r.file)).catch(() => null);
     if (this.previews.size > 40) this.previews.clear();
     this.previews.set(r.file, text === null || text.includes("\0") ? null : text.split("\n"));
   }
@@ -116,7 +118,12 @@ export class SearchView {
     const r = this.results[index ?? this.at];
     if (!r || !this.root) return;
     this.close();
-    L.openFile(this.root, `${this.root}/${r.file}`, r.line ?? null, r.column ?? null);
+    L.openFile(this.root, this.pathOf(r.file), r.line ?? null, r.column ?? null, this.root);
+  }
+
+  // Recent files can lie outside the project and are then listed by their absolute path.
+  pathOf(file) {
+    return file.startsWith("/") ? file : `${this.root}/${file}`;
   }
 
   label(t, r) {

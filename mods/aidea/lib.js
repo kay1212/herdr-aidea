@@ -56,8 +56,10 @@ export function rootOfPane(paneId) {
   return Object.keys(reg).find((root) => reg[root] === paneId) ?? null;
 }
 
-export function openFile(root, file, line, column) {
-  request(OPEN_KEY, { root, file, line: line ?? null, column: column ?? null });
+export function openFile(root, file, line, column, from) {
+  const fields = { root, file, line: line ?? null, column: column ?? null };
+  if (typeof from === "string" && from !== "") fields.from = from;
+  request(OPEN_KEY, fields);
 }
 
 export function openDiff(root, { hash, path, binary }) {
