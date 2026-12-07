@@ -218,4 +218,4 @@ agita 面板：從顯示目前分頁的區塊（`content.tab` 是 `"active"`）�
 - 在終端機建立或刪除專案裡的檔案，專案樹幾秒內自動跟上；收合的資料夾再展開、切到別的 app 再切回 Herdr 時也會重讀。
 - 以 `{"name":"aidea-files"}` 執行 `mod.open` 會出現搜尋彈窗；四個模式都有結果與預覽。
 - 從彈窗開檔會開在該根目錄既有的編輯窗格。
-- layout 有 `aidea-git-panel` 節點時，以 `layout.toggle` 帶 `{"id":"aidea-git-panel"}` 顯示它，面板列出目前專案的分支與提交；再切換一次隱藏，再顯示後選取的分支與提交不變。（agita 還沒有在實機上確認過，見 `docs/spec.md` 的 GP 章。）
+- layout 有 `aidea-git-panel` 節點時，以 `layout.toggle` 帶 `{"id":"aidea-git-panel"}` 顯示它，面板列出目前專案的分支與提交；再切換一次隱藏，再顯示後選取的分支與提交不變。（部分項目仍未在實機上確認，見 `docs/spec.md` 的 GP 章。）

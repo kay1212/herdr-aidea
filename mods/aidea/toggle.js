@@ -1,6 +1,6 @@
 import { h_flex } from "gpui-base";
 import { image } from "gpui-kit";
-import { run, layout, theme, props } from "herdr";
+import { run, layout, theme } from "herdr";
 import { PANEL_ID, panelState } from "./dock.js";
 
 const BUTTONS = {
@@ -10,8 +10,8 @@ const BUTTONS = {
 
 // The tab-bar button. The panel's visibility lives in the layout, so the button only reads it back.
 export class ToggleView {
-  init() {
-    this.button = BUTTONS[props()?.role] ?? BUTTONS.toggle;
+  init(p) {
+    this.button = BUTTONS[p?.role] ?? BUTTONS.toggle;
   }
 
   render() {
