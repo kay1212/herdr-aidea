@@ -179,9 +179,10 @@ export function setFailure(result) {
   if (!result || typeof result !== "object") return "no result from herdr-app";
   const stdout = typeof result.stdout === "string" ? result.stdout.trim() : "";
   const stderr = typeof result.stderr === "string" ? result.stderr.trim() : "";
+  const lastLine = stdout.split("\n").map((line) => line.trim()).filter(Boolean).pop() ?? "";
   let parsed;
   try {
-    parsed = JSON.parse(stdout);
+    parsed = JSON.parse(lastLine);
   } catch {
     parsed = undefined;
   }

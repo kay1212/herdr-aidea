@@ -617,3 +617,11 @@ test("setFailure：JSON 但不是 ok 也不是 error 時不算成功", () => {
   assert.equal(typeof setFailure({ code: 0, stdout: '{"ok": false}', stderr: "" }), "string");
   assert.equal(typeof setFailure({ code: 0, stdout: "[]", stderr: "" }), "string");
 });
+
+test("setFailure：只看 stdout 最後一個非空白行，前面的警告不影響", () => {
+  assert.equal(setFailure({ code: 0, stdout: 'warning: stale cache\n{"ok": true}\n\n', stderr: "" }), null);
+  assert.equal(setFailure({ code: 0, stdout: 'warning: stale cache\n{"error": "x"}\n', stderr: "" }), "x");
+  const onlyWarning = setFailure({ code: 0, stdout: "warning: stale cache\n", stderr: "" });
+  assert.equal(typeof onlyWarning, "string");
+  assert.match(onlyWarning, /warning: stale cache/);
+});

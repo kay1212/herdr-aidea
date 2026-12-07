@@ -2,9 +2,12 @@ import { div } from "gpui-kit";
 import { exec, run, layout, layouts, shared, notify, closeOverlay, checking } from "herdr";
 import { SHIPPED, planSetup, landed, pickCloneName, setCommand, setFailure, depthOf } from "./setup.js";
 
-const WAIT_MS = 1000, STEP_MS = 50, WRITE_TIMEOUT_MS = 10000;
+const WAIT_MS = 1000, STEP_MS = 50, WRITE_TIMEOUT_MS = 5000;
 
-const sentence = (text) => `${String(text).trim().replace(/[.\s]+$/, "")}. `;
+const sentence = (text) => {
+  const trimmed = String(text ?? "").trim().replace(/[.\s]+$/, "");
+  return trimmed ? `${trimmed}. ` : "";
+};
 
 const gaps = (missing) => [
   missing.button ? "No place for the button: use ⌥⌘E." : "",
@@ -35,41 +38,42 @@ export class SetupView {
   }
 
   async add(cx) {
+    const started = { target: null };
     try {
-      await this.addTo(cx);
+      await this.addTo(cx, started);
     } catch (e) {
-      let target = "this layout";
-      try { target = `"${shared("layout")}"`; } catch {}
-      notify({ title: `Could not change ${target}`, body: `${sentence(e?.message ?? e)}See RECIPE.md to add aidea by hand.`, level: "error" });
+      let target = started.target;
+      if (target === null) {
+        try { target = shared("layout"); } catch {}
+      }
+      notify({ title: target === null ? "Could not change this layout" : `Could not change "${target}"`, body: `${sentence(e?.message ?? e)}See RECIPE.md to add aidea by hand.`, level: "error" });
     }
   }
 
-  // The CLI takes the layout as a string, which sidesteps the host's nesting limit on command arguments.
-  async write(tree) {
-    let result;
-    try {
-      result = await exec("herdr-app", setCommand(tree), { timeout: WRITE_TIMEOUT_MS });
-    } catch {
-      return this.writeInProcess(tree);
-    }
-    return setFailure(result);
-  }
-
-  writeInProcess(tree) {
+  // run() hands the tree over in the same tick, so no layout switch can slip in. Only a tree past the host's
+  // nesting limit goes through the CLI, which takes it as a string but starts a process first.
+  async write(tree, target) {
     try {
       run("layout.set", { layout: tree });
       return null;
     } catch (e) {
       const message = String(e?.message ?? e);
-      if (/nest/i.test(message)) {
-        return `This layout is nested too deeply (${depthOf({ layout: tree })} levels) to write without herdr-app, and herdr-app was not found`;
-      }
-      return message;
+      if (!/nest/i.test(message)) return { failure: message };
     }
+    if (shared("layout") !== target) return { moved: true };
+    let result;
+    try {
+      result = await exec("herdr-app", setCommand(tree), { timeout: WRITE_TIMEOUT_MS });
+    } catch (e) {
+      return { failure: `This layout is nested too deeply (${depthOf({ layout: tree })} levels) for a direct write and herdr-app could not be run (${e?.message ?? e})` };
+    }
+    const failure = setFailure(result);
+    return failure === null ? null : { failure };
   }
 
-  async addTo(cx) {
+  async addTo(cx, started) {
     let target = shared("layout"), origin = null;
+    started.target = target;
     let plan = planSetup(layout());
     // Checked before `changed`: a layout with no place for the panel also plans no change.
     if (plan.missing.panel) return notify({ title: "This layout has no place to dock aidea", body: "Nothing was changed.", level: "warning" });
@@ -86,10 +90,12 @@ export class SetupView {
       if (shown !== "ok") return this.report(shown, target);
       origin = target;
       target = copy;
+      started.target = copy;
       plan = planSetup(layout());
     }
-    const refused = await this.write(plan.tree);
-    if (refused) return this.report("failed", target, refused);
+    const refused = await this.write(plan.tree, target);
+    if (refused?.moved) return this.report("moved", target);
+    if (refused) return this.report("failed", target, refused.failure);
     // The person may switch layouts while this waits; the name check keeps a different layout from passing for this one.
     const written = await this.settle(cx, () => (shared("layout") !== target ? "moved" : landed(layout(), plan.added) ? "ok" : null));
     if (written !== "ok") return this.report(written, target);
