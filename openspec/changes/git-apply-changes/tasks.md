@@ -10,10 +10,10 @@
 
 ## 3. 面板（`mods/aidea/gitactions.js`、`mods/aidea/gitview.js`、`mods/aidea/gitscript.js`、`tests/gitscript.test.mjs`）
 
-- [ ] 3.1 選單項目與停用（含右鍵時查 `--is-ancestor`、慢回來的結果不蓋到另一次選單）、訊息區的 `Smart Merge`／`Don't Merge`、`Show Files`／`Stash Changes and Retry`、放回衝突的 `Keep My Changes`／`Keep Committed`／`Done`、`Restore Changes`（design D1–D3b）
-- [ ] 3.2 進行中提示：讀取（含 `MERGE_MSG`、rebase 的 `test -d`、備份 ref）並加入輪詢比對、顯示、衝突檔案的 `Open`／`Accept Yours`／`Accept Theirs`、`Continue`／`Skip`／`Abort`、rebase 只顯示（design D3b、D4、D5）
-- [ ] 3.3 `git-script`：`menu` 步驟等 `--is-ancestor` 完成、新按鈕、快照加進行中狀態，`tests/gitscript.test.mjs` 補上（design D7）
-- [ ] 3.4 對暫存副本跑 `herdr-app check`，沒有錯誤
+- [x] 3.1 選單項目與停用（含右鍵時查 `--is-ancestor`、慢回來的結果不蓋到另一次選單）、訊息區的 `Smart Merge`／`Don't Merge`、`Show Files`／`Stash Changes and Retry`、放回衝突的 `Keep My Changes`／`Keep Committed`／`Done`、`Restore Changes`（design D1–D3b）
+- [x] 3.2 進行中提示：讀取（含 `MERGE_MSG`、rebase 的 `test -d`、備份 ref）並加入輪詢比對、顯示、衝突檔案的 `Open`／`Accept Yours`／`Accept Theirs`、`Continue`／`Skip`／`Abort`、rebase 只顯示（design D3b、D4、D5）
+- [x] 3.3 `git-script`：`menu` 步驟等 `--is-ancestor` 完成、新按鈕、快照加進行中狀態，`tests/gitscript.test.mjs` 補上（design D7）
+- [x] 3.4 對暫存副本跑 `herdr-app check`，沒有錯誤
 
 ## 4. 文件
 
