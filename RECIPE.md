@@ -177,12 +177,19 @@ cherry-pick、revert、merge 沒有衝突時直接完成。被未提交的修改
 
 **備份 ref（`refs/aidea/apply/`）。** 收起來的修改以 `git stash create` 的快照留在 repo 裡，不在 `git stash list`：`refs/aidea/apply/saved/<操作>-<代號>`（還沒放回）、`applying/`（已經嘗試放回、結果不明）、`restoring/`（放回時有衝突）。`<操作>` 是 `merge`、`cherry-pick`、`revert`。操作完成後移除；Herdr 在中途被關掉或放回失敗時會留下，面板重啟後依 ref 的位置回到原本的步驟（`Restore Changes`、放回衝突的畫面或 `Move Backup to Stash List`）。面板沒有出現、或想自己處理時：
 
+取回要看 ref 在哪個階段：
+
+- `saved/`：修改還沒放回。沒有進行中的 merge、cherry-pick、revert 時才能手動 `git stash apply <雜湊>`；操作停在中途時 apply 會以 `needs merge` 失敗，面板會在 `Continue`、`Skip` 或 `Abort` 之後自動放回。
+- `restoring/` 與 `applying/`：修改已經（`applying/` 是可能部分）在工作目錄裡。不要再 apply（會重複放回或失敗）；先看 `git status`、`git diff`，要另留一份就用 `git stash store`。
+
 ```sh
-git for-each-ref refs/aidea/apply/             # 列出備份與雜湊
-git stash apply <雜湊>                         # 把修改放回工作目錄（不需要在 stash 清單裡）
-git stash store -m "aidea: backup" <雜湊>     # 收進 stash 清單
-git update-ref -d refs/aidea/apply/saved/<操作>-<代號> <雜湊>   # 確定不需要之後移除
+git for-each-ref refs/aidea/apply/                    # 列出備份、階段與雜湊
+git stash apply <雜湊>                                # 只用在 saved/ 而且沒有進行中的操作
+git stash store -m "<訊息>" <雜湊>                    # 收進 stash 清單，任何階段都能用
+git update-ref -d <完整 ref 名稱> <雜湊>              # 手動 apply 或 store 之後移除，任何階段都適用
 ```
+
+手動 apply 或 store 之後一定要移除 ref，否則面板會再次提供 `Restore Changes`。
 
 細節在 `docs/spec.md` 的 GP 章與 `docs/internals.md` 第 12 節。
 
