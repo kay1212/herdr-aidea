@@ -1391,3 +1391,42 @@ test("Continue runs git with GIT_EDITOR=true", async (t) => {
   assert.equal((await continueOp(watched, "merge", { readFile: reader(dir) })).outcome, "done");
   assert.deepEqual(seen.find((c) => c.args.includes("--continue")).env, ["GIT_EDITOR=true"]);
 });
+
+test("moving a backup whose old ref was deleted but reported as failed still leaves a ref on the snapshot", async (t) => {
+  const { dir, run } = applyRepo(t);
+  const saved = saveManually(dir, "cherry-pick");
+  const applyingRef = backupRef("applying", "cherry-pick", OP_TOKEN);
+  git(dir, "update-ref", applyingRef, saved.hash);
+  git(dir, "update-ref", "-d", saved.ref, saved.hash);
+  const lying = async (args, opts) => {
+    if (args[0] === "update-ref" && args[1] === "-d" && args[2] === applyingRef) {
+      await run(args, opts);
+      return { code: -1, stdout: "", stderr: "timed out" };
+    }
+    return run(args, opts);
+  };
+  const [found] = await readBackups(run);
+  const res = await settleApplying(lying, found);
+  const left = git(dir, "for-each-ref", "--format=%(objectname)", "refs/aidea/apply/").split("\n").filter(Boolean);
+  assert.ok(left.includes(saved.hash));
+  assert.equal(res.outcome, "saved");
+  assert.equal(git(dir, "rev-parse", res.backup.ref).trim(), saved.hash);
+});
+
+test("moving a backup keeps both refs when checking the old one after a failed delete fails too", async (t) => {
+  const { dir, run } = applyRepo(t);
+  const saved = saveManually(dir, "cherry-pick");
+  const applyingRef = backupRef("applying", "cherry-pick", OP_TOKEN);
+  const broken = (args, opts) => {
+    if (args[0] === "update-ref" && args[1] === "-d" && args[2] === saved.ref) {
+      return Promise.resolve({ code: -1, stdout: "", stderr: "timed out" });
+    }
+    if (args[0] === "rev-parse" && args.includes(saved.ref)) return Promise.resolve({ code: -1, stdout: "", stderr: "timed out" });
+    return run(args, opts);
+  };
+  const res = await restoreChanges(broken, saved);
+  assert.equal(res.outcome, "saved");
+  assert.equal(git(dir, "rev-parse", saved.ref).trim(), saved.hash);
+  assert.equal(git(dir, "rev-parse", applyingRef).trim(), saved.hash);
+  assert.equal(status(dir), "");
+});

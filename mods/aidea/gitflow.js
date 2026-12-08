@@ -313,7 +313,9 @@ export async function applyChange(run, { op, args, label }) {
 }
 
 // A ref is moved by adding the new name before deleting the old one, so the snapshot always has at least one.
-// When the old one cannot be deleted the new one is taken back: two live refs would let Restore Changes apply twice.
+// When the old one is still there after a failed delete the new one is taken back: two live refs would let Restore
+// Changes apply twice. A failed delete may have happened anyway (a timeout), so the old ref is checked first; when the
+// check itself fails both are kept, since a duplicate can be cleaned up and a lost ref cannot.
 async function moveBackup(run, backup, phase) {
   const to = makeBackup(phase, backup.op, backup.token, backup.hash);
   const addArgs = ["update-ref", to.ref, backup.hash];
@@ -322,7 +324,9 @@ async function moveBackup(run, backup, phase) {
   const dropArgs = dropBackupArgs(backup);
   const dropped = await run(dropArgs);
   if (failed(dropped)) {
-    await run(dropBackupArgs(to));
+    const old = await run(["rev-parse", "-q", "--verify", backup.ref]);
+    if (old.code === 1 && old.stdout.trim() === "") return { backup: to };
+    if (old.code === 0 && old.stdout.trim() === backup.hash) await run(dropBackupArgs(to));
     return { failed: failure(dropArgs, dropped) };
   }
   return { backup: to };
