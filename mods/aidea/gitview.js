@@ -8,7 +8,7 @@ import * as G from "./git.js";
 import { panelState, nextContext, touch, pickEviction } from "./dock.js";
 import {
   button, where, blocked, openGitMenu, closeGitMenu, renderGitMenu, renderBranchBar, closeBranchBar, submitBranchName,
-  renderNotice, fetchAll,
+  renderNotice, renderProgress, fetchAll, loadState, applyState, settleLoaded,
 } from "./gitactions.js";
 import { runGitScript } from "./gitscript.js";
 
@@ -28,7 +28,8 @@ async function read(root, args) {
 }
 
 const readError = (args, r) => `git ${args.join(" ")} failed: ${(r.stderr || r.stdout).trim() || `exit code ${r.code}`}`;
-const fingerprint = (refs, revparse) => `${refs.stdout}\0${revparse.code}\0${revparse.stdout}`;
+// A merge or cherry-pick stopped in the middle changes neither the refs nor HEAD, so its state is part of what is compared.
+const fingerprint = (refs, revparse, state) => `${refs.stdout}\0${revparse.code}\0${revparse.stdout}\0${state.text}`;
 
 function readCols() {
   try {
@@ -52,6 +53,8 @@ function newRepo(root) {
     lastVisibleEnd: 0,
     commit: null, detail: null, file: null,
     notice: null, status: null, smart: null,
+    progress: null, unmerged: [], backup: null, otherBackups: [],
+    ancestry: {}, ancestryPending: new Set(),
     // A virtual list handle cannot be moved to a position, so each repo keeps its own to come back where it was.
     treeScroll: VirtualListScrollHandle.new(),
     logScroll: VirtualListScrollHandle.new(),
@@ -197,9 +200,12 @@ export class GitView {
     const seq = ++repo.seq;
     cx.spawn(async (cx) => {
       const [symrefArgs, revparseArgs] = G.headArgs();
-      const [refs, remotes, symref, revparse] = await Promise.all([
+      const [refs, remotes, symref, revparse, loaded] = await Promise.all([
         read(repo.root, G.refsArgs()), read(repo.root, G.remotesArgs()), read(repo.root, symrefArgs), read(repo.root, revparseArgs),
+        loadState(repo.root),
       ]);
+      if (repo.seq !== seq) return;
+      const state = await settleLoaded(this, repo, loaded);
       if (repo.seq !== seq) return;
       repo.refreshed = seq;
       if (refs.code !== 0) {
@@ -209,7 +215,8 @@ export class GitView {
       }
       repo.error = null;
       repo.loaded = true;
-      repo.fingerprint = fingerprint(refs, revparse);
+      repo.fingerprint = fingerprint(refs, revparse, state);
+      applyState(repo, state);
       repo.refs = G.parseRefs(refs.stdout);
       repo.remotes = remotes.code === 0 ? remotes.stdout.split("\n").filter(Boolean) : [];
       repo.head = G.headState(symref, revparse);
@@ -230,11 +237,11 @@ export class GitView {
     if (!repo || (!repo.loaded && !repo.error) || this.busy || repo.polling || !this.visible()) return;
     repo.polling = true;
     cx.spawn(async (cx) => {
-      const [refs, revparse] = await Promise.all([read(repo.root, G.refsArgs()), read(repo.root, G.headArgs()[1])]);
+      const [refs, revparse, state] = await Promise.all([read(repo.root, G.refsArgs()), read(repo.root, G.headArgs()[1]), loadState(repo.root)]);
       repo.polling = false;
       // The panel can be hidden while the reads were running.
       if (!this.visible()) return;
-      if (refs.code === 0 && (repo.error || fingerprint(refs, revparse) !== repo.fingerprint)) this.refresh(cx, repo);
+      if (refs.code === 0 && (repo.error || fingerprint(refs, revparse, state) !== repo.fingerprint)) this.refresh(cx, repo);
     });
   }
 
@@ -537,7 +544,7 @@ export class GitView {
         this.rootSize = { width: size.width / zoom, height: size.height / zoom };
         cx.notify();
       })
-      .on_mouse_down("right", (e, cx) => { openGitMenu(this, e); cx.notify(); })
+      .on_mouse_down("right", (e, cx) => { openGitMenu(this, e, cx); cx.notify(); })
       .child(this.renderHeader(t));
     if (!repo) {
       return root
@@ -546,10 +553,12 @@ export class GitView {
           .when(Boolean(this.dir), (el) => el.child(div().text_color(t.muted).child(this.dir))))
         .child(this.renderStatus(t));
     }
+    const progress = renderProgress(this, t, mono);
     const notice = renderNotice(this, t, mono);
     const bar = renderBranchBar(this, t);
     const menu = renderGitMenu(this, t);
     return root
+      .when(Boolean(progress), (el) => el.child(progress))
       .when(Boolean(notice), (el) => el.child(notice))
       .when(Boolean(bar), (el) => el.child(bar))
       .child(this.renderBody(t, repo))
