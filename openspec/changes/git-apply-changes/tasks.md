@@ -5,8 +5,8 @@
 
 ## 2. 流程（`mods/aidea/gitflow.js`、`tests/gitflow.test.mjs`）
 
-- [ ] 2.1 先寫測試（真實暫存 repo），涵蓋 design D6 列出的每一項（design D2、D3、D3a、D3b、D5）
-- [ ] 2.2 實作 `gitflow.js`，測試全過
+- [x] 2.1 先寫測試（真實暫存 repo），涵蓋 design D6 列出的每一項（design D2、D3、D3a、D3b、D5）
+- [x] 2.2 實作 `gitflow.js`，測試全過
 
 ## 3. 面板（`mods/aidea/gitactions.js`、`mods/aidea/gitview.js`、`mods/aidea/gitscript.js`、`tests/gitscript.test.mjs`）
 
