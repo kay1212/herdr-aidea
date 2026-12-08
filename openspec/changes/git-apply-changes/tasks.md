@@ -21,8 +21,8 @@
 
 ## 5. 安裝與實機確認（開始前停下來問 Kay）
 
-- [ ] 5.1 `scripts/install.sh --dry-run` 給 Kay 看，Kay 存檔後安裝
-- [ ] 5.2 在丟棄式 repo 上用 `git-script` 跑：cherry-pick、revert、merge 的成功；merge 衝突後 `Accept Theirs` 與 `Continue`；`Abort`；被修改擋住後 `Smart Merge` 與 `Stash Changes and Retry`
-- [ ] 5.3 在終端機對丟棄式 repo 開始一個有衝突的 merge，確認面板跟上；Kay 用滑鼠點一次右鍵選單與進行中提示的按鈕
-- [ ] 5.4 在 `pixel-hq` 的複製品上確認 agita 的進行中提示顯示正常（基本要件），複製品用完刪掉
-- [ ] 5.5 `docs/spec.md` 把確認過的條目改成〔已驗證〕；清掉暫存 repo、截圖與暫存檔
+- [x] 5.1 `scripts/install.sh --dry-run` 給 Kay 看，Kay 存檔後安裝
+- [x] 5.2 在丟棄式 repo 上用 `git-script` 跑：cherry-pick、revert、merge 的成功；merge 衝突後 `Accept Theirs` 與 `Continue`；`Abort`；被修改擋住後 `Smart Merge` 與 `Stash Changes and Retry`
+- [x] 5.3 在終端機對丟棄式 repo 開始一個有衝突的 merge，確認面板跟上；Kay 用滑鼠點一次右鍵選單與進行中提示的按鈕
+- [x] 5.4 在 `pixel-hq` 的複製品上確認 agita 的進行中提示顯示正常（基本要件），複製品用完刪掉
+- [x] 5.5 `docs/spec.md` 把確認過的條目改成〔已驗證〕；清掉暫存 repo、截圖與暫存檔
