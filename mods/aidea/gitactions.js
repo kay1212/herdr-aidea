@@ -581,6 +581,14 @@ function showApplied(view, repo, res, req) {
     case "uncertain":
       showRestored(repo, res, res.alreadyApplied ? alreadyTitle(req, here) : doneTitle(req, here));
       break;
+    case "not-clean":
+      if (res.applied) {
+        showRestored(repo, res, res.alreadyApplied ? alreadyTitle(req, here) : doneTitle(req, here));
+      } else {
+        repo.notice = notice("error", `${op.noun} did not start: another operation is in progress or files are still in conflict. On ${here}.`,
+          cleanupLines({ ...res, backup: res.backup && { ...res.backup, kept: true } }));
+      }
+      break;
     default: {
       const saved = res.backup ? [`Your changes from before ${req.op} are saved in ${res.backup.ref}.`] : [];
       const lines = [...(res.failed ? failureLines(res.failed) : []), ...(res.backup ? backupLines(res.backup) : [])];
@@ -627,12 +635,19 @@ function showRestored(repo, res, intro = "") {
       repo.notice = notice("error", `${lead}Putting your changes back failed. They are still saved in ${res.backup.ref}.`,
         [...(res.failed ? failureLines(res.failed) : []), ...backupLines(res.backup)]);
       break;
+    case "not-clean":
+      repo.notice = notice("error", `${lead}Resolve the conflicts in the working tree first, then restore your changes.`,
+        backupLines(res.backup));
+      break;
     case "uncertain":
-      repo.notice = notice("error", `${lead}Putting your changes back did not finish.`, [
-        ...(res.failed ? failureLines(res.failed) : []),
-        "Part of them may already be in the working tree.",
-        ...backupLines(res.backup),
-      ]);
+      repo.notice = {
+        ...notice("error", `${lead}Putting your changes back did not finish.`, [
+          ...(res.failed ? failureLines(res.failed) : []),
+          "Part of them may already be in the working tree.",
+          ...backupLines(res.backup),
+        ]),
+        uncertainHash: res.backup.hash,
+      };
       break;
     case "wrong-phase":
       repo.notice = notice("error", "The backup is not waiting to be put back any more.", backupLines(res.backup));
@@ -649,6 +664,7 @@ const refusalText = {
   markers: "still has conflict markers",
   binary: "is binary: choose Accept Yours or Accept Theirs",
   deleted: "was deleted on one side: choose Accept Yours or Accept Theirs",
+  unreadable: "could not be read: choose Accept Yours or Accept Theirs",
 };
 
 // The restore screen offers Keep My Changes and Keep Committed, so the Accept wording would point at buttons that are not there.
@@ -656,6 +672,7 @@ const restoreRefusalText = {
   markers: "still has conflict markers",
   binary: "is binary: choose Keep My Changes or Keep Committed",
   deleted: "was deleted on one side: choose Keep My Changes or Keep Committed",
+  unreadable: "could not be read: choose Keep My Changes or Keep Committed",
   conflicted: "is still in conflict: choose Keep My Changes or Keep Committed",
 };
 
@@ -838,15 +855,19 @@ export function applyState(repo, state) {
 
 // A backup in applying/ means a restore was cut off; the working tree says whether trying again is safe.
 // The lock keeps a click from starting something while the ref is being moved.
-export async function settleLoaded(view, repo, state) {
+export async function settleLoaded(view, repo, state, cx) {
   if (state.backup?.phase !== "applying" || view.busy) return state;
   view.busy = { root: repo.root, label: "Checking the backup" };
+  cx.notify();
   try {
     const settled = await settleApplying(gitRunner(repo.root), state.backup);
+    // That notice says part of the changes may be in the working tree, which the check just ruled out.
+    if (settled.outcome === "saved" && repo.notice?.uncertainHash === settled.backup.hash) repo.notice = null;
     const backups = [settled.backup, ...state.backups.slice(1)];
     return withText({ ...state, backups, backup: settled.backup });
   } finally {
     view.busy = null;
+    cx.notify();
   }
 }
 

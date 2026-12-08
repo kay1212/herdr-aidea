@@ -387,9 +387,27 @@ export async function settleApplying(run, backup) {
   return { outcome: "uncertain", backup };
 }
 
+// Unmerged entries that are not the restore's own would land on the restore screen, and Done would then drop the backup
+// although `git stash apply` never wrote it. A pending operation would be lost to the reset before a retry.
+async function cleanStart(run) {
+  const unmerged = await readUnmerged(run);
+  if (unmerged.failed) return { failed: unmerged.failed };
+  if (unmerged.entries.length > 0) return { clean: false };
+  for (const name of Object.values(OP_HEAD)) {
+    const args = ["rev-parse", "-q", "--verify", name];
+    const pending = await run(args);
+    if (pending.code === 0) return { clean: false };
+    if (pending.code !== 1) return { failed: failure(args, pending) };
+  }
+  return { clean: true };
+}
+
 export async function restoreChanges(run, backup) {
   // From restoring/ the snapshot is already in the working tree; from applying/ nobody knows how much of it is.
   if (backup.phase !== "saved") return outcomeOf(run, "wrong-phase", { backup });
+  const start = await cleanStart(run);
+  if (start.failed) return outcomeOf(run, "saved", { backup, failed: start.failed });
+  if (!start.clean) return outcomeOf(run, "not-clean", { backup });
   const applying = await moveBackup(run, backup, "applying");
   if (applying.failed) return outcomeOf(run, "saved", { backup, failed: applying.failed });
 
@@ -400,6 +418,11 @@ export async function restoreChanges(run, backup) {
     return outcomeOf(run, "done", settled);
   }
   const cause = failure(stashApplyArgs, applied);
+  // git checks for files in the way before it writes anything, so the snapshot can go back to waiting.
+  if (applied.code !== -1 && blockedBy(applied.stderr) !== "other") {
+    const back = await moveBackup(run, applying.backup, "saved");
+    if (!back.failed) return outcomeOf(run, "saved", { backup: back.backup, failed: cause });
+  }
   if (applied.code !== -1) {
     const unmerged = await readUnmerged(run);
     if (!unmerged.failed && unmerged.entries.length > 0) {
@@ -426,6 +449,17 @@ export async function applyWithChangesSaved(run, { op, args, label, token }) {
   const kept = await run(keepArgs);
   if (failed(kept)) return outcomeOf(run, "failed", { label, failed: failure(keepArgs, kept) });
 
+  // The reset would end an operation in progress; nothing has been changed yet, so the snapshot is not needed.
+  const start = await cleanStart(run);
+  if (!start.clean) {
+    const dropArgs = dropBackupArgs(backup);
+    const dropped = await run(dropArgs);
+    const cleanupFailed = failed(dropped) ? failure(dropArgs, dropped) : null;
+    return outcomeOf(run, start.failed ? "failed" : "not-clean", {
+      label, backup: cleanupFailed ? backup : null, failed: start.failed ?? null, cleanupFailed,
+    });
+  }
+
   const resetArgs = ["reset", "-q", "--hard"];
   const reset = await run(resetArgs);
   // From here on a failure leaves the working tree alone: the backup in saved/ is the way back.
@@ -439,6 +473,7 @@ export async function applyWithChangesSaved(run, { op, args, label, token }) {
       ...restored,
       outcome: restored.outcome === "done" ? "done-restored" : restored.outcome,
       label,
+      applied: true,
       alreadyApplied: outcome === "already-applied",
     };
   }
@@ -453,10 +488,15 @@ export async function keepSide(run, entry, side, mode) {
   return { ok: true, failed: null };
 }
 
+// With both sides present a missing content means the read failed, not that a side deleted the file.
+const checkEntry = (entry, content) => (content === null && entry.stages.includes(2) && entry.stages.includes(3)
+  ? { ok: false, reason: "unreadable" }
+  : resolvable(entry, content));
+
 export async function finishRestore(run, backup, entries) {
   if (backup.phase !== "restoring") return outcomeOf(run, "wrong-phase", { backup });
   const refused = entries
-    .map((entry) => ({ path: entry.path, check: resolvable(entry, entry.content) }))
+    .map((entry) => ({ path: entry.path, check: checkEntry(entry, entry.content) }))
     .filter(({ check }) => !check.ok)
     .map(({ path, check }) => ({ path, reason: check.reason }));
   if (refused.length > 0) return outcomeOf(run, "refused", { refused, backup });
@@ -506,7 +546,7 @@ export async function continueOp(run, op, { readFile }) {
   if (unmerged.failed) return outcomeOf(run, "failed", { failed: unmerged.failed });
   const refused = [];
   for (const entry of unmerged.entries) {
-    const check = resolvable(entry, await readContent(readFile, entry.path));
+    const check = checkEntry(entry, await readContent(readFile, entry.path));
     if (!check.ok) refused.push({ path: entry.path, reason: check.reason });
   }
   if (refused.length > 0) return outcomeOf(run, "refused", { refused, conflicts: unmerged.entries });

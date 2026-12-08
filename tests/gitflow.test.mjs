@@ -1430,3 +1430,86 @@ test("moving a backup keeps both refs when checking the old one after a failed d
   assert.equal(git(dir, "rev-parse", applyingRef).trim(), saved.hash);
   assert.equal(status(dir), "");
 });
+
+// `git stash pop` that conflicts leaves unmerged entries and no *_HEAD, so only the index tells.
+const popConflict = (dir) => {
+  change(dir, { "b.txt": numbered({ 2: "2-mine" }) });
+  git(dir, "stash", "push", "-q");
+  commitFiles(dir, { "b.txt": numbered({ 2: "2-other" }) }, "other");
+  assert.throws(() => git(dir, "stash", "pop"));
+  assert.equal(unmerged(dir).length, 1);
+};
+
+test("Restore Changes over unmerged entries left by another command: not-clean, the backup stays in saved/", async (t) => {
+  const { dir, run } = applyRepo(t);
+  const backup = saveManually(dir, "merge");
+  popConflict(dir);
+  const before = status(dir);
+  const res = await restoreChanges(run, backup);
+  assert.equal(res.outcome, "not-clean");
+  assert.deepEqual(res.backup, backup);
+  assert.equal(aideaRefs(dir), `${backup.hash} commit\t${backup.ref}`);
+  assert.equal(git(dir, "show", `${backup.hash}:a.txt`), numbered({ 10: "10-local" }));
+  assert.equal(status(dir), before);
+});
+
+test("Restore Changes while a merge is in progress without conflicts: not-clean, nothing touched", async (t) => {
+  const { dir, run } = applyRepo(t);
+  onBranch(dir, "feat", { "b.txt": numbered({ 1: "1-feat" }) });
+  const backup = saveManually(dir, "merge");
+  git(dir, "merge", "-q", "--no-commit", "--no-ff", "feat");
+  assert.equal(has(dir, "MERGE_HEAD"), true);
+  const before = status(dir);
+  const res = await restoreChanges(run, backup);
+  assert.equal(res.outcome, "not-clean");
+  assert.equal(aideaRefs(dir), `${backup.hash} commit\t${backup.ref}`);
+  assert.equal(status(dir), before);
+  assert.equal(has(dir, "MERGE_HEAD"), true);
+});
+
+test("Restore Changes refused by git because a file it changes was edited since: back in saved/, working tree untouched", async (t) => {
+  const { dir, run } = applyRepo(t);
+  const backup = saveManually(dir, "revert");
+  change(dir, { "a.txt": numbered({ 3: "3-new" }) });
+  const res = await restoreChanges(run, backup);
+  assert.equal(res.outcome, "saved");
+  assert.equal(res.backup.ref, backup.ref);
+  assert.match(res.failed.result.stderr, /would be overwritten/);
+  assert.equal(aideaRefs(dir), `${backup.hash} commit\t${backup.ref}`);
+  assert.equal(read(dir, "a.txt"), numbered({ 3: "3-new" }));
+  assert.equal(status(dir), " M a.txt\n");
+});
+
+test("Stash Changes and Retry during a merge in progress: not-clean, no reset, no backup left", async (t) => {
+  const { dir, run } = applyRepo(t);
+  onBranch(dir, "feat", { "b.txt": numbered({ 1: "1-feat" }) });
+  const hash = onBranch(dir, "pick", { "a.txt": numbered({ 1: "1-pick" }) });
+  git(dir, "merge", "-q", "--no-commit", "--no-ff", "feat");
+  change(dir, { "a.txt": numbered({ 10: "10-local" }) });
+  const before = status(dir);
+  const res = await applyWithChangesSaved(run, { ...pick(hash), token: OP_TOKEN });
+  assert.equal(res.outcome, "not-clean");
+  assert.equal(res.backup, null);
+  assert.equal(has(dir, "MERGE_HEAD"), true);
+  assert.equal(status(dir), before);
+  assert.equal(read(dir, "a.txt"), numbered({ 10: "10-local" }));
+  assert.equal(aideaRefs(dir), "");
+});
+
+test("Continue and Done refuse a file in conflict on both sides that cannot be read, as unreadable", async (t) => {
+  const { dir, run } = applyRepo(t);
+  onBranch(dir, "feat", { "a.txt": numbered({ 1: "1-feat" }) });
+  commitFiles(dir, { "a.txt": numbered({ 1: "1-main" }) }, "main");
+  assert.equal((await applyChange(run, merge("feat"))).outcome, "conflicts");
+  const unreadable = async () => {
+    throw new Error("EACCES");
+  };
+  const res = await continueOp(run, "merge", { readFile: unreadable });
+  assert.equal(res.outcome, "refused");
+  assert.deepEqual(res.refused, [{ path: "a.txt", reason: "unreadable" }]);
+
+  const restoring = { ref: backupRef("restoring", "merge", OP_TOKEN), hash: "0".repeat(40), phase: "restoring", op: "merge", token: OP_TOKEN };
+  const done = await finishRestore(run, restoring, [{ path: "a.txt", stages: [1, 2, 3], content: null }]);
+  assert.equal(done.outcome, "refused");
+  assert.deepEqual(done.refused, [{ path: "a.txt", reason: "unreadable" }]);
+});

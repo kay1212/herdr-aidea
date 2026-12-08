@@ -520,6 +520,7 @@ test("blockedFiles：tab 縮排、兩個空白縮排、沒有列檔案", () => {
   assert.deepEqual(blockedFiles("error: Your local changes to the following files would be overwritten by merge:\n  a.txt\n  b.txt\nMerge with strategy ort failed.\n"), ["a.txt", "b.txt"]);
   assert.deepEqual(blockedFiles("error: your local changes would be overwritten by cherry-pick.\nhint: commit your changes or stash them to proceed.\n"), []);
   assert.deepEqual(blockedFiles(""), []);
+  assert.deepEqual(blockedFiles("error: Your local changes to the following files would be overwritten by merge:\nPlease commit your changes\n\ta.txt\n"), []);
 });
 
 test("parseUnmerged：一般衝突、我刪對方改、我改對方刪、新增衝突、空輸出", () => {

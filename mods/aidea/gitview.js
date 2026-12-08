@@ -205,7 +205,7 @@ export class GitView {
         loadState(repo.root),
       ]);
       if (repo.seq !== seq) return;
-      const state = await settleLoaded(this, repo, loaded);
+      const state = await settleLoaded(this, repo, loaded, cx);
       if (repo.seq !== seq) return;
       repo.refreshed = seq;
       if (refs.code !== 0) {
