@@ -166,10 +166,25 @@ agita 面板：從顯示目前分頁的區塊（`content.tab` 是 `"active"`）�
 
 | 對象 | 項目 |
 | --- | --- |
-| 分支 | `Checkout`（目前分支不能按）、`New Branch from '<name>'…` |
-| 提交 | `Checkout Revision`（分離 HEAD）、`New Branch from <短雜湊>…` |
+| 分支 | `Checkout`（目前分支不能按）、`New Branch from '<name>'…`、`Merge '<短名稱>' into '<目前分支>'`（對象是目前分支、HEAD 分離或還沒有提交時不能按） |
+| 提交 | `Checkout Revision`（分離 HEAD）、`New Branch from <短雜湊>…`、`Cherry-Pick`（已經在目前的歷史裡、合併提交時不能按）、`Revert Commit`（合併提交時不能按） |
 
-切換被已追蹤檔案的未提交修改擋住時，訊息區顯示 git 的原文，並提供 `Smart Checkout` 與 `Don't Checkout`；被未追蹤檔案擋住時只顯示訊息。`Smart Checkout` 用 `git switch --merge` 帶著修改切換，並先留一份備份；帶過去的修改有衝突時改提供 `Keep Changes`（留在目標，原本的修改另存進 stash 清單）與 `Roll Back`（回到出發點）。沒有 Force Checkout，也沒有合併工具：衝突的檔案在編輯器裡自己解。細節在 `docs/spec.md` 的 GP 章與 `docs/internals.md` 第 12 節。
+repo 停在 merge、cherry-pick、revert 中途時，面板頂端顯示進行中提示，上面的 `Checkout`、`Checkout Revision`、`New Branch from…`、`Cherry-Pick`、`Revert Commit`、`Merge …` 都不能按。
+
+切換被已追蹤檔案的未提交修改擋住時，訊息區顯示 git 的原文，並提供 `Smart Checkout` 與 `Don't Checkout`；被未追蹤檔案擋住時只顯示訊息。`Smart Checkout` 用 `git switch --merge` 帶著修改切換，並先留一份備份；帶過去的修改有衝突時改提供 `Keep Changes`（留在目標，原本的修改另存進 stash 清單）與 `Roll Back`（回到出發點）。沒有 Force Checkout，也沒有合併工具：衝突的檔案在編輯器裡自己解。
+
+cherry-pick、revert、merge 沒有衝突時直接完成。被未提交的修改擋住時，merge 提供 `Smart Merge` 與 `Don't Merge`，cherry-pick 與 revert 提供 `Show Files` 與 `Stash Changes and Retry`；`Smart Merge` 與 `Stash Changes and Retry` 先把修改收進備份 ref、重做操作、再放回去。停在衝突時，提示列列出衝突檔案，每個檔案有 `Open`、`Accept Yours`、`Accept Theirs`，整體有 `Continue`、`Abort`（cherry-pick 與 revert 另有 `Skip`）；`Continue` 只替沒有標記的文字檔標記為已解決，二進位檔與一方刪除的檔案要先選邊。放回修改時有衝突，每個檔案改成 `Keep My Changes`、`Keep Committed`，整體 `Done`。rebase 進行中只顯示狀態，要在終端機收尾。
+
+**備份 ref（`refs/aidea/apply/`）。** 收起來的修改以 `git stash create` 的快照留在 repo 裡，不在 `git stash list`：`refs/aidea/apply/saved/<操作>-<代號>`（還沒放回）、`applying/`（已經嘗試放回、結果不明）、`restoring/`（放回時有衝突）。`<操作>` 是 `merge`、`cherry-pick`、`revert`。操作完成後移除；Herdr 在中途被關掉或放回失敗時會留下，面板重啟後依 ref 的位置回到原本的步驟（`Restore Changes`、放回衝突的畫面或 `Move Backup to Stash List`）。面板沒有出現、或想自己處理時：
+
+```sh
+git for-each-ref refs/aidea/apply/             # 列出備份與雜湊
+git stash apply <雜湊>                         # 把修改放回工作目錄（不需要在 stash 清單裡）
+git stash store -m "aidea: backup" <雜湊>     # 收進 stash 清單
+git update-ref -d refs/aidea/apply/saved/<操作>-<代號> <雜湊>   # 確定不需要之後移除
+```
+
+細節在 `docs/spec.md` 的 GP 章與 `docs/internals.md` 第 12 節。
 
 **用什麼做的：**
 
@@ -181,8 +196,8 @@ agita 面板：從顯示目前分頁的區塊（`content.tab` 是 `"active"`）�
 - 來自 `gpui-base`：`Editor`、`EditorState`、`Input`、`InputState`、`ScrollHandle`、`Scrollbar`、`v_virtual_list`、`VirtualListScrollHandle`、`h_resizable`、`resizable_panel`、`v_flex`、`h_flex`。
 - 來自 `herdr`：`exec`、`readTextFile`、`writeTextFile`、`nextCommand`、`openOverlay`、`closeOverlay`、`panes`、`focused`、`spaces`、`shared`、`setShared`、`run`、`props`、`theme`、`settings`、`window`、`checking`、`watchFolder`、`layout`、`layouts`、`notify`。
 - 執行的 app 指令：`tab.new`、`tab.select`、`pane.focus`、`layout.toggle`（分頁列的 `agita` 按鈕、命令面板的 `agita: Toggle Git Panel` 與 cmd-alt-g 也用它）、`layout.show`、`layout.hide`、`layout.set`、`layout.clone`。
-- 執行的外部程式：`git`（agita：讀取用 `for-each-ref`、`remote`、`symbolic-ref`、`rev-parse`、`rev-list --count`、`log`、`show`，都加 `--no-optional-locks`；改動用 `switch`、`merge --ff-only`、`fetch --all --prune`，Smart Checkout 另用 `stash create`、`stash store`、`stash list`、`update-ref`、`diff`（`--cached --quiet`、`--name-only`）、`reset`、`restore`、`read-tree`、`rev-parse`，並以 `env LC_ALL=C` 執行）、`rg`、`codegraph`（`query`、`callers`，帶 `--json`）、`git rev-parse --show-toplevel`、`git ls-files`、`ls -1Ap`、`test -d`、`test -f`（diff 分頁的 `Open File`）、`sh -c`（把 `rg` 接到 `head`；建立檔案時用 noclobber）、`perl -e`（精確搬移：只用 `rename`，目的已存在就拒絕）、`mkdir`、`cp -R`、`rm -rf`、`rmdir`（右鍵選單的建立、複製與清理暫存資料夾）、`/usr/bin/trash -s`（右鍵選單的 Delete…）。
-- shared 狀態：`aidea.panes`（根目錄 → 窗格 id）、`aidea.open`（最近一次開檔要求）、`aidea.diff`（最近一次開 diff 分頁的要求）、`aidea.recent`（根目錄 → 最多 40 個路徑）。localStorage：`aidea.tabs:<根目錄>`；agita 另有 `aidea.git.cols`（左右兩欄的寬度）與 `aidea.git:<根目錄>`（選到的分支與收合的資料夾）。Smart Checkout 進行中會在 repo 裡留一個 `refs/aidea/smart-checkout/<代號>` 的備份 ref，結束時移除（怎麼取回見 `docs/internals.md`）。
+- 執行的外部程式：`git`（agita：讀取用 `for-each-ref`、`remote`、`symbolic-ref`、`rev-parse`、`rev-list --count`、`log`、`show`，都加 `--no-optional-locks`；改動用 `switch`、`merge --ff-only`、`fetch --all --prune`，Smart Checkout 另用 `stash create`、`stash store`、`stash list`、`update-ref`、`diff`（`--cached --quiet`、`--name-only`）、`reset`、`restore`、`read-tree`、`rev-parse`；cherry-pick、revert、merge 另用 `cherry-pick`、`revert`、`merge`（含 `--continue`、`--skip`、`--abort`，帶 `GIT_EDITOR=true`）、`ls-files -u`、`merge-base --is-ancestor`、`stash apply`、`reset -q --`、`checkout --ours|--theirs`、`add`、`rm`、`for-each-ref refs/aidea/apply/`、`rev-parse --git-path`；並以 `env LC_ALL=C` 執行）、`rg`、`codegraph`（`query`、`callers`，帶 `--json`）、`git rev-parse --show-toplevel`、`git ls-files`、`ls -1Ap`、`test -d`（也用在偵測 rebase 進行中）、`test -f`（diff 分頁的 `Open File`）、`sh -c`（把 `rg` 接到 `head`；建立檔案時用 noclobber）、`perl -e`（精確搬移：只用 `rename`，目的已存在就拒絕）、`mkdir`、`cp -R`、`rm -rf`、`rmdir`（右鍵選單的建立、複製與清理暫存資料夾）、`/usr/bin/trash -s`（右鍵選單的 Delete…）。
+- shared 狀態：`aidea.panes`（根目錄 → 窗格 id）、`aidea.open`（最近一次開檔要求）、`aidea.diff`（最近一次開 diff 分頁的要求）、`aidea.recent`（根目錄 → 最多 40 個路徑）。localStorage：`aidea.tabs:<根目錄>`；agita 另有 `aidea.git.cols`（左右兩欄的寬度）與 `aidea.git:<根目錄>`（選到的分支與收合的資料夾）。Smart Checkout 進行中會在 repo 裡留一個 `refs/aidea/smart-checkout/<代號>` 的備份 ref，結束時移除（怎麼取回見 `docs/internals.md`）；`Smart Merge`、`Stash Changes and Retry` 的備份在 `refs/aidea/apply/` 底下（取回方式見上面的「備份 ref」）。
 - `keys.json`：`global` 七個鍵，以及與 `editor.js` 的 `KEYS` 陣列一致的 `mod:aidea` 區段 24 個鍵。
 - 圖檔：`mods/aidea/aidea.svg`、`mods/aidea/agita.svg`（兩顆按鈕的圖示，16×16 全彩）。不連網路。
 
