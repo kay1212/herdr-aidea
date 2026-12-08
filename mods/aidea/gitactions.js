@@ -383,7 +383,7 @@ function cleanupLines(res) {
 }
 
 async function smart(view, cx, repo, plan, label) {
-  if (blocked(view, repo)) return;
+  if (locked(view, repo)) return;
   begin(view, repo, `Smart Checkout to ${label}`, cx);
   await guarded(view, repo, cx, () => smartOutcome(view, repo, plan, label));
 }
@@ -963,8 +963,11 @@ export function closeNotice(repo) {
 export function noticeButtons(view, repo) {
   const n = repo?.notice;
   if (!n) return [];
-  const disabled = Boolean(view.busy);
-  const buttons = n.actions.map((a) => ({ id: a.id, label: a.label, disabled, active: true, run: (cx) => a.run(cx) }));
+  // The notice can outlive the moment it was made: an operation started in a terminal since then must not be stashed away.
+  const retries = ["smart", "retry"];
+  const buttons = n.actions.map((a) => ({
+    id: a.id, label: a.label, disabled: Boolean(view.busy) || (retries.includes(a.id) && inProgress(repo)), active: true, run: (cx) => a.run(cx),
+  }));
   if (n.closable) buttons.push({ id: "close", label: "✕", alias: "Close", disabled: false, active: false, run: () => closeNotice(repo) });
   return buttons;
 }
