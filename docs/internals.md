@@ -827,8 +827,8 @@ change `git-apply-changes` 的流程在 `gitflow.js`，跟 12.9 的 `smartChecko
 | 函式 | outcome |
 | --- | --- |
 | `applyChange(run, { op, args, label })` | `done`、`conflicts`、`already-applied`、`blocked`（帶 `kind`、`files`）、`failed` |
-| `applyWithChangesSaved(run, { op, args, label, token })`（`Smart Merge`、`Stash Changes and Retry`） | `done-restored`、`restore-conflicts`、`waiting`（操作停在衝突，備份在 `saved/`）、`uncertain`、`saved`、`failed`；`stash create` 沒有內容時直接改走 `applyChange` |
-| `restoreChanges(run, backup)`（`Restore Changes`） | `done`、`restore-conflicts`、`saved`、`uncertain`、`wrong-phase`（備份不在 `saved/` 就什麼都不做） |
+| `applyWithChangesSaved(run, { op, args, label, token })`（`Smart Merge`、`Stash Changes and Retry`） | `done-restored`、`restore-conflicts`、`waiting`（操作停在衝突，備份在 `saved/`）、`uncertain`、`saved`、`not-clean`、`failed`；`stash create` 沒有內容時直接改走 `applyChange`。操作做完之後放回的結果帶 `applied: true`，面板靠它分辨兩種 `not-clean`：沒帶的是 reset 之前就停下（見下面「起點乾淨」），帶的是放回時起點不乾淨 |
+| `restoreChanges(run, backup)`（`Restore Changes`） | `done`、`restore-conflicts`、`saved`、`uncertain`、`not-clean`（起點不乾淨，ref 不動）、`wrong-phase`（備份不在 `saved/` 就什麼都不做） |
 | `finishRestore(run, backup, entries)`（`Done`） | `done`、`refused`、`failed`、`wrong-phase`（不在 `restoring/` 就什麼都不做） |
 | `keepSide(run, entry, side, mode)` | `{ ok, failed }` |
 | `continueOp(run, op, { readFile })`、`endOp(run, op, "skip" \| "abort")` | `refused`、`empty`、`done`、`conflicts`、`failed` |
@@ -850,6 +850,9 @@ change `git-apply-changes` 的流程在 `gitflow.js`，跟 12.9 的 `smartChecko
   `blockedFiles(stderr)` 同時接受 `\t` 與兩個空白的縮排。未追蹤優先於已追蹤。
 - **已經套用過**：cherry-pick 或 revert 一開始就停下、`ls-files -u` 是空的、`<OP>_HEAD` 存在、`git diff --cached --quiet` 為 0 時，自動 `--skip`，outcome 是 `already-applied`。
 - **`Done` 之前要取消暫存的檔案。** 有衝突的 `git stash apply` 會把乾淨合併的檔案留在已暫存狀態（實測 git 2.50.1，見 12.17），design D3a 第 6 步只對衝突檔案 `git reset -q --`，這樣 `Done` 之後仍有已暫存的項目，不符合規格「`Done` 之後檔案是未暫存的修改」。實作：在保存規則之前，取「快照動過的路徑」（`git diff --name-only <快照>^ <快照>`）與「已暫存但不是新增的路徑」（`git diff --cached --name-only --diff-filter=a`）的交集，對它 `git reset -q --`；結果與沒有衝突的放回相同，新檔案維持已暫存。
+- **起點乾淨（`cleanStart`）**：`git ls-files -u` 是空的，而且 `rev-parse -q --verify` 查 `MERGE_HEAD`、`CHERRY_PICK_HEAD`、`REVERT_HEAD` 都是結束碼 1。`restoreChanges` 在搬到 `applying/` 之前檢查：別的指令留下的未合併項目（例如終端機 `git stash pop` 衝突，沒有任何 `*_HEAD`）會讓 `stash apply` 失敗、`ls-files -u` 又不是空的，以前因此把 ref 搬到 `restoring/`，`Done` 再把它刪掉，而快照根本沒寫進工作目錄（審查者重現過）。不乾淨時回傳 `not-clean`，ref 留在 `saved/`；檢查本身失敗回傳 `saved` 帶 `failed`。`applyWithChangesSaved` 在 `git reset --hard` 之前做同一個檢查（reset 會清掉 `MERGE_HEAD` 等，等於默默結束那個操作）：不乾淨就刪掉剛建的 `saved/` ref（這時工作目錄還沒動過，快照的內容都還在工作目錄裡），刪不掉就留著並在 `backup`、`cleanupFailed` 回報。
+- **git 先拒絕的放回**：`stash apply` 失敗而 `blockedBy(stderr)` 不是 `other`（`Your local changes … would be overwritten`）時，git 在寫入任何東西之前就停了，所以 ref 從 `applying/` 搬回 `saved/`，outcome `saved` 帶 git 的訊息；搬不回去才照原本的路走（未合併項目或 `settleApplying`）。
+- **讀不到內容的衝突檔案**：`gitflow.js` 的 `checkEntry` 包在 `resolvable` 外面，同時有 stage 2 與 3 而內容是 `null`（讀取回傳 `null` 或丟例外）時回傳 `unreadable`，面板顯示 `could not be read: …`；其餘交給 `resolvable`。
 - **保存規則（`settleBackup`）** 由放回成功（`restoreChanges`）與 `Done`（`finishRestore`）共用，做法同 design D3a 第 8 步。規則失敗時 outcome 仍是 `done`，`cleanupFailed` 不是 `null`，`backup.kept` 為真。
 
 ### 12.14 備份 ref 的三個階段
@@ -860,10 +863,10 @@ change `git-apply-changes` 的流程在 `gitflow.js`，跟 12.9 的 `smartChecko
 | --- | --- | --- |
 | `saved/` | 修改收起來了，還沒有嘗試放回 | 有進行中的操作：進行中提示加一行備份說明；沒有：`Your changes from before <op> are saved in <ref>.` 與 `Restore Changes` |
 | `applying/` | 已經嘗試放回，結果還沒確認 | 載入時 `settleLoaded` 呼叫 `settleApplying`：`git diff --quiet HEAD` 為 0 而且 `ls-files -u` 是空的就搬回 `saved/`（outcome `saved`）；否則留在 `applying/`（`uncertain`），只有 `Move Backup to Stash List`，沒有 `Restore Changes` 與 `Done` |
-| `restoring/` | `git stash apply` 確定已寫入（有衝突） | 放回衝突畫面：`Your changes conflict with the result.`，每個 `ls-files -u` 的檔案有 `Open`、`Keep My Changes`、`Keep Committed`，整體 `Done`；沒有衝突檔案時只剩 `Done`；沒有 `Restore Changes` |
+| `restoring/` | 起點乾淨、`git stash apply` 確定已寫入（有衝突） | 放回衝突畫面：`Your changes conflict with the result.`，每個 `ls-files -u` 的檔案有 `Open`、`Keep My Changes`、`Keep Committed`，整體 `Done`；沒有衝突檔案時只剩 `Done`；沒有 `Restore Changes` |
 
 - **搬動規則**：`moveBackup` 一律先 `git update-ref <新> <快照>` 成功，才 `git update-ref -d <舊> <快照>`。刪舊 ref 失敗時不能直接撤回新 ref（刪除可能其實成功了、只是回報逾時），先 `git rev-parse -q --verify <舊>`：結束碼 1 且沒有輸出，舊 ref 已經不在，當成搬完；結束碼 0 且輸出等於快照雜湊，舊 ref 還在，撤回新 ref 並回報失敗；其他（檢查本身失敗，或舊 ref 指向別處）兩個 ref 都保留並回報失敗。重複的 ref 清得掉，弄丟的找不回來。
-- **刪備份 ref 的只有四個地方，刪之前都確認修改已在工作目錄或 stash 清單**：`stash apply` 結束碼 0 之後的保存規則；`restoring/` 階段的 `Done`（這時 `stash apply` 一定已經寫入）；`stash store` 成功之後（`stashBackup`，`Move Backup to Stash List`）；`moveBackup` 加好新 ref 之後刪舊的。結果不明（結束碼 -1、沒有衝突的失敗、`git diff --quiet HEAD` 本身失敗）一律留在 `applying/`。
+- **刪備份 ref 的只有五個地方，刪之前都確認修改已在工作目錄或 stash 清單**：`stash apply` 結束碼 0 之後的保存規則；`restoring/` 階段的 `Done`（只有起點乾淨的 `stash apply` 留下衝突才會進 `restoring/`，所以這時的衝突都是它寫入的）；`applyWithChangesSaved` 在 reset 之前發現起點不乾淨時刪掉剛建的 `saved/` ref（這時工作目錄還沒動過）；`stash store` 成功之後（`stashBackup`，`Move Backup to Stash List`）；`moveBackup` 加好新 ref 之後刪舊的。結果不明（結束碼 -1、沒有衝突也不是 git 先拒絕的失敗、`git diff --quiet HEAD` 本身失敗）一律留在 `applying/`。
 - **階段檢查**：`restoreChanges` 只接受 `saved/`，`finishRestore` 只接受 `restoring/`，所以程式層面就擋住「`restoring/` 再套用一次」與「`applying/` 按 `Done`」。實測對還有衝突的索引再 `git stash apply` 會以 `needs merge` 失敗，衝突處理完之後再套用則會重複放回。
 - **`readBackups(run)`**：`git for-each-ref --sort=-committerdate --format=%(refname)%00%(objectname) refs/aidea/apply/`，最新的在前，失敗回傳 `[]`。committer date 只到秒，同一秒以內依 ref 名稱。面板只處理第一個，其餘存在 `repo.otherBackups`，列在 `Other backups`。
 - **放回衝突的選邊（`keepSide`）**：不 `git add`。選 `Keep My Changes` 是 stage 3、`Keep Committed` 是 stage 2（`git stash apply` 的方向，與 12.17 的 merge 相反）：選的那一方有版本就 `git checkout --theirs|--ours -- <檔案>` 後 `git reset -q -- <檔案>`；那一方刪除了檔案就 `git rm -f -- <檔案>` 後 `git reset -q -- <檔案>`。`git restore --staged` 對刪除類衝突會以 `path is unmerged` 失敗，`git add` 則讓檔案變成已暫存。
@@ -884,14 +887,14 @@ change `git-apply-changes` 的流程在 `gitflow.js`，跟 12.9 的 `smartChecko
 - **rebase 要分兩次查**：一次給兩個 `--git-path` 時第二個被當成 revision，結束碼 128（實測）。沒有在 rebase 時 `--git-path` 也回傳路徑、結束碼 0，所以一定要 `test -d`，不能只看結束碼。`progressState` 先判斷 rebase：rebase 停在衝突時也會留下 `CHERRY_PICK_HEAD`，先判斷才不會把它當成 cherry-pick 而提供會弄亂 rebase 的按鈕。
 - **提示列的產生**：`progressPanel(view, repo)` 是純資料（標題、行、按鈕），`renderProgress` 負責畫。標題是 `Merging <對象> into <目前分支>`、`Cherry-picking <短雜湊>`、`Reverting <短雜湊>`，後面接 ` · <n> conflicted file(s)` 或 ` · no conflicts left`；rebase 是 `Rebase in progress · finish it in the terminal`。優先順序見 12.14 的表（`restoring/`、`applying/` 先於其他）。提示列只由 `repo.backup`、`repo.progress`、`repo.unmerged` 推導，所以重啟或 repo 被釋放後重讀就回到原本的步驟。
 - **進行中時的停用**：`inProgress(repo)` 為真（`repo.progress`，或備份在 `applying/`、`restoring/`）時，三個新選單項目與 `Checkout`、`Checkout Revision`、`New Branch from…` 都停用（`menuItems` 讀 `commitMenuState`／`mergeMenuState`），`checkout()` 與 `submitBranchName()` 執行前再擋一次，訊息區的 `Smart Checkout`、`Smart Merge`、`Stash Changes and Retry` 也停用（`noticeButtons` 依按鈕 id `smart`、`retry`）；`smart()` 用 `locked(view, repo)`。停用項目的原因用 `.tooltip()` 顯示。
-- **鎖**：會改 repo 的按鈕都走 `begin`／`guarded`／`finish`；`guarded` 在釋放鎖之前（面板可見時）先 `loadState` 一次。`settleLoaded` 用 `view.busy` 當鎖並在 `finally` 釋放；`Open` 不改 repo，不經鎖。
+- **鎖**：會改 repo 的按鈕都走 `begin`／`guarded`／`finish`；`guarded` 在釋放鎖之前（面板可見時）先 `loadState` 一次。`settleLoaded(view, repo, state, cx)` 用 `view.busy` 當鎖，上鎖與在 `finally` 釋放時都 `cx.notify()`，按鈕才會在檢查期間顯示停用；搬回 `saved/` 時，若訊息區是同一個快照的 `uncertain` 訊息（notice 帶 `uncertainHash`）就清掉；`Open` 不改 repo，不經鎖。
 - **祖先查詢（`queryAncestry`）**：右鍵提交時，`git merge-base --is-ancestor <提交雜湊> <HEAD 雜湊>`，結果存 `repo.ancestry["<HEAD 雜湊>:<提交雜湊>"]`，查詢中的鍵在 `repo.ancestryPending`；回來時只有 `view.menu` 還是當初那個物件才 `cx.notify()`。快取超過 500 筆就清空。結果非 0（含錯誤）一律記成「不是祖先」。HEAD 在選單開著時移動，這個選單的 `Cherry-Pick` 會停在「Checking…」直到重開。
 
 ### 12.16 衝突檔案與 `Continue`
 
 - `resolvable(entry, content)`（`git.js`）決定 `Continue` 能不能替使用者 `git add`：同時有 stage 2 與 3、`content` 前 8000 位元組（`BINARY_SCAN_BYTES`）沒有 NUL、`hasConflictMarkers` 為假（`/^<<<<<<< .*$[\s\S]*?^=======\r?$[\s\S]*?^>>>>>>> /m`，只認成對的區塊）。回傳 `markers`、`binary`、`deleted` 或通過；面板對應成訊息文字（`still has conflict markers`、`is binary: …`、`was deleted on one side: …`；放回衝突的 `Done` 把 `Accept Yours`／`Accept Theirs` 換成 `Keep My Changes`／`Keep Committed`，另有 `finishRestore` 自己的 `conflicted`：呼叫端給的 `entries` 沒涵蓋到、仍在 `ls-files -u` 的檔案）。
 - 為什麼二進位與刪除類不自動標記：這兩種工作目錄裡的檔案沒有任何標記，git 只是留下其中一方的版本，直接 `git add` 等於默默選了那一方（二進位檔雙方都改、直接 `Continue` 時對方的內容就沒了；審查者在暫存 repo 重現過）。
-- `continueOp(run, op, { readFile })`：`readFile` 收的是相對於 repo 根目錄的路徑（`ls-files` 的輸出），回傳 `null` 或丟例外都當成檔案不存在，所以讀二進位檔失敗時原因會顯示成 `deleted`（仍然拒絕，只是原因文字不精確）。順序：全部檢查通過才 `git add`；cherry-pick／revert 再看 `git diff --cached --quiet`，為 0 就不執行 `--continue`（實測會結束碼 1 而且狀態留著）而回傳 `empty`；否則 `GIT_EDITOR=true git <op> --continue`。sequencer 停在下一個提交時回傳 `conflicts`。
+- `continueOp(run, op, { readFile })`：`readFile` 收的是相對於 repo 根目錄的路徑（`ls-files` 的輸出），回傳 `null` 或丟例外時，兩邊都有的檔案回報 `unreadable`（`checkEntry`，見 12.13），缺一邊的仍是 `deleted`；都仍然拒絕。順序：全部檢查通過才 `git add`；cherry-pick／revert 再看 `git diff --cached --quiet`，為 0 就不執行 `--continue`（實測會結束碼 1 而且狀態留著）而回傳 `empty`；否則 `GIT_EDITOR=true git <op> --continue`。sequencer 停在下一個提交時回傳 `conflicts`。
 - `Skip` 對 cherry-pick 與 revert 一律顯示（design D5 只說 `empty` 之後提供）；merge 沒有 `--skip`。
 - 衝突檔案的 `Accept Yours`／`Accept Theirs`（`acceptFlow`）：`git checkout --ours|--theirs -- <檔案>` 後 `git add -- <檔案>`；該方缺這個檔案時 `git rm -- <檔案>`。
 - 有 `saved/` 備份而且 `Continue`、`Skip`、`Abort` 之後沒有其他進行中的操作時，自動 `restoreChanges`，結果依 12.13 的表翻成訊息，句首是完成句。

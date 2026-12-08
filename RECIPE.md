@@ -175,11 +175,11 @@ repo 停在 merge、cherry-pick、revert 中途時，面板頂端顯示進行中
 
 cherry-pick、revert、merge 沒有衝突時直接完成。被未提交的修改擋住時，merge 提供 `Smart Merge` 與 `Don't Merge`，cherry-pick 與 revert 提供 `Show Files` 與 `Stash Changes and Retry`；`Smart Merge` 與 `Stash Changes and Retry` 先把修改收進備份 ref、重做操作、再放回去。停在衝突時，提示列列出衝突檔案，每個檔案有 `Open`、`Accept Yours`、`Accept Theirs`，整體有 `Continue`、`Abort`（cherry-pick 與 revert 另有 `Skip`）；`Continue` 只替沒有標記的文字檔標記為已解決，二進位檔與一方刪除的檔案要先選邊。放回修改時有衝突，每個檔案改成 `Keep My Changes`、`Keep Committed`，整體 `Done`。rebase 進行中只顯示狀態，要在終端機收尾。
 
-**備份 ref（`refs/aidea/apply/`）。** 收起來的修改以 `git stash create` 的快照留在 repo 裡，不在 `git stash list`：`refs/aidea/apply/saved/<操作>-<代號>`（還沒放回）、`applying/`（已經嘗試放回、結果不明）、`restoring/`（放回時有衝突）。`<操作>` 是 `merge`、`cherry-pick`、`revert`。操作完成後移除；Herdr 在中途被關掉或放回失敗時會留下，面板重啟後依 ref 的位置回到原本的步驟（`Restore Changes`、放回衝突的畫面或 `Move Backup to Stash List`）。面板沒有出現、或想自己處理時：
+**備份 ref（`refs/aidea/apply/`）。** 收起來的修改以 `git stash create` 的快照留在 repo 裡，不在 `git stash list`：`refs/aidea/apply/saved/<操作>-<代號>`（還沒放回）、`applying/`（已經嘗試放回、結果不明）、`restoring/`（放回時有衝突）。`<操作>` 是 `merge`、`cherry-pick`、`revert`。操作完成後移除；Herdr 在中途被關掉或放回失敗時會留下。放回之後、移除之前，只存在索引裡的內容要先收進 stash 清單；這一步的 `git stash store` 或最後的移除失敗時，留下的就是當時那個 ref：沒有衝突的放回留在 `applying/`，`Done` 收尾（含 `Done` 途中任何一步失敗）留在 `restoring/`。面板重啟後依 ref 的位置回到原本的步驟（`saved/` 是 `Restore Changes`，`restoring/` 是放回衝突的畫面與 `Done`，`applying/` 是 `Move Backup to Stash List`）。面板沒有出現、或想自己處理時：
 
 取回要看 ref 在哪個階段：
 
-- `saved/`：修改還沒放回。沒有進行中的 merge、cherry-pick、revert 時才能手動 `git stash apply <雜湊>`；操作停在中途時 apply 會以 `needs merge` 失敗，面板會在 `Continue`、`Skip` 或 `Abort` 之後自動放回。
+- `saved/`：修改還沒放回。沒有進行中的 merge、cherry-pick、revert，而且 `git ls-files -u` 是空的（沒有未解的衝突）時才能手動 `git stash apply <雜湊>`；操作停在中途時 apply 會以 `needs merge` 失敗，面板會在 `Continue`、`Skip` 或 `Abort` 之後自動放回。
 - `restoring/` 與 `applying/`：修改已經（`applying/` 是可能部分）在工作目錄裡。不要再 apply（會重複放回或失敗）；先看 `git status`、`git diff`，要另留一份就用 `git stash store`。
 
 ```sh
@@ -189,7 +189,7 @@ git stash store -m "<訊息>" <雜湊>                    # 收進 stash 清單�
 git update-ref -d <完整 ref 名稱> <雜湊>              # 手動 apply 或 store 之後移除，任何階段都適用
 ```
 
-手動 apply 或 store 之後一定要移除 ref，否則面板會再次提供 `Restore Changes`。
+手動 apply 或 store 之後一定要移除 ref，否則面板會依 ref 的位置再回到那個步驟：`saved/` 再次提供 `Restore Changes`，`restoring/` 顯示放回衝突的畫面與 `Done`，`applying/` 顯示 `Move Backup to Stash List`。
 
 細節在 `docs/spec.md` 的 GP 章與 `docs/internals.md` 第 12 節。
 
