@@ -139,6 +139,7 @@ test("scriptSnapshot：畫面上看得到的東西", () => {
     status: "~/project",
     error: null,
     notice: null,
+    progress: null,
     bar: null,
     busy: null,
     tree: [
