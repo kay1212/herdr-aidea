@@ -1,7 +1,20 @@
-// The flows that change the user's repository: plain checkout plans, Smart Checkout, Keep Changes and Roll Back.
+// The flows that change the user's repository: plain checkout plans, Smart Checkout, Keep Changes, Roll Back,
+// and cherry-pick, revert and merge with putting saved changes back.
 // `run(args, opts?)` executes git with the given arguments and resolves { code, stdout, stderr } without throwing.
 // Free of Herdr imports so it runs under `node --test`.
-import { headArgs, headState, indexOnly } from "./git.js";
+import {
+  acceptSteps,
+  backupInfo,
+  backupRef,
+  blockedBy,
+  blockedFiles,
+  headArgs,
+  headState,
+  indexOnly,
+  parseUnmerged,
+  resolvable,
+  sequenceArgs,
+} from "./git.js";
 
 const BACKUP_PREFIX = "refs/aidea/smart-checkout/";
 
@@ -233,4 +246,355 @@ export async function smartCheckout(run, plan, { target, token }) {
     cleanupFailed,
     backup: withBackup(backupKept),
   });
+}
+
+// ---- cherry-pick, revert and merge ----
+
+const OP_HEAD = { merge: "MERGE_HEAD", "cherry-pick": "CHERRY_PICK_HEAD", revert: "REVERT_HEAD" };
+// `--continue` and `--skip` commit with the message git prepared; without this git would wait for an editor nobody sees.
+const NO_EDITOR = { env: ["GIT_EDITOR=true"] };
+
+const outcomeOf = async (run, outcome, fields = {}) => ({
+  outcome,
+  conflicts: [],
+  backup: null,
+  storedAs: null,
+  failed: null,
+  ...fields,
+  head: await readHead(run),
+});
+
+const makeBackup = (phase, op, token, hash) => ({ ref: backupRef(phase, op, token), hash, phase, op, token });
+
+async function readUnmerged(run) {
+  const args = ["ls-files", "-u", "-z"];
+  const result = await run(args);
+  return failed(result) ? { failed: failure(args, result) } : { entries: parseUnmerged(result.stdout) };
+}
+
+async function blockedList(run, kind, stderr) {
+  const listed = blockedFiles(stderr);
+  if (listed.length > 0 || kind !== "tracked") return listed;
+  // With anything staged, cherry-pick and revert refuse without naming files; every staged file is in the way.
+  const cached = await run(["diff", "--cached", "--name-only", "-z"]);
+  return failed(cached) ? [] : names(cached.stdout);
+}
+
+async function stoppedEmpty(run, op) {
+  const pending = await run(["rev-parse", "-q", "--verify", OP_HEAD[op]]);
+  if (failed(pending)) return false;
+  const quiet = await run(["diff", "--cached", "--quiet"]);
+  return quiet.code === 0;
+}
+
+async function attempt(run, op, args) {
+  const result = await run(args);
+  if (result.code === 0) return { outcome: "done" };
+  const cause = failure(args, result);
+  if (result.code === -1) return { outcome: "failed", failed: cause };
+  const kind = blockedBy(result.stderr);
+  if (kind !== "other") return { outcome: "blocked", kind, files: await blockedList(run, kind, result.stderr), failed: cause };
+  const unmerged = await readUnmerged(run);
+  if (unmerged.failed) return { outcome: "failed", failed: cause };
+  if (unmerged.entries.length > 0) return { outcome: "conflicts", conflicts: unmerged.entries };
+  // git stops with exit 1, no conflicts and nothing staged when the commit's changes are already there.
+  if (op !== "merge" && (await stoppedEmpty(run, op))) {
+    const skipArgs = sequenceArgs(op, "skip");
+    const skipped = await run(skipArgs, NO_EDITOR);
+    if (failed(skipped)) return { outcome: "failed", failed: failure(skipArgs, skipped) };
+    return { outcome: "already-applied" };
+  }
+  return { outcome: "failed", failed: cause };
+}
+
+export async function applyChange(run, { op, args, label }) {
+  const { outcome, ...fields } = await attempt(run, op, args);
+  return outcomeOf(run, outcome, { label, ...fields });
+}
+
+// A ref is moved by adding the new name before deleting the old one, so the snapshot always has at least one.
+// When the old one is still there after a failed delete the new one is taken back: two live refs would let Restore
+// Changes apply twice. A failed delete may have happened anyway (a timeout), so the old ref is checked first; when the
+// check itself fails both are kept, since a duplicate can be cleaned up and a lost ref cannot.
+async function moveBackup(run, backup, phase) {
+  const to = makeBackup(phase, backup.op, backup.token, backup.hash);
+  const addArgs = ["update-ref", to.ref, backup.hash];
+  const added = await run(addArgs);
+  if (failed(added)) return { failed: failure(addArgs, added) };
+  const dropArgs = dropBackupArgs(backup);
+  const dropped = await run(dropArgs);
+  if (failed(dropped)) {
+    const old = await run(["rev-parse", "-q", "--verify", backup.ref]);
+    if (old.code === 1 && old.stdout.trim() === "") return { backup: to };
+    if (old.code === 0 && old.stdout.trim() === backup.hash) await run(dropBackupArgs(to));
+    return { failed: failure(dropArgs, dropped) };
+  }
+  return { backup: to };
+}
+
+// The saving rule: the backup ref goes only after anything that exists solely in the snapshot's index is in the stash
+// list. The index was reset before the operation, so this is read from the snapshot rather than the working tree.
+async function settleBackup(run, backup) {
+  const stagedArgs = ["diff", "--name-only", "--no-renames", "-z", `${backup.hash}^`, `${backup.hash}^2`];
+  const changedArgs = ["diff", "--name-only", "--no-renames", "-z", `${backup.hash}^2`, backup.hash];
+  const kept = (cause) => ({ storedAs: null, indexOnly: [], cleanupFailed: cause, backup: { ...backup, kept: true } });
+  const staged = await run(stagedArgs);
+  if (failed(staged)) return kept(failure(stagedArgs, staged));
+  const changed = await run(changedArgs);
+  if (failed(changed)) return kept(failure(changedArgs, changed));
+  const onlyInIndex = indexOnly(names(staged.stdout), names(changed.stdout));
+  if (onlyInIndex.length === 0) {
+    const dropArgs = dropBackupArgs(backup);
+    const dropped = await run(dropArgs);
+    const cleanupFailed = failed(dropped) ? failure(dropArgs, dropped) : null;
+    return { storedAs: null, indexOnly: [], cleanupFailed, backup: { ...backup, kept: Boolean(cleanupFailed) } };
+  }
+  const stored = await stashBackup(run, backup, backup.op);
+  return {
+    storedAs: stored.storedAs,
+    indexOnly: onlyInIndex,
+    cleanupFailed: stored.failed,
+    backup: { ...backup, kept: !stored.refRemoved },
+  };
+}
+
+export async function stashBackup(run, backup, op) {
+  const storeArgs = ["stash", "store", "-m", `aidea: before ${op ?? backup.op}`, backup.hash];
+  const stored = await run(storeArgs);
+  if (failed(stored)) {
+    return outcomeOf(run, "failed", { backup, refRemoved: false, failed: failure(storeArgs, stored) });
+  }
+  // Looked up by hash: another program may have pushed its own entry since the store.
+  const storedAs = await findStash(run, backup.hash);
+  const dropArgs = dropBackupArgs(backup);
+  const dropped = await run(dropArgs);
+  return outcomeOf(run, "stored", {
+    backup,
+    storedAs,
+    refRemoved: !failed(dropped),
+    failed: failed(dropped) ? failure(dropArgs, dropped) : null,
+  });
+}
+
+export async function settleApplying(run, backup) {
+  const diff = await run(["diff", "--quiet", "HEAD"]);
+  const unmerged = await readUnmerged(run);
+  if (diff.code === 0 && !unmerged.failed && unmerged.entries.length === 0) {
+    const moved = await moveBackup(run, backup, "saved");
+    if (!moved.failed) return { outcome: "saved", backup: moved.backup };
+  }
+  // Part of the snapshot may already be in the working tree, so applying it again or dropping it could lose changes.
+  return { outcome: "uncertain", backup };
+}
+
+// Unmerged entries that are not the restore's own would land on the restore screen, and Done would then drop the backup
+// although `git stash apply` never wrote it. A pending operation would be lost to the reset before a retry.
+async function cleanStart(run) {
+  const unmerged = await readUnmerged(run);
+  if (unmerged.failed) return { failed: unmerged.failed };
+  if (unmerged.entries.length > 0) return { clean: false };
+  for (const name of Object.values(OP_HEAD)) {
+    const args = ["rev-parse", "-q", "--verify", name];
+    const pending = await run(args);
+    if (pending.code === 0) return { clean: false };
+    if (pending.code !== 1) return { failed: failure(args, pending) };
+  }
+  return { clean: true };
+}
+
+export async function restoreChanges(run, backup) {
+  // From restoring/ the snapshot is already in the working tree; from applying/ nobody knows how much of it is.
+  if (backup.phase !== "saved") return outcomeOf(run, "wrong-phase", { backup });
+  const start = await cleanStart(run);
+  if (start.failed) return outcomeOf(run, "saved", { backup, failed: start.failed });
+  if (!start.clean) return outcomeOf(run, "not-clean", { backup });
+  const applying = await moveBackup(run, backup, "applying");
+  if (applying.failed) return outcomeOf(run, "saved", { backup, failed: applying.failed });
+
+  const stashApplyArgs = ["stash", "apply", backup.hash];
+  const applied = await run(stashApplyArgs);
+  if (applied.code === 0) {
+    const settled = await settleBackup(run, applying.backup);
+    return outcomeOf(run, "done", settled);
+  }
+  const cause = failure(stashApplyArgs, applied);
+  // git checks for files in the way before it writes anything, so the snapshot can go back to waiting.
+  if (applied.code !== -1 && blockedBy(applied.stderr) !== "other") {
+    const back = await moveBackup(run, applying.backup, "saved");
+    if (!back.failed) return outcomeOf(run, "saved", { backup: back.backup, failed: cause });
+  }
+  if (applied.code !== -1) {
+    const unmerged = await readUnmerged(run);
+    if (!unmerged.failed && unmerged.entries.length > 0) {
+      const restoring = await moveBackup(run, applying.backup, "restoring");
+      if (restoring.failed) {
+        return outcomeOf(run, "uncertain", { conflicts: unmerged.entries, backup: applying.backup, failed: restoring.failed });
+      }
+      return outcomeOf(run, "restore-conflicts", { conflicts: unmerged.entries, backup: restoring.backup });
+    }
+  }
+  const settled = await settleApplying(run, applying.backup);
+  return outcomeOf(run, settled.outcome, { backup: settled.backup, failed: cause });
+}
+
+export async function applyWithChangesSaved(run, { op, args, label, token }) {
+  const createArgs = ["stash", "create", `aidea: before ${op} ${label}`];
+  const created = await run(createArgs);
+  if (failed(created)) return outcomeOf(run, "failed", { label, failed: failure(createArgs, created) });
+  const hash = created.stdout.trim();
+  if (!hash) return applyChange(run, { op, args, label });
+
+  const backup = makeBackup("saved", op, token, hash);
+  const keepArgs = ["update-ref", backup.ref, hash];
+  const kept = await run(keepArgs);
+  if (failed(kept)) return outcomeOf(run, "failed", { label, failed: failure(keepArgs, kept) });
+
+  // The reset would end an operation in progress; nothing has been changed yet, so the snapshot is not needed.
+  const start = await cleanStart(run);
+  if (!start.clean) {
+    const dropArgs = dropBackupArgs(backup);
+    const dropped = await run(dropArgs);
+    const cleanupFailed = failed(dropped) ? failure(dropArgs, dropped) : null;
+    return outcomeOf(run, start.failed ? "failed" : "not-clean", {
+      label, backup: cleanupFailed ? backup : null, failed: start.failed ?? null, cleanupFailed,
+    });
+  }
+
+  const resetArgs = ["reset", "-q", "--hard"];
+  const reset = await run(resetArgs);
+  // From here on a failure leaves the working tree alone: the backup in saved/ is the way back.
+  if (failed(reset)) return outcomeOf(run, "failed", { label, backup, failed: failure(resetArgs, reset) });
+
+  const { outcome, ...fields } = await attempt(run, op, args);
+  if (outcome === "conflicts") return outcomeOf(run, "waiting", { label, conflicts: fields.conflicts, backup });
+  if (outcome === "done" || outcome === "already-applied") {
+    const restored = await restoreChanges(run, backup);
+    return {
+      ...restored,
+      outcome: restored.outcome === "done" ? "done-restored" : restored.outcome,
+      label,
+      applied: true,
+      alreadyApplied: outcome === "already-applied",
+    };
+  }
+  return outcomeOf(run, "failed", { label, backup, failed: fields.failed, kind: fields.kind ?? null });
+}
+
+export async function keepSide(run, entry, side, mode) {
+  for (const step of acceptSteps(side, entry, mode)) {
+    const result = await run(step);
+    if (failed(result)) return { ok: false, failed: failure(step, result) };
+  }
+  return { ok: true, failed: null };
+}
+
+// With both sides present a missing content means the read failed, not that a side deleted the file.
+const checkEntry = (entry, content) => (content === null && entry.stages.includes(2) && entry.stages.includes(3)
+  ? { ok: false, reason: "unreadable" }
+  : resolvable(entry, content));
+
+export async function finishRestore(run, backup, entries) {
+  if (backup.phase !== "restoring") return outcomeOf(run, "wrong-phase", { backup });
+  const refused = entries
+    .map((entry) => ({ path: entry.path, check: checkEntry(entry, entry.content) }))
+    .filter(({ check }) => !check.ok)
+    .map(({ path, check }) => ({ path, reason: check.reason }));
+  if (refused.length > 0) return outcomeOf(run, "refused", { refused, backup });
+
+  // `git add` would stage the file and `git restore --staged` fails on a deleted side, so reset takes it out of the conflict.
+  if (entries.length > 0) {
+    const resetArgs = ["reset", "-q", "--", ...entries.map((entry) => entry.path)];
+    const reset = await run(resetArgs);
+    if (failed(reset)) return outcomeOf(run, "failed", { backup, failed: failure(resetArgs, reset) });
+  }
+  const unmerged = await readUnmerged(run);
+  if (unmerged.failed) return outcomeOf(run, "failed", { backup, failed: unmerged.failed });
+  if (unmerged.entries.length > 0) {
+    const left = unmerged.entries.map((entry) => ({ path: entry.path, reason: "conflicted" }));
+    return outcomeOf(run, "refused", { refused: left, conflicts: unmerged.entries, backup });
+  }
+
+  // A conflicted `git stash apply` stages the files it merged cleanly, while a clean one leaves changes unstaged and
+  // only new files staged; the same is done here so Done ends like a clean restore.
+  const touchedArgs = ["diff", "--name-only", "--no-renames", "-z", `${backup.hash}^`, backup.hash];
+  const stagedArgs = ["diff", "--cached", "--name-only", "--no-renames", "--diff-filter=a", "-z"];
+  const touched = await run(touchedArgs);
+  if (failed(touched)) return outcomeOf(run, "failed", { backup, failed: failure(touchedArgs, touched) });
+  const staged = await run(stagedArgs);
+  if (failed(staged)) return outcomeOf(run, "failed", { backup, failed: failure(stagedArgs, staged) });
+  const restaged = indexOnly(names(staged.stdout), names(touched.stdout));
+  if (restaged.length > 0) {
+    const unstageArgs = ["reset", "-q", "--", ...restaged];
+    const unstaged = await run(unstageArgs);
+    if (failed(unstaged)) return outcomeOf(run, "failed", { backup, failed: failure(unstageArgs, unstaged) });
+  }
+
+  const settled = await settleBackup(run, backup);
+  return outcomeOf(run, "done", settled);
+}
+
+async function readContent(readFile, path) {
+  try {
+    return (await readFile(path)) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function continueOp(run, op, { readFile }) {
+  const unmerged = await readUnmerged(run);
+  if (unmerged.failed) return outcomeOf(run, "failed", { failed: unmerged.failed });
+  const refused = [];
+  for (const entry of unmerged.entries) {
+    const check = checkEntry(entry, await readContent(readFile, entry.path));
+    if (!check.ok) refused.push({ path: entry.path, reason: check.reason });
+  }
+  if (refused.length > 0) return outcomeOf(run, "refused", { refused, conflicts: unmerged.entries });
+
+  if (unmerged.entries.length > 0) {
+    const addArgs = ["add", "--", ...unmerged.entries.map((entry) => entry.path)];
+    const added = await run(addArgs);
+    if (failed(added)) return outcomeOf(run, "failed", { failed: failure(addArgs, added) });
+  }
+  // `--continue` on an empty cherry-pick or revert exits 1 and leaves the operation in progress. A merge always has two
+  // parents, so it is never empty.
+  if (op !== "merge") {
+    const quietArgs = ["diff", "--cached", "--quiet"];
+    const quiet = await run(quietArgs);
+    if (quiet.code === 0) return outcomeOf(run, "empty");
+    if (quiet.code !== 1) return outcomeOf(run, "failed", { failed: failure(quietArgs, quiet) });
+  }
+  return sequence(run, op, "continue");
+}
+
+async function sequence(run, op, action) {
+  const args = sequenceArgs(op, action);
+  const result = await run(args, NO_EDITOR);
+  if (result.code === 0) return outcomeOf(run, "done");
+  const cause = failure(args, result);
+  // A sequence of several commits stops again on the next one that conflicts.
+  if (result.code !== -1) {
+    const unmerged = await readUnmerged(run);
+    if (!unmerged.failed && unmerged.entries.length > 0) {
+      return outcomeOf(run, "conflicts", { conflicts: unmerged.entries, failed: cause });
+    }
+  }
+  return outcomeOf(run, "failed", { failed: cause });
+}
+
+export const endOp = (run, op, action) => sequence(run, op, action);
+
+export async function readBackups(run) {
+  const args = ["for-each-ref", "--sort=-committerdate", "--format=%(refname)%00%(objectname)", "refs/aidea/apply/"];
+  const listed = await run(args);
+  if (failed(listed)) return [];
+  return listed.stdout
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => {
+      const [ref, hash] = line.split("\0");
+      const info = backupInfo(ref);
+      return info ? { ref, hash, ...info } : null;
+    })
+    .filter(Boolean);
 }

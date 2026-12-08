@@ -6,6 +6,8 @@ import {
   buildTree, flattenTree, nextPage,
   checkoutPlan, aheadArgs, newBranchPlan, detachPlan, fetchArgs, blockedBy, indexOnly,
   fileAtArgs, fileRows, absentAt, revisionTitle, FILE_MAX_LINES,
+  applyArgs, mergeArgs, sequenceArgs, acceptSteps, blockedFiles, parseUnmerged, progressState, progressArgs, resolvable, hasConflictMarkers,
+  backupInfo, backupRef, commitMenuState, mergeMenuState, parseScript, scriptSnapshot,
 } from "../mods/aidea/git.js";
 
 const H1 = "1".repeat(40);
@@ -470,4 +472,177 @@ test("fileRows：超過行數上限時截斷，最後一列說明還有幾行", 
   assert.equal(rows.length, FILE_MAX_LINES + 1);
   assert.equal(rows[FILE_MAX_LINES - 1].new, FILE_MAX_LINES);
   assert.deepEqual(rows[FILE_MAX_LINES], { kind: "", text: "… 5 more lines not shown" });
+});
+
+const U = (stage, path, mode = "100644") => `${mode} ${"a".repeat(40)} ${stage}\t${path}\0`;
+const ok = (stdout = "") => ({ code: 0, stdout });
+const none = { code: 1, stdout: "" };
+const idle = { mergeHead: none, cherryPickHead: none, revertHead: none, rebaseMerge: none, rebaseApply: none, mergeMsg: none, unmerged: ok() };
+
+test("applyArgs、sequenceArgs", () => {
+  assert.deepEqual(applyArgs("cherry-pick", H1), ["cherry-pick", H1]);
+  assert.deepEqual(applyArgs("revert", H1), ["revert", "--no-edit", H1]);
+  assert.deepEqual(sequenceArgs("merge", "abort"), ["merge", "--abort"]);
+  assert.deepEqual(sequenceArgs("cherry-pick", "continue"), ["cherry-pick", "--continue"]);
+  assert.deepEqual(sequenceArgs("revert", "skip"), ["revert", "--skip"]);
+});
+
+test("mergeArgs：本地、遠端用短名稱；與標籤同名時帶 -m 與完整 ref", () => {
+  const refs = parseRefs(refOut(
+    refLine("refs/heads/feat", H1), refLine("refs/remotes/origin/feat", H1), refLine("refs/tags/v1", H2), refLine("refs/heads/v1", H3), refLine("refs/remotes/origin/v1", H3), refLine("refs/tags/origin/v1", H4),
+  ));
+  const get = (name) => refs.find((r) => r.name === name);
+  assert.deepEqual(mergeArgs(get("refs/heads/feat"), { refs, current: "main" }), ["merge", "--no-edit", "feat"]);
+  assert.deepEqual(mergeArgs(get("refs/remotes/origin/feat"), { refs, current: "main" }), ["merge", "--no-edit", "origin/feat"]);
+  assert.deepEqual(mergeArgs(get("refs/heads/v1"), { refs, current: "main" }), ["merge", "--no-edit", "-m", "Merge branch 'v1'", "refs/heads/v1"]);
+  assert.deepEqual(mergeArgs(get("refs/heads/v1"), { refs, current: "dev" }), ["merge", "--no-edit", "-m", "Merge branch 'v1' into dev", "refs/heads/v1"]);
+  assert.deepEqual(mergeArgs(get("refs/heads/v1"), { refs, current: "master" }).slice(3, 4), ["Merge branch 'v1'"]);
+  assert.deepEqual(mergeArgs(get("refs/remotes/origin/v1"), { refs, current: "dev" }), ["merge", "--no-edit", "-m", "Merge remote-tracking branch 'origin/v1' into dev", "refs/remotes/origin/v1"]);
+});
+
+test("blockedBy：design D3 的六種實測訊息與 checkout 的兩種", () => {
+  const mergeLocal = "error: Your local changes to the following files would be overwritten by merge:\n\ta.txt\nPlease commit your changes or stash them before you merge.\nAborting\n";
+  const staged = "error: Your local changes to the following files would be overwritten by merge:\n  a.txt\nMerge with strategy ort failed.\n";
+  const pickStaged = "error: your local changes would be overwritten by cherry-pick.\nhint: commit your changes or stash them to proceed.\nfatal: cherry-pick failed\n";
+  const revertStaged = "error: your local changes would be overwritten by revert.\nhint: commit your changes or stash them to proceed.\nfatal: revert failed\n";
+  const untracked = "error: The following untracked working tree files would be overwritten by merge:\n\tb.txt\nPlease move or remove them before you merge.\nAborting\n";
+  const checkoutTracked = "error: Your local changes to the following files would be overwritten by checkout:\n\ta.txt\nAborting\n";
+  const checkoutUntracked = "error: The following untracked working tree files would be overwritten by checkout:\n\tb.txt\nAborting\n";
+  for (const text of [mergeLocal, staged, pickStaged, revertStaged, checkoutTracked]) assert.equal(blockedBy(text), "tracked");
+  for (const text of [untracked, checkoutUntracked]) assert.equal(blockedBy(text), "untracked");
+  assert.equal(blockedBy(mergeLocal + untracked), "untracked");
+  assert.equal(blockedBy(untracked + pickStaged), "untracked");
+  assert.equal(blockedBy("CONFLICT (content): Merge conflict in a.txt\n"), "other");
+});
+
+test("blockedFiles：tab 縮排、兩個空白縮排、沒有列檔案", () => {
+  assert.deepEqual(blockedFiles("error: Your local changes to the following files would be overwritten by merge:\n\ta.txt\n\tdir/b c.txt\nPlease commit your changes\n"), ["a.txt", "dir/b c.txt"]);
+  assert.deepEqual(blockedFiles("error: Your local changes to the following files would be overwritten by merge:\n  a.txt\n  b.txt\nMerge with strategy ort failed.\n"), ["a.txt", "b.txt"]);
+  assert.deepEqual(blockedFiles("error: your local changes would be overwritten by cherry-pick.\nhint: commit your changes or stash them to proceed.\n"), []);
+  assert.deepEqual(blockedFiles(""), []);
+  assert.deepEqual(blockedFiles("error: Your local changes to the following files would be overwritten by merge:\nPlease commit your changes\n\ta.txt\n"), []);
+});
+
+test("parseUnmerged：一般衝突、我刪對方改、我改對方刪、新增衝突、空輸出", () => {
+  assert.deepEqual(parseUnmerged(U(1, "a.txt") + U(2, "a.txt") + U(3, "a.txt")), [{ path: "a.txt", stages: [1, 2, 3] }]);
+  assert.deepEqual(parseUnmerged(U(1, "b.txt") + U(3, "b.txt")), [{ path: "b.txt", stages: [1, 3] }]);
+  assert.deepEqual(parseUnmerged(U(1, "c.txt") + U(2, "c.txt")), [{ path: "c.txt", stages: [1, 2] }]);
+  assert.deepEqual(parseUnmerged(U(2, "d e.txt") + U(3, "d e.txt")), [{ path: "d e.txt", stages: [2, 3] }]);
+  assert.deepEqual(parseUnmerged(U(3, "x") + U(1, "x") + U(2, "y")), [{ path: "x", stages: [1, 3] }, { path: "y", stages: [2] }]);
+  assert.deepEqual(parseUnmerged(""), []);
+});
+
+test("progressArgs：rebase 兩項分開查", () => {
+  const a = progressArgs();
+  assert.deepEqual(a.rebaseMerge.slice(-3), ["rev-parse", "--git-path", "rebase-merge"]);
+  assert.deepEqual(a.rebaseApply.slice(-3), ["rev-parse", "--git-path", "rebase-apply"]);
+  assert.deepEqual(a.mergeHead.slice(-4), ["rev-parse", "-q", "--verify", "MERGE_HEAD"]);
+  assert.deepEqual(a.unmerged.slice(-3), ["ls-files", "-u", "-z"]);
+  for (const args of Object.values(a)) assert.equal(args[0], "--no-optional-locks");
+});
+
+test("progressState：沒有進行中、merge、cherry-pick、revert、rebase", () => {
+  assert.deepEqual(progressState(idle), { kind: null, target: null, conflicts: [] });
+  const merge = progressState({ ...idle, mergeHead: ok(`${H1}\n`), mergeMsg: ok("Merge branch 'feat'\n\n# Conflicts:\n"), unmerged: ok(U(2, "a") + U(3, "a")) });
+  assert.deepEqual(merge, { kind: "merge", target: "feat", conflicts: [{ path: "a", stages: [2, 3] }] });
+  assert.equal(progressState({ ...idle, mergeHead: ok(`${H1}\n`), mergeMsg: ok("Merge remote-tracking branch 'origin/feat' into dev\n") }).target, "origin/feat");
+  assert.equal(progressState({ ...idle, mergeHead: ok(`${H1}\n`) }).target, "1111111");
+  assert.equal(progressState({ ...idle, mergeHead: ok(`${H1}\n`), mergeMsg: ok("Merge made by hand\n") }).target, "1111111");
+  assert.deepEqual(progressState({ ...idle, cherryPickHead: ok(`${H2}\n`) }), { kind: "cherry-pick", target: "2222222", conflicts: [] });
+  assert.deepEqual(progressState({ ...idle, revertHead: ok(`${H3}\n`) }), { kind: "revert", target: "3333333", conflicts: [] });
+  assert.equal(progressState({ ...idle, rebaseMerge: ok(".git/rebase-merge\n") }).kind, "rebase");
+  assert.equal(progressState({ ...idle, rebaseApply: ok(".git/rebase-apply\n") }).kind, "rebase");
+  assert.equal(progressState({ ...idle, rebaseMerge: ok("x"), cherryPickHead: ok(`${H2}\n`) }).kind, "rebase");
+});
+
+test("hasConflictMarkers、resolvable", () => {
+  const marked = "a\n<<<<<<< HEAD\nx\n=======\ny\n>>>>>>> feat\nb\n";
+  assert.equal(hasConflictMarkers(marked), true);
+  assert.equal(hasConflictMarkers("Title\n=======\nbody\n"), false);
+  assert.equal(hasConflictMarkers("<<<<<<< HEAD\nx\n"), false);
+  const both = { path: "a", stages: [1, 2, 3] };
+  assert.deepEqual(resolvable(both, "clean\n"), { ok: true });
+  assert.deepEqual(resolvable(both, marked), { ok: false, reason: "markers" });
+  assert.deepEqual(resolvable(both, "Title\n=======\nbody\n"), { ok: true });
+  assert.deepEqual(resolvable(both, `ab\0${"x".repeat(10)}`), { ok: false, reason: "binary" });
+  assert.deepEqual(resolvable(both, `${"x".repeat(8000)}\0`), { ok: true });
+  assert.deepEqual(resolvable({ path: "a", stages: [1, 3] }, "clean"), { ok: false, reason: "deleted" });
+  assert.deepEqual(resolvable({ path: "a", stages: [1, 2] }, "clean"), { ok: false, reason: "deleted" });
+  assert.deepEqual(resolvable(both, null), { ok: false, reason: "deleted" });
+});
+
+test("acceptSteps：op 與 restore，兩邊，該方有或沒有版本", () => {
+  const both = { path: "a b.txt", stages: [1, 2, 3] };
+  const noOurs = { path: "a b.txt", stages: [1, 3] };
+  const noTheirs = { path: "a b.txt", stages: [1, 2] };
+  assert.deepEqual(acceptSteps("ours", both, "op"), [["checkout", "--ours", "--", "a b.txt"], ["add", "--", "a b.txt"]]);
+  assert.deepEqual(acceptSteps("theirs", both, "op"), [["checkout", "--theirs", "--", "a b.txt"], ["add", "--", "a b.txt"]]);
+  assert.deepEqual(acceptSteps("ours", noOurs, "op"), [["rm", "--", "a b.txt"]]);
+  assert.deepEqual(acceptSteps("theirs", noTheirs, "op"), [["rm", "--", "a b.txt"]]);
+  assert.deepEqual(acceptSteps("theirs", noOurs, "op"), [["checkout", "--theirs", "--", "a b.txt"], ["add", "--", "a b.txt"]]);
+  assert.deepEqual(acceptSteps("ours", both, "restore"), [["checkout", "--ours", "--", "a b.txt"], ["reset", "-q", "--", "a b.txt"]]);
+  assert.deepEqual(acceptSteps("theirs", both, "restore"), [["checkout", "--theirs", "--", "a b.txt"], ["reset", "-q", "--", "a b.txt"]]);
+  assert.deepEqual(acceptSteps("ours", noOurs, "restore"), [["rm", "-f", "--", "a b.txt"], ["reset", "-q", "--", "a b.txt"]]);
+  assert.deepEqual(acceptSteps("theirs", noTheirs, "restore"), [["rm", "-f", "--", "a b.txt"], ["reset", "-q", "--", "a b.txt"]]);
+});
+
+test("backupRef 與 backupInfo 互為反函式；別的 ref 回傳 null", () => {
+  for (const phase of ["saved", "applying", "restoring"]) {
+    for (const op of ["merge", "cherry-pick", "revert"]) {
+      const ref = backupRef(phase, op, "k3-9f");
+      assert.equal(ref, `refs/aidea/apply/${phase}/${op}-k3-9f`);
+      assert.deepEqual(backupInfo(ref), { phase, op, token: "k3-9f" });
+    }
+  }
+  assert.equal(backupInfo("refs/aidea/smart-checkout/abc"), null);
+  assert.equal(backupInfo("refs/heads/main"), null);
+  assert.equal(backupInfo("refs/aidea/apply/other/merge-1"), null);
+  assert.equal(backupInfo("refs/aidea/apply/saved/rebase-1"), null);
+});
+
+test("commitMenuState：每個停用條件", () => {
+  const plain = { parents: [H2] };
+  const free = { ancestor: false, blocked: false, inProgress: false };
+  assert.deepEqual(commitMenuState(plain, free), { cherryPick: { disabled: false, reason: null }, revert: { disabled: false, reason: null } });
+  const merge = commitMenuState({ parents: [H2, H3] }, free);
+  assert.deepEqual(merge.cherryPick, { disabled: true, reason: "Merge commits cannot be cherry-picked here" });
+  assert.deepEqual(merge.revert, { disabled: true, reason: "Merge commits cannot be reverted here" });
+  for (const state of [{ ...free, ancestor: true }, { ...free, ancestor: undefined }, { ...free, blocked: true }, { ...free, inProgress: true }]) {
+    assert.equal(commitMenuState(plain, state).cherryPick.disabled, true);
+    assert.ok(commitMenuState(plain, state).cherryPick.reason);
+  }
+  assert.equal(commitMenuState(plain, { ...free, ancestor: true }).revert.disabled, false);
+  assert.equal(commitMenuState(plain, { ...free, ancestor: undefined }).revert.disabled, false);
+  assert.equal(commitMenuState(plain, { ...free, blocked: true }).revert.disabled, true);
+  assert.equal(commitMenuState(plain, { ...free, inProgress: true }).revert.disabled, true);
+});
+
+test("mergeMenuState：標題與每個停用條件", () => {
+  const ref = { kind: "local", short: "feat", current: false };
+  const branch = { kind: "branch", branch: "main", hash: H1 };
+  assert.deepEqual(mergeMenuState(ref, { head: branch, blocked: false, inProgress: false }), { label: "Merge 'feat' into 'main'", disabled: false });
+  assert.equal(mergeMenuState({ ...ref, current: true }, { head: branch }).disabled, true);
+  assert.equal(mergeMenuState(ref, { head: branch, blocked: true }).disabled, true);
+  assert.equal(mergeMenuState(ref, { head: branch, inProgress: true }).disabled, true);
+  assert.deepEqual(mergeMenuState(ref, { head: { kind: "detached", hash: H1 } }), { label: "Merge 'feat' into 'HEAD'", disabled: true });
+  assert.equal(mergeMenuState(ref, { head: { kind: "unborn", branch: "main" } }).disabled, true);
+});
+
+test("parseScript：conflict 步驟要有 conflict 與 pick", () => {
+  const good = { steps: [{ conflict: "a.txt", pick: "Accept Yours" }] };
+  assert.deepEqual(parseScript(JSON.stringify(good)), good);
+  assert.match(parseScript(JSON.stringify({ steps: [{ conflict: "a.txt" }] })).error, /pick/);
+  assert.match(parseScript(JSON.stringify({ steps: [{ pick: "Open" }] })).error, /step 1/);
+  assert.match(parseScript(JSON.stringify({ steps: [{ conflict: "", pick: "Open" }] })).error, /conflict/);
+});
+
+test("scriptSnapshot：progress 帶操作、衝突、按鈕與備份", () => {
+  const repo = { notice: null, log: { commits: [] }, byCommit: new Map(), head: null };
+  const base = { repo, rows: [], header: "", status: "", noticeButtons: [] };
+  assert.equal(scriptSnapshot(base).progress, null);
+  const progress = { kind: "merge", target: "feat", conflicts: [{ path: "a", stages: [2, 3] }], backup: { phase: "saved", ref: "refs/aidea/apply/saved/merge-1", extra: 1 } };
+  assert.deepEqual(scriptSnapshot({ ...base, progress, progressButtons: ["Continue", "Abort"] }).progress, {
+    kind: "merge", target: "feat", conflicts: [{ path: "a", stages: [2, 3] }], buttons: ["Continue", "Abort"], backup: { phase: "saved", ref: "refs/aidea/apply/saved/merge-1" },
+  });
+  assert.equal(scriptSnapshot({ ...base, progress: { ...progress, backup: null } }).progress.backup, null);
 });

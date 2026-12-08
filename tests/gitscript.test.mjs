@@ -15,6 +15,7 @@ test("parseScript：接受每一種步驟", () => {
     { select: "refs/heads/main" }, { select: "HEAD" }, { commit: "abc1234" }, { file: "src/a.js" },
     { menu: "branch", item: "Checkout" }, { menu: "commit", item: "New Branch" },
     { name: "feature/x" }, { name: null }, { button: "Smart Checkout" }, { search: "" }, { search: "fea" },
+    { menu: "commit", item: "Cherry-Pick" }, { button: "Continue" }, { conflict: "src/a.js", pick: "Accept Yours" },
   ];
   assert.deepEqual(parseScript(JSON.stringify({ steps })), { steps });
 });
@@ -42,6 +43,11 @@ test("parseScript：不認得或形狀不對的步驟，指出第幾步", () => 
     [{ name: 5 }, /name/],
     [{ button: "" }, /button/],
     [{ search: null }, /search/],
+    [{ conflict: "a.js" }, /pick/],
+    [{ conflict: "", pick: "Open" }, /conflict/],
+    [{ conflict: "a.js", pick: 3 }, /pick/],
+    [{ conflict: "a.js", pick: "Open", button: "Continue" }, /exactly one/],
+    [{ conflict: "a.js", pick: "Open", extra: 1 }, /unknown key "extra"/],
   ];
   for (const [step, pattern] of bad) {
     const r = parseScript(JSON.stringify({ steps: [step] }));
@@ -139,6 +145,7 @@ test("scriptSnapshot：畫面上看得到的東西", () => {
     status: "~/project",
     error: null,
     notice: null,
+    progress: null,
     bar: null,
     busy: null,
     tree: [
@@ -187,4 +194,64 @@ test("scriptSnapshot：提交只取前幾筆，讀取 ref 的錯誤優先", () =
   assert.equal(snap.commits.length, 20);
   assert.equal(snap.commits[19].subject, "c19");
   assert.equal(snap.error, "refs failed");
+});
+
+test("scriptSnapshot：進行中提示的種類、對象、衝突檔案、按鈕與備份", () => {
+  const progress = {
+    kind: "cherry-pick",
+    target: "abc1234",
+    conflicts: [{ path: "a.txt", stages: [1, 2, 3] }, { path: "b.txt", stages: [1, 2] }],
+    backup: { ref: "refs/aidea/apply/saved/cherry-pick-t", hash: H1, phase: "saved", op: "cherry-pick", token: "t", kept: false },
+    files: [{ path: "a.txt", buttons: [{ label: "Open" }] }],
+  };
+  const snap = scriptSnapshot({
+    repo: repoState(), rows: [], header: "", status: "", busy: null, bar: null, noticeButtons: [],
+    progress, progressButtons: ["Continue", "Skip", "Abort"],
+  });
+  assert.deepEqual(snap.progress, {
+    kind: "cherry-pick",
+    target: "abc1234",
+    conflicts: [{ path: "a.txt", stages: [1, 2, 3] }, { path: "b.txt", stages: [1, 2] }],
+    buttons: ["Continue", "Skip", "Abort"],
+    backup: { phase: "saved", ref: "refs/aidea/apply/saved/cherry-pick-t" },
+  });
+  assert.notEqual(snap.progress.conflicts[0].stages, progress.conflicts[0].stages);
+});
+
+test("scriptSnapshot：放回衝突的畫面沒有進行中的操作，也沒有對象", () => {
+  const progress = {
+    kind: "restore",
+    target: null,
+    conflicts: [{ path: "a.txt", stages: [2, 3] }],
+    backup: { ref: "refs/aidea/apply/restoring/merge-t", hash: H1, phase: "restoring" },
+  };
+  const snap = scriptSnapshot({
+    repo: repoState(), rows: [], header: "", status: "", busy: null, bar: null, noticeButtons: [],
+    progress, progressButtons: ["Done"],
+  });
+  assert.equal(snap.progress.kind, "restore");
+  assert.equal(snap.progress.target, null);
+  assert.deepEqual(snap.progress.buttons, ["Done"]);
+  assert.deepEqual(snap.progress.backup, { phase: "restoring", ref: "refs/aidea/apply/restoring/merge-t" });
+});
+
+test("scriptSnapshot：沒有進行中的操作時 progress 是 null，備份只有 saved 時仍會出現", () => {
+  const none = scriptSnapshot({ repo: repoState(), rows: [], header: "", status: "", busy: null, bar: null, noticeButtons: [] });
+  assert.equal(none.progress, null);
+  const saved = scriptSnapshot({
+    repo: repoState(), rows: [], header: "", status: "", busy: null, bar: null, noticeButtons: [],
+    progress: { kind: "saved", target: null, conflicts: [], backup: { ref: "refs/aidea/apply/saved/revert-t", phase: "saved" } },
+    progressButtons: ["Restore Changes"],
+  });
+  assert.deepEqual(saved.progress.conflicts, []);
+  assert.deepEqual(saved.progress.buttons, ["Restore Changes"]);
+});
+
+test("pickLabel：進行中提示的整體按鈕與衝突檔案的按鈕都用同一套比對", () => {
+  const buttons = [{ label: "Continue" }, { label: "Skip" }, { label: "Abort" }, { label: "✕", alias: "Close" }];
+  assert.equal(pickLabel(buttons, "Abort").item, buttons[2]);
+  const file = [{ label: "Open" }, { label: "Accept Yours" }, { label: "Accept Theirs" }];
+  assert.equal(pickLabel(file, "Accept Yours").item, file[1]);
+  assert.match(pickLabel(file, "Accept").error, /more than one/);
+  assert.match(pickLabel(file, "Keep Committed").error, /no "Keep Committed"/);
 });

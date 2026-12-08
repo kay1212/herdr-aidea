@@ -350,10 +350,27 @@ export function checkoutPlan(target, { refs = [], remotes = [], ahead = null } =
 }
 
 // Git prints both messages when both problems exist, so the untracked one is checked first: Smart Checkout cannot move those files.
+// The tracked wording differs per command, and git skips the file list when something is already staged.
 export function blockedBy(stderr) {
-  if (stderr.includes("untracked working tree files would be overwritten by checkout")) return "untracked";
-  if (stderr.includes("Your local changes to the following files would be overwritten by checkout")) return "tracked";
+  if (/untracked working tree files would be overwritten by/.test(stderr)) return "untracked";
+  if (/local changes (to the following files )?would be overwritten by/i.test(stderr)) return "tracked";
   return "other";
+}
+
+// Merge indents the list with a tab or, when the index has changes, with two spaces.
+export function blockedFiles(stderr) {
+  const files = [];
+  let listing = false;
+  for (const line of stderr.split("\n")) {
+    if (/would be overwritten by [\w-]+:\s*$/.test(line)) {
+      listing = true;
+    } else if (listing && /^(\t|  )\S/.test(line)) {
+      files.push(line.trim());
+    } else {
+      listing = false;
+    }
+  }
+  return files;
 }
 
 const names = (list) => (typeof list === "string" ? list.split("\0").filter(Boolean) : list);
@@ -361,6 +378,113 @@ const names = (list) => (typeof list === "string" ? list.split("\0").filter(Bool
 export function indexOnly(cachedNames, worktreeNames) {
   const worktree = new Set(names(worktreeNames));
   return names(cachedNames).filter((name) => worktree.has(name));
+}
+
+// ---- cherry-pick, revert and merge ----
+
+export const applyArgs = (op, hash) => (op === "revert" ? ["revert", "--no-edit", hash] : ["cherry-pick", hash]);
+
+// A short name that is also a tag is ambiguous to git, so the full ref goes in and the message git would have written is spelled out.
+export function mergeArgs(ref, { refs = [], current = null } = {}) {
+  const clashes = refs.some((r) => r.kind === "tag" && r.short === ref.short);
+  if (!clashes) return ["merge", "--no-edit", ref.short];
+  const what = ref.kind === "remote" ? "remote-tracking branch" : "branch";
+  const into = current && current !== "main" && current !== "master" ? ` into ${current}` : "";
+  return ["merge", "--no-edit", "-m", `Merge ${what} '${ref.short}'${into}`, ref.name];
+}
+
+export const sequenceArgs = (op, action) => [op, `--${action}`];
+
+export function acceptSteps(side, entry, mode) {
+  const stage = side === "ours" ? 2 : 3;
+  const path = entry.path;
+  const has = entry.stages.includes(stage);
+  if (mode === "restore") {
+    return [has ? ["checkout", `--${side}`, "--", path] : ["rm", "-f", "--", path], ["reset", "-q", "--", path]];
+  }
+  return has ? [["checkout", `--${side}`, "--", path], ["add", "--", path]] : [["rm", "--", path]];
+}
+
+export function parseUnmerged(stdout) {
+  const byPath = new Map();
+  for (const record of stdout.split("\0")) {
+    const m = /^\d+ [0-9a-f]+ ([123])\t([\s\S]+)$/.exec(record);
+    if (!m) continue;
+    if (!byPath.has(m[2])) byPath.set(m[2], []);
+    byPath.get(m[2]).push(Number(m[1]));
+  }
+  return [...byPath].map(([path, stages]) => ({ path, stages: stages.sort((a, b) => a - b) }));
+}
+
+export const progressArgs = () => ({
+  mergeHead: [...READ, "rev-parse", "-q", "--verify", "MERGE_HEAD"],
+  cherryPickHead: [...READ, "rev-parse", "-q", "--verify", "CHERRY_PICK_HEAD"],
+  revertHead: [...READ, "rev-parse", "-q", "--verify", "REVERT_HEAD"],
+  rebaseMerge: [...READ, "rev-parse", "--git-path", "rebase-merge"],
+  rebaseApply: [...READ, "rev-parse", "--git-path", "rebase-apply"],
+  unmerged: [...READ, "ls-files", "-u", "-z"],
+});
+
+const found = (r) => Boolean(r) && r.code === 0;
+
+// A rebase that stops on a conflict also leaves CHERRY_PICK_HEAD behind, so it is checked first.
+export function progressState({ mergeHead, cherryPickHead, revertHead, rebaseMerge, rebaseApply, mergeMsg, unmerged }) {
+  const conflicts = found(unmerged) ? parseUnmerged(unmerged.stdout) : [];
+  if (found(rebaseMerge) || found(rebaseApply)) return { kind: "rebase", target: null, conflicts };
+  if (found(mergeHead)) {
+    const quoted = found(mergeMsg) ? /'([^']+)'/.exec(mergeMsg.stdout.split("\n")[0]) : null;
+    return { kind: "merge", target: quoted ? quoted[1] : shortHash(mergeHead.stdout.trim()), conflicts };
+  }
+  if (found(cherryPickHead)) return { kind: "cherry-pick", target: shortHash(cherryPickHead.stdout.trim()), conflicts };
+  if (found(revertHead)) return { kind: "revert", target: shortHash(revertHead.stdout.trim()), conflicts };
+  return { kind: null, target: null, conflicts: [] };
+}
+
+export const hasConflictMarkers = (text) => /^<<<<<<< .*$[\s\S]*?^=======\r?$[\s\S]*?^>>>>>>> /m.test(text);
+
+const BINARY_SCAN_BYTES = 8000;
+
+// Deleted and binary conflicts carry no markers: git just leaves one side's version, so adding them would silently pick that side.
+export function resolvable(entry, content) {
+  if (!entry.stages.includes(2) || !entry.stages.includes(3) || content === null) return { ok: false, reason: "deleted" };
+  if (content.slice(0, BINARY_SCAN_BYTES).includes("\0")) return { ok: false, reason: "binary" };
+  if (hasConflictMarkers(content)) return { ok: false, reason: "markers" };
+  return { ok: true };
+}
+
+const BACKUP_PREFIX = "refs/aidea/apply/";
+const BACKUP_REF = /^refs\/aidea\/apply\/(saved|applying|restoring)\/(merge|cherry-pick|revert)-(.+)$/;
+
+export const backupRef = (phase, op, token) => `${BACKUP_PREFIX}${phase}/${op}-${token}`;
+
+export function backupInfo(refname) {
+  const m = BACKUP_REF.exec(refname);
+  return m ? { phase: m[1], op: m[2], token: m[3] } : null;
+}
+
+export function commitMenuState(commit, { ancestor, blocked, inProgress }) {
+  const enabled = { disabled: false, reason: null };
+  const common = blocked ? "Another operation is running" : inProgress ? "Finish the operation in progress first" : null;
+  const isMerge = commit.parents.length > 1;
+  const stop = (reason) => ({ disabled: true, reason });
+  return {
+    cherryPick: isMerge
+      ? stop("Merge commits cannot be cherry-picked here")
+      : common
+        ? stop(common)
+        : ancestor === undefined
+          ? stop("Checking whether the commit is already in HEAD")
+          : ancestor
+            ? stop("Already in the current history")
+            : enabled,
+    revert: isMerge ? stop("Merge commits cannot be reverted here") : common ? stop(common) : enabled,
+  };
+}
+
+export function mergeMenuState(ref, { head, blocked, inProgress }) {
+  const label = `Merge '${ref.short}' into '${head?.kind === "branch" ? head.branch : "HEAD"}'`;
+  const disabled = Boolean(blocked) || Boolean(inProgress) || head?.kind !== "branch" || Boolean(ref.current);
+  return { label, disabled };
 }
 
 // ---- git-script: steps that replay clicks, and what the panel shows after each ----
@@ -381,6 +505,7 @@ const STEP_KINDS = {
   name: { keys: ["name"], check: (s) => s.name === null || typeof s.name === "string" || '"name" must be text or null' },
   button: { keys: ["button"], check: (s) => nonEmpty(s.button) || '"button" must be a button label' },
   search: { keys: ["search"], check: (s) => typeof s.search === "string" || '"search" must be text' },
+  conflict: { keys: ["conflict", "pick"], check: (s) => (nonEmpty(s.conflict) ? nonEmpty(s.pick) || '"pick" must be a button label' : '"conflict" must be a path') },
 };
 
 function stepError(step) {
@@ -424,7 +549,7 @@ export function pickCommit(commits, prefix) {
 }
 
 // `visible` false means the window was in the background: operations then skip their refresh, so refs may be stale.
-export function scriptSnapshot({ repo, rows, header, status, busy, bar, noticeButtons, visible }) {
+export function scriptSnapshot({ repo, rows, header, status, busy, bar, noticeButtons, visible, progress = null, progressButtons = [] }) {
   const n = repo.notice;
   return {
     visible,
@@ -436,6 +561,15 @@ export function scriptSnapshot({ repo, rows, header, status, busy, bar, noticeBu
     status,
     error: repo.error ?? repo.log.error ?? null,
     notice: n ? { level: n.tone, title: n.title, lines: [...n.lines], buttons: [...noticeButtons] } : null,
+    progress: progress
+      ? {
+        kind: progress.kind,
+        target: progress.target,
+        conflicts: progress.conflicts.map((c) => ({ path: c.path, stages: [...c.stages] })),
+        buttons: [...progressButtons],
+        backup: progress.backup ? { phase: progress.backup.phase, ref: progress.backup.ref } : null,
+      }
+      : null,
     bar: bar && bar.root === repo.root ? { from: bar.from } : null,
     busy: busy && busy.root === repo.root ? busy.label : null,
     tree: rows.map((row) => treeRowText(row, repo.head)),

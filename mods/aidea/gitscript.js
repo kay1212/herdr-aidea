@@ -3,7 +3,10 @@
 // same function the click calls; nothing here runs git or touches files outside the repo's `.git`.
 import { readTextFile, writeTextFile } from "herdr";
 import * as G from "./git.js";
-import { menuItems, chooseMenuItem, noticeButtons, submitBranchName, closeBranchBar } from "./gitactions.js";
+import {
+  menuItems, chooseMenuItem, noticeButtons, submitBranchName, closeBranchBar, progressPanel, progressButtons, conflictFiles,
+  queryAncestry, ancestryOf,
+} from "./gitactions.js";
 
 const SCRIPT = ".git/aidea-script.json";
 const OUTPUT = ".git/aidea-script.out.json";
@@ -28,6 +31,7 @@ async function settle(view, repo, cx) {
 }
 
 function snapshot(view, repo) {
+  const panel = progressPanel(view, repo);
   return G.scriptSnapshot({
     repo,
     rows: view.treeRows(repo),
@@ -37,6 +41,8 @@ function snapshot(view, repo) {
     bar: view.bar,
     noticeButtons: noticeButtons(view, repo).map((b) => b.label),
     visible: view.visible(),
+    progress: panel,
+    progressButtons: panel ? panel.buttons.map((b) => b.label) : [],
   });
 }
 
@@ -60,7 +66,19 @@ function press(item, cx) {
   return null;
 }
 
-function runStep(view, repo, step, cx) {
+// The menu reads the answer from the repo, and a script clicks without the right-click that normally starts the query.
+async function awaitAncestry(view, repo, hash, cx) {
+  if (!repo.head?.hash) return null;
+  queryAncestry(view, repo, hash, cx);
+  const deadline = Date.now() + SETTLE_TIMEOUT;
+  while (ancestryOf(repo, hash) === undefined) {
+    if (Date.now() >= deadline) return `timed out after ${SETTLE_TIMEOUT / 1000} s waiting for the check of whether ${hash.slice(0, 7)} is already in HEAD`;
+    await cx.sleep(POLL_MS);
+  }
+  return null;
+}
+
+async function runStep(view, repo, step, cx) {
   if ("select" in step) {
     const key = step.select === "HEAD" ? "head" : `branch:${step.select}`;
     if (!visibleRow(view, repo, key)) return `${step.select} is not a visible row in the branch tree`;
@@ -83,6 +101,10 @@ function runStep(view, repo, step, cx) {
   if ("menu" in step) {
     const { target, error } = menuTarget(view, repo, step.menu);
     if (error) return error;
+    if (step.menu === "commit") {
+      const waited = await awaitAncestry(view, repo, target.hash, cx);
+      if (waited) return waited;
+    }
     const found = G.pickLabel(menuItems(view, repo, target), step.item);
     if (found.error) return `menu: ${found.error}`;
     if (found.item.disabled) return `"${found.item.label}" is disabled`;
@@ -100,8 +122,14 @@ function runStep(view, repo, step, cx) {
     return view.bar ? `the name "${step.name}" was not accepted` : null;
   }
   if ("button" in step) {
-    const found = G.pickLabel([...noticeButtons(view, repo), ...view.headerButtons()], step.button);
+    const found = G.pickLabel([...noticeButtons(view, repo), ...progressButtons(view, repo), ...view.headerButtons()], step.button);
     return found.error ? `button: ${found.error}` : press(found.item, cx);
+  }
+  if ("conflict" in step) {
+    const file = conflictFiles(view, repo).find((f) => f.path === step.conflict);
+    if (!file) return `${step.conflict} is not a conflicted file`;
+    const found = G.pickLabel(file.buttons, step.pick);
+    return found.error ? `conflict: ${found.error}` : press(found.item, cx);
   }
   view.search.set_value(step.search);
   view.searchChanged(cx);
@@ -153,7 +181,7 @@ export async function runGitScript(view, repo, cx) {
     else if (!view.shown()) error = "the panel was hidden";
     else {
       try {
-        error = runStep(view, repo, step, cx);
+        error = await runStep(view, repo, step, cx);
       } catch (e) {
         error = `internal error: ${message(e)}`;
       }
