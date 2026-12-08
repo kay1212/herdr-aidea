@@ -62,7 +62,7 @@
 - **merge**：訊息區標題 `Your local changes to the following files would be overwritten by merge.`，列出檔案，按鈕 `Smart Merge`、`Don't Merge`。
 - **cherry-pick／revert**：訊息區標題 `Cherry-pick failed. Your local changes would be overwritten by cherry-pick.`（revert 換字），按鈕 `Show Files`（展開檔案清單）、`Stash Changes and Retry`。
 
-`Smart Merge` 與 `Stash Changes and Retry` 走同一個流程（`gitflow.js`）：
+`Smart Merge` 與 `Stash Changes and Retry` 走同一個流程（`gitflow.js`）。開始前照 D3a 第 0 步確認起點乾淨；不乾淨時不 `reset`，剛建的 `saved/` ref 在工作目錄還沒動的情況下刪掉，回報 `<Op> did not start: another operation is in progress or files are still in conflict.`。訊息區的 `Smart Checkout`、`Smart Merge`、`Stash Changes and Retry` 按鈕在有操作進行中時停用（舊訊息留在畫面上時也按不下去）。
 
 1. `git stash create` 做快照，`git update-ref refs/aidea/apply/saved/<操作>-<代號> <快照>` 留備份。沒有東西可收時直接重做一次操作。
 2. `git reset --hard`，工作目錄與索引回到 HEAD。未追蹤的檔案不動。
@@ -77,17 +77,19 @@
 
 備份 ref 的位置就是「放回到哪個階段」的記錄，重啟後也看得出來（D3b）。搬動一律是 `git update-ref <新> <快照>` 成功後才 `git update-ref -d <舊> <快照>`。
 
+0. **起點要乾淨**：`git ls-files -u` 是空的，而且 MERGE_HEAD、CHERRY_PICK_HEAD、REVERT_HEAD 都不存在。不乾淨（例如終端機裡 `git stash pop` 留下衝突，或 Smart Checkout 的 `Keep Changes` 之後）就不動 ref、不執行 apply，回 `not-clean`，訊息請使用者先處理現有的衝突，`Restore Changes` 仍可再按；檢查本身失敗時也不動 ref。沒有這一步時，已經存在的衝突會被當成 apply 寫入的結果，之後 `Done` 會刪掉唯一的備份（最終審查在暫存 repo 重現）。
 1. 把備份 ref 從 `refs/aidea/apply/saved/…` 搬到 `refs/aidea/apply/applying/…`：表示「已經嘗試放回，結果還沒確認」。
 2. `git stash apply <快照>`。
 3. 沒有衝突（結束碼 0）：照「保存規則」收尾。
 4. 有衝突（結束碼非 0，而且 `git ls-files -u` 不是空的）：把 ref 搬到 `refs/aidea/apply/restoring/…`，表示「已經放回，等衝突處理完收尾」，然後顯示下面的放回衝突畫面。
-5. 其他失敗（結束碼非 0、沒有衝突，例如 `index.lock` 存在；或結束碼 -1）：結果不明，照「結果不明」處理。
+5. git 在寫入之前就拒絕（結束碼不是 -1，而且 `blockedBy` 認得訊息，例如備份之後使用者又改了同一個檔案，或會覆蓋未追蹤的檔案）：ref 搬回 `saved/`，回 `saved` 並附上 git 的原文。
+5a. 其他失敗（結束碼非 0、沒有衝突，例如 `index.lock` 存在；或結束碼 -1）：結果不明，照「結果不明」處理。
 6. 有衝突時：訊息區顯示 `Your changes conflict with the result.`，列出 `git ls-files -u` 裡的檔案、備份的 ref 與雜湊。每個衝突檔案有 `Open`、`Keep My Changes`、`Keep Committed`，整體有 `Done`。
    - 方向（實測）：`git stash apply` 的衝突裡 stage 2（`--ours`）是剛完成的結果（檔案標記 `Updated upstream`），stage 3（`--theirs`）是原本的修改（`Stashed changes`）。所以 `Keep My Changes` 取 stage 3、`Keep Committed` 取 stage 2；不沿用 D5 的 `Accept Yours`／`Accept Theirs`，免得名稱和方向相反。
    - 這個階段一律不 `git add`、不 `git restore --staged`，而是用 `git reset -q -- <檔案>` 把檔案從衝突中取出、變回未暫存（實測：`git add` 會讓檔案變成已暫存；結果刪除了檔案時 `git restore --staged` 以 `path is unmerged` 失敗）：
      - 選的那一方有版本：`git checkout --theirs|--ours -- <檔案>` 後 `git reset -q -- <檔案>`。一般情況變成未暫存的修改；結果裡沒有這個檔案時變成未追蹤的檔案，內容是原本的修改。
      - 選的那一方刪除了檔案：`git rm -f -- <檔案>` 後 `git reset -q -- <檔案>`。HEAD 有這個檔案時變成未暫存的刪除，沒有時檔案消失。
-   - `Done`：仍在 `git ls-files -u` 裡的檔案（使用者在編輯器手改的）照 D5 的「可以自動標記為已解決」規則檢查；通過後 `git reset -q -- <那些檔案>`，再照保存規則收尾。不通過時列出檔案與原因。
+   - `Done`：仍在 `git ls-files -u` 裡的檔案（使用者在編輯器手改的）照 D5 的「可以自動標記為已解決」規則檢查；通過後 `git reset -q -- <那些檔案>`。另外，有衝突的 `git stash apply` 會讓沒有衝突、已自動合好的檔案停在已暫存（實測），所以快照動過、目前已暫存、而且不是新增的檔案也一併取消暫存，結果和沒有衝突的放回一樣。之後照保存規則收尾。不通過時列出檔案與原因。
 7. **結果不明**（`applying/…`）：
    - 先看工作目錄與索引是否仍和 HEAD 相同（`git diff --quiet HEAD` 結束碼 0，而且 `git ls-files -u` 是空的）。相同表示什麼都沒放回：ref 搬回 `saved/…`，顯示 `Restore Changes`，訊息附上失敗的指令。
    - 不相同（或檢查本身失敗）：不知道放回了多少，不提供 `Restore Changes` 也不提供 `Done`。訊息寫明備份的 ref、雜湊、取回方式，以及按鈕 `Move Backup to Stash List`：`git stash store -m "aidea: before <操作>" <快照>` 成功後才刪除 ref。這樣備份永遠不會只靠一個要被刪掉的 ref 保存。
@@ -108,7 +110,7 @@
 | `restoring/…` | `git ls-files -u` 不是空的 | D3a 第 6 步的放回衝突畫面 |
 | `restoring/…` | `git ls-files -u` 是空的 | 同一個畫面，只剩 `Done`（例如每個檔案都已經選了一邊，或在終端機處理完了） |
 
-- `restoring/…` 只在 `git stash apply` 確定已經寫入（有衝突）之後才會出現，所以這時的 `Done` 不會刪掉還沒放回的修改。
+- `restoring/…` 只在起點乾淨（D3a 第 0 步）的 `git stash apply` 留下衝突之後才會出現，所以這時的 `Done` 不會刪掉還沒放回的修改。
 - `restoring/…` 時不提供 `Restore Changes`：實測對還有衝突的索引再 `git stash apply` 會以 `needs merge` 失敗；衝突處理完之後再套用一次又會重複放回。
 - 同時有多個備份（不太可能）：只處理最新的一個，訊息列出其他的 ref。
 
@@ -118,7 +120,8 @@
   - `git rev-parse -q --verify MERGE_HEAD`、`CHERRY_PICK_HEAD`、`REVERT_HEAD` 判斷是哪一種。
   - rebase：`git rev-parse --git-path rebase-merge` 與 `git rev-parse --git-path rebase-apply` 分兩次查（實測：一次給兩個時第二個被當成 revision，結束碼 128）。沒有在 rebase 時也會回傳路徑、結束碼 0，所以再用 `test -d` 確認目錄存在。
   - 衝突檔案：`git ls-files -u -z`（同時拿到每個檔案有哪些 stage，D5 要用）。
-  - 名稱：merge 的對象從 `MERGE_MSG` 的第一行取（`Merge branch 'feat'` 之類），讀不到時顯示 `MERGE_HEAD` 的短雜湊；cherry-pick、revert 顯示短雜湊與該提交的標題。
+  - 名稱：merge 的對象從 `MERGE_MSG` 的第一行取（`Merge branch 'feat'` 之類），讀不到時顯示 `MERGE_HEAD` 的短雜湊；cherry-pick、revert 只顯示短雜湊（不另外讀提交標題）。
+  - rebase 先判斷：停在衝突的 rebase 也會留下 `CHERRY_PICK_HEAD`。
 - 這些結果與 ref、HEAD 一起進輪詢的比對，所以終端機裡開始或結束的操作，3 秒內面板會跟上。
 - 顯示：面板頂端一條提示，例如 `Cherry-picking a1b2c3d · 2 conflicted files`、`Merging feature into main · no conflicts left`；rebase 是 `Rebase in progress · finish it in the terminal`，不提供按鈕。終端機開始的多提交 cherry-pick 只顯示目前停在的那一個，`Continue` 會繼續剩下的。
 - 提示下方列出衝突檔案，每列有 D5 的按鈕；整體按鈕 `Continue`、`Abort`，以及 D5 說明的 `Skip`。
@@ -128,6 +131,7 @@
 - `Open`：用編輯器現有的開檔要求在 aidea 編輯器打開檔案。
 - `Accept Yours`：`git checkout --ours -- <檔案>` 後 `git add -- <檔案>`；`Accept Theirs` 同理用 `--theirs`。該方沒有這個檔案（`git ls-files -u` 裡缺 stage 2 或 3）時改用 `git rm -- <檔案>`。
 - **可以自動標記為已解決**的檔案（`Continue` 會替使用者 `git add` 的）只有：同時有 stage 2 與 stage 3、內容是文字（前 8000 位元組沒有 NUL）、而且沒有衝突標記（行首 `<<<<<<< `、`=======`、`>>>>>>> ` 三種都沒有出現成對的區塊）。
+  - 檔案兩邊都有版本、內容卻讀不到（`readTextFile` 回 null 或丟例外）時，原因是 `unreadable`（`could not be read: choose Accept Yours or Accept Theirs`，放回畫面用 Keep 的說法），一樣拒絕。這個判斷在 `gitflow.js`；`git.js` 的 `resolvable` 對 null 仍回 `deleted`。
   - 刪除類衝突（缺 stage 2 或 3）與二進位檔，工作目錄裡的檔案沒有任何標記，git 只是留下其中一方的版本；直接 `git add` 等於默默選了那一方（審查者在暫存 repo 重現：二進位檔雙方都改，直接加入並繼續，對方的內容就沒了）。這些檔案一定要使用者按 `Accept Yours`／`Accept Theirs`，或在終端機自己解決。
 - `Continue`：
   1. 還沒解決的衝突檔案中，任何一個不符合上面的條件就不繼續，訊息區列出那些檔案與原因（`still has conflict markers`、`is binary: choose Accept Yours or Accept Theirs`、`was deleted on one side: choose Accept Yours or Accept Theirs`）。
@@ -173,3 +177,16 @@
 - 外部審查第三輪 2026-12-07（兩位）：1 項成立，已修：ref 先搬到 `restoring/` 才執行 `stash apply`，失敗或中斷時重啟後會出現 `Done` 而刪掉唯一備份；改為 `saved/`、`applying/`、`restoring/` 三個階段，結果不明時保留備份，只能收進 stash 清單。
 - 外部審查第二輪 2026-12-07（兩位）：4 項全部實測成立，已修：rebase 路徑分兩次查；放回衝突一律用 `git reset -q --`；備份 ref 分 `saved/`、`restoring/` 兩個位置，重啟後依位置與 `ls-files -u` 回到原本的步驟；規格的放回時機補上 `Skip`。
 - 外部審查 2026-12-07（兩位）：共 6 Critical（含重複）、4 Important、3 Minor，全部實測或對照程式確認成立，已修進 D1–D7：merge 對象用短名稱；空的 cherry-pick／revert 提供 Skip 並自動 skip 已套用過的；二進位與刪除類衝突不自動加入；`blockedBy` 涵蓋六種實測訊息；放回衝突改用 `Keep My Changes`／`Keep Committed`；保存規則由 `Done` 與放回成功共用、從備份本身算索引內容；備份 ref 當記錄以應付釋放與重啟；`git-script` 等查詢完成；rebase 偵測加 `test -d`；進行中停用 New Branch；快照加進行中狀態。
+
+- 最終審查 2026-12-08（整個分支）：1 Critical、1 Important、20 Minor。修正：起點乾淨的前提（D3a 第 0 步，`not-clean`）；git 寫入前就拒絕時搬回 `saved/`（D3a 第 5 步）；Smart／Retry 開始前同樣檢查；`unreadable` 原因；`settleLoaded` 上鎖時重畫；搬回 `saved/` 後清掉舊的「結果不明」訊息；docs/spec.md、RECIPE.md、internals 的清理。修正後的複審通過。
+- 執行期間的偏離：`Done` 也把 stash apply 衝突時留在已暫存的檔案取消暫存（D3a）；`readBackups` 以 committerdate 由新到舊排序；介面比計畫多的 outcome（`wrong-phase`、`not-clean`、`applyWithChangesSaved` 的 `saved`／`failed`、`stashBackup` 的 `stored`／`failed`、`finishRestore` 的 `conflicted` 原因）；進行中提示的 cherry-pick／revert 只顯示短雜湊；`Skip` 在 cherry-pick／revert 進行中一律顯示（不只解完沒差異時），和 JetBrains 一致。
+- 留下不改的：
+  - `not-clean` 的文字「Resolve the conflicts in the working tree first…」在只有 `*_HEAD`、沒有衝突時用詞不準（實際上只有輪詢落後的幾秒走得到）；可改成「Finish the operation in progress or resolve the conflicts first…」。
+  - `unreadable` 的判斷在 `gitflow.js`，`git.js` 的 `resolvable` 對 null 仍回 `deleted`；之後可以移進 `resolvable`。
+  - 二進位判斷掃的是前 8000 個字元而不是位元組。
+  - HEAD 還沒有提交、或選單開著時 HEAD 移動，`Cherry-Pick` 的祖先查詢可能一直停在查詢中，要重開選單。
+  - `moveBackup` 的 `update-ref <新>` 回報 -1 但其實成功時會留下兩個 ref（不會遺失，下次讀取收斂）；放回成功後保存規則失敗時 ref 留在 `applying/`，下次讀取顯示結果不明（不會遺失）。
+  - HEAD 還沒有提交時 merge 的停用原因寫「需要 checked-out 的分支」。
+  - 提示列的流程只看 `view.busy`，不看 `repo.smart`（兩者實際上不會同時出現）。
+  - 視窗在背景時操作完成不重讀，提示要等視窗回到前景才更新（第 1 批既有規則；實機確認時注意到）。
+  - 實機沒有試過的：合併遠端分支、分離 HEAD、merge 提交的停用、`Don't Merge`、`Show Files`、未追蹤檔案擋住、`Keep Committed`、刪除類與二進位衝突、`Skip`、`Accept Yours`、`Open`、rebase 顯示、`saved/`／`applying/` 的畫面、重啟、`not-clean`、I1 的搬回。
