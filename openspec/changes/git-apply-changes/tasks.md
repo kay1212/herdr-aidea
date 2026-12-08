@@ -17,7 +17,7 @@
 
 ## 4. 文件
 
-- [ ] 4.1 `docs/spec.md` GP 章新增條目（〔未驗證〕）；`docs/internals.md` 第 12 節補上新流程、備份 ref、進行中狀態的讀法；`RECIPE.md` 的指令與外部程式清單
+- [x] 4.1 `docs/spec.md` GP 章新增條目（〔未驗證〕）；`docs/internals.md` 第 12 節補上新流程、備份 ref、進行中狀態的讀法；`RECIPE.md` 的指令與外部程式清單
 
 ## 5. 安裝與實機確認（開始前停下來問 Kay）
 
