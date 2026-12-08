@@ -618,7 +618,8 @@ function blockedNotice(view, repo, res, req) {
   ]);
 }
 
-// `intro` is the sentence about the operation that came before the restore.
+// `intro` is the sentence about the operation that came before the restore. Where the backup stays in saved/ or applying/,
+// the progress strip already shows its ref and how to recover it, so the notice leaves those lines out.
 function showRestored(repo, res, intro = "") {
   const lead = intro ? `${intro} ` : "";
   const here = where(res.head);
@@ -633,18 +634,16 @@ function showRestored(repo, res, intro = "") {
       break;
     case "saved":
       repo.notice = notice("error", `${lead}Putting your changes back failed. They are still saved in ${res.backup.ref}.`,
-        [...(res.failed ? failureLines(res.failed) : []), ...backupLines(res.backup)]);
+        res.failed ? failureLines(res.failed) : []);
       break;
     case "not-clean":
-      repo.notice = notice("error", `${lead}Resolve the conflicts in the working tree first, then restore your changes.`,
-        backupLines(res.backup));
+      repo.notice = notice("error", `${lead}Resolve the conflicts in the working tree first, then restore your changes.`);
       break;
     case "uncertain":
       repo.notice = {
         ...notice("error", `${lead}Putting your changes back did not finish.`, [
           ...(res.failed ? failureLines(res.failed) : []),
           "Part of them may already be in the working tree.",
-          ...backupLines(res.backup),
         ]),
         uncertainHash: res.backup.hash,
       };
