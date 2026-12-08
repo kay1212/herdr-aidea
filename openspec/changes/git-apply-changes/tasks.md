@@ -1,7 +1,7 @@
 ## 1. 純邏輯（`mods/aidea/git.js`、`tests/git.test.mjs`）
 
-- [ ] 1.1 先寫測試：各操作與 `--continue`／`--abort`／`--skip`、`Accept Yours`／`Theirs`／`git rm` 的參數；merge 對象與同名標籤時的訊息；選單停用規則（merge 提交、分離 HEAD、目前分支、進行中含 New Branch）；`blockedBy` 的六種實測訊息與兩種縮排的檔案清單；進行中狀態與 `ls-files -u` 的解析；「可以自動標記為已解決」的判斷（標記、二進位、缺 stage）（design D1、D3、D4、D5）
-- [ ] 1.2 實作 `git.js`，測試全過
+- [x] 1.1 先寫測試：各操作與 `--continue`／`--abort`／`--skip`、`Accept Yours`／`Theirs`／`git rm` 的參數；merge 對象與同名標籤時的訊息；選單停用規則（merge 提交、分離 HEAD、目前分支、進行中含 New Branch）；`blockedBy` 的六種實測訊息與兩種縮排的檔案清單；進行中狀態與 `ls-files -u` 的解析；「可以自動標記為已解決」的判斷（標記、二進位、缺 stage）（design D1、D3、D4、D5）
+- [x] 1.2 實作 `git.js`，測試全過
 
 ## 2. 流程（`mods/aidea/gitflow.js`、`tests/gitflow.test.mjs`）
 
