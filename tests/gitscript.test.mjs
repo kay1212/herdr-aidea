@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   parseScript, pickLabel, pickCommit, treeRowText, commitLabels, scriptSnapshot, SNAPSHOT_COMMITS,
-  parseRefs, buildTree, flattenTree, refsByCommit,
+  parseRefs, buildTree, flattenTree, refsByCommit, mergeAvailability,
 } from "../mods/aidea/git.js";
 
 const H1 = "1".repeat(40);
@@ -255,4 +255,37 @@ test("pickLabel：進行中提示的整體按鈕與衝突檔案的按鈕都用�
   assert.equal(pickLabel(file, "Accept Yours").item, file[1]);
   assert.match(pickLabel(file, "Accept").error, /more than one/);
   assert.match(pickLabel(file, "Keep Committed").error, /no "Keep Committed"/);
+});
+
+// Mirrors how gitscript.js hands the per-file buttons of gitactions.js to the snapshot.
+const fileButtons = (entry, labels) => {
+  const merge = mergeAvailability(entry);
+  return [{ label: "Open" }, { label: "Merge…", disabled: !merge.ok }, ...labels.map((label) => ({ label }))];
+};
+
+const filesSnapshot = (kind, entries, labels) => scriptSnapshot({
+  repo: repoState(), rows: [], header: "", status: "", busy: null, bar: null, noticeButtons: [],
+  progress: { kind, target: kind === "restore" ? null : "abc1234", conflicts: entries, backup: null },
+  progressButtons: [],
+  progressFiles: entries.map((e) => ({
+    path: e.path, buttons: fileButtons(e, labels).map((b) => ({ label: b.label, disabled: Boolean(b.disabled) })),
+  })),
+});
+
+const regular = { 1: "100644", 2: "100644", 3: "100644" };
+
+test("scriptSnapshot：merge 衝突的檔案按鈕依序是 Open、Merge…、Accept Yours、Accept Theirs", () => {
+  const snap = filesSnapshot("merge", [{ path: "a.txt", stages: [1, 2, 3], oids: {}, modes: regular }], ["Accept Yours", "Accept Theirs"]);
+  assert.deepEqual(snap.progress.files[0].buttons.map((b) => b.label), ["Open", "Merge…", "Accept Yours", "Accept Theirs"]);
+  assert.equal(snap.progress.files[0].buttons[1].disabled, false);
+});
+
+test("scriptSnapshot：一邊刪除的檔案 Merge… 是停用的", () => {
+  const snap = filesSnapshot("merge", [{ path: "gone.txt", stages: [1, 2], oids: {}, modes: { 1: "100644", 2: "100644" } }], ["Accept Yours", "Accept Theirs"]);
+  assert.deepEqual(snap.progress.files[0].buttons[1], { label: "Merge…", disabled: true });
+});
+
+test("scriptSnapshot：放回衝突的檔案按鈕依序是 Open、Merge…、Keep My Changes、Keep Committed", () => {
+  const snap = filesSnapshot("restore", [{ path: "a.txt", stages: [1, 2, 3], oids: {}, modes: regular }], ["Keep My Changes", "Keep Committed"]);
+  assert.deepEqual(snap.progress.files[0].buttons.map((b) => b.label), ["Open", "Merge…", "Keep My Changes", "Keep Committed"]);
 });

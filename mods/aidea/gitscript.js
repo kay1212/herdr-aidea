@@ -43,6 +43,9 @@ function snapshot(view, repo) {
     visible: view.visible(),
     progress: panel,
     progressButtons: panel ? panel.buttons.map((b) => b.label) : [],
+    progressFiles: conflictFiles(view, repo).map((f) => ({
+      path: f.path, buttons: f.buttons.map((b) => ({ label: b.label, disabled: Boolean(b.disabled) })),
+    })),
   });
 }
 
