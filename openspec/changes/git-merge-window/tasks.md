@@ -18,11 +18,11 @@
 
 - [x] 4.1 先在實際開出來的視窗做兩個最小試驗（`herdr-app check` 驗不到畫面），結果記進 design 的 Open Questions：外層 `on_mouse_down` 加清單 `on_item_click` 能不能換算出點到哪個區域（縮放 100% 與非 100% 各試一次）；`writeTextFile` 是否保留執行權限。前者不成立就改用 design D5 寫的替代做法並記成偏離；後者不保留就在 `applyMerged` 補回權限並補測試
 - [x] 4.2 `conflictRows` 加 `Merge…`（兩組按鈕都有、停用與原因）、`button()` 的 `tooltip`、`withText` 加 `oids` 與 `modes`、打開視窗的呼叫、`main.js` 的 `view: "merge"`；`gitscript.js` 把檔案按鈕傳進快照，`tests/gitscript.test.mjs` 補上（design D1、D11）
-- [ ] 4.3 視窗：讀取與各種不能合併的畫面、三欄與底色、欄邊按鈕與點擊換算、工具列、`Show Base`、上一個與下一個（design D2、D5）
-- [ ] 4.4 下方的編輯區（design D6）
-- [ ] 4.5 `Apply`、`Accept Left`／`Accept Right`（把一邊的內容交給 `applyMerged`）、`Cancel` 與 Esc；`ConfirmView` 的 `wrap`；各種拒絕的訊息（design D7、D8）
-- [ ] 4.6 記住進度；草稿每次改變立刻寫進自己那一筆，照檔案分開；結束之後不再寫回（design D6、D9）
-- [ ] 4.7 對暫存副本跑 `herdr-app check`，沒有錯誤（只驗語法與匯入）
+- [x] 4.3 視窗：讀取與各種不能合併的畫面、三欄與底色、欄邊按鈕與點擊換算、工具列、`Show Base`、上一個與下一個（design D2、D5）
+- [x] 4.4 下方的編輯區（design D6）
+- [x] 4.5 `Apply`、`Accept Left`／`Accept Right`（把一邊的內容交給 `applyMerged`）、`Cancel` 與 Esc；`ConfirmView` 的 `wrap`；各種拒絕的訊息（design D7、D8）
+- [x] 4.6 記住進度；草稿每次改變立刻寫進自己那一筆，照檔案分開；結束之後不再寫回（design D6、D9）
+- [x] 4.7 對暫存副本跑 `herdr-app check`，沒有錯誤（只驗語法與匯入）
 
 ## 5. 文件
 
