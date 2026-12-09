@@ -292,8 +292,8 @@ git 的 pathspec 預設是 glob，檔名含 `[`、`*`、`?` 時會連到別的�
 
 ## Open Questions
 
-- 外層元件的 `on_mouse_down` 是否先於清單的 `on_item_click`、`local_position` 是否可用（D5），實作第一步先試；不行就走 D5 寫的替代做法。
-- `writeTextFile` 取代檔案之後是否保留執行權限（`100755` 的腳本）。實作第一步在暫存檔上試；不保留的話 `Apply` 也要在寫入後把權限設回寫入前的樣子（整檔選邊本來就會設，D7），並補測試。編輯器存檔走同一個函式，結果也記進 `docs/internals.md`。
+- 已確認（2026-12-09 探針，Kay 實機點擊）：外層元件的 `on_mouse_down` 先於清單的 `on_item_click`，`local_position` 與 `bounds` 都有值；除以 `settings().zoom` 之後，縮放 100% 與 140% 下七個區域（左右的套用與忽略、中間文字、`↺`、右邊文字）的判斷都與實際點的位置一致（縮放 140% 時原始寬度 1256、換算後 897，與 100% 時的 896 相符）。欄邊按鈕照 D5 的位置換算做，不需要替代做法。
+- 已確認（2026-12-09 探針）：`writeTextFile` 取代 `0755` 的檔案之後權限仍是 `755`。`Apply` 不需要另外補權限；整檔選邊照 D7 設成所選那一邊的模式。
 - 視窗的 `width`／`height` 用比例時，Herdr 視窗縮放後會不會跟著變，實機看了再記。
 - JetBrains 的衝突分類規則（`MergeConflictModel`）沒讀到；目前以 git 為準。
 - 既有唯讀指令的路徑（`fileDiffArgs`、`fileAtArgs` 等）還是 glob pathspec；不會改動 repo，這次不處理，另開修正。會改索引的幾處已列入 D8a。
