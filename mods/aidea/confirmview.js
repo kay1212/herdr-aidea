@@ -38,7 +38,7 @@ export class ConfirmView {
       .child(h_flex().items_center().gap(8)
         .child(div().flex_1().min_w(0).truncate().whitespace_nowrap().text_size(15).font_semibold().text_color(t.foreground).child(p.title ?? "Are you sure?"))
         .child(div().flex_none().text_size(11).text_color(t.dim).child("Esc")))
-      .child(div().flex_1().min_h(0).min_w(0).truncate().whitespace_nowrap().text_color(t.muted).child(p.detail ?? ""))
+      .child(div().flex_1().min_h(0).min_w(0).when(!p.wrap, (el) => el.truncate().whitespace_nowrap()).text_color(t.muted).child(p.detail ?? ""))
       .child(h_flex().justify_end().gap(8).text_size(12)
         .child(button("aidea-confirm-no", "Cancel", t.raised, t.foreground, () => this.cancel()))
         .child(button("aidea-confirm-yes", p.yes ?? "Confirm", t.solid, t.solid_foreground, () => this.confirm())));

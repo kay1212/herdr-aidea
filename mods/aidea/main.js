@@ -6,11 +6,12 @@ import { ToggleView } from "./toggle.js";
 import { SetupView } from "./setupview.js";
 import { ConfirmView } from "./confirmview.js";
 import { GitView } from "./gitview.js";
+import { MergeView } from "./mergeview.js";
 
 export default class Aidea extends View {
   init(_props, cx) {
     const p = props() ?? {};
-    this.impl = p.role === "toggle" || p.role === "git-toggle" ? new ToggleView() : p.role === "git" ? new GitView() : p.view === "search" ? new SearchView() : p.view === "setup" ? new SetupView() : p.view === "confirm" ? new ConfirmView() : new EditorView();
+    this.impl = p.role === "toggle" || p.role === "git-toggle" ? new ToggleView() : p.role === "git" ? new GitView() : p.view === "search" ? new SearchView() : p.view === "setup" ? new SetupView() : p.view === "confirm" ? new ConfirmView() : p.view === "merge" ? new MergeView() : new EditorView();
     this.impl.init(p, cx);
   }
 
