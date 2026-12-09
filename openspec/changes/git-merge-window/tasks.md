@@ -6,8 +6,8 @@
 
 ## 2. 衝突檔案的身分與路徑（`mods/aidea/git.js`、`tests/git.test.mjs`）
 
-- [ ] 2.1 先寫測試：`parseUnmerged` 多帶 `oids` 與 `modes`（既有欄位不變）、衝突的身分（含模式）、`Merge…` 能不能用的判斷與原因、讀大小、讀 blob、比 blob 的參數（含三個旗標）、`check-attr -z` 與 `cat-file --filters --path=` 的參數（路徑照原樣，不加 `:(literal)`）、`acceptSteps` 與收 pathspec 的新指令的 `:(literal)`、`scriptSnapshot` 的 `progress.files`（design D1、D2、D8a、D11）
-- [ ] 2.2 實作，測試全過
+- [x] 2.1 先寫測試：`parseUnmerged` 多帶 `oids` 與 `modes`（既有欄位不變）、衝突的身分（含模式）、`Merge…` 能不能用的判斷與原因、讀大小、讀 blob、比 blob 的參數（含三個旗標）、`check-attr -z` 與 `cat-file --filters --path=` 的參數（路徑照原樣，不加 `:(literal)`）、`acceptSteps` 與收 pathspec 的新指令的 `:(literal)`、`scriptSnapshot` 的 `progress.files`（design D1、D2、D8a、D11）
+- [x] 2.2 實作，測試全過
 
 ## 3. 讀取與寫入（`mods/aidea/gitflow.js`、`tests/gitflow.test.mjs`）
 
