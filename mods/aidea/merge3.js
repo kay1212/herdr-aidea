@@ -166,13 +166,20 @@ export const fromEditor = (text, eol) => (eol === "\r\n" ? text.replace(/\r?\n/g
 
 export const worktreeForm = (raw, filtered) => {
   if (sameLines(raw, filtered)) return "same";
-  const crlf = raw.every((line) => !line.includes("\r")) && sameLines(raw.map((line) => line.replace(/\n$/, "\r\n")), filtered);
+  const crlf = raw.every((t) => !t.includes("\r")) && sameLines(raw.map((t) => t.replace(/\n/g, "\r\n")), filtered);
   return crlf ? "crlf" : "other";
 };
 
 export const toWorktree = (text, form) => (form === "crlf" ? text.replace(/\r?\n/g, "\r\n") : text);
 
-export const utf8Bytes = (text) => new TextEncoder().encode(text).length;
+export const utf8Bytes = (text) => {
+  let bytes = 0;
+  for (const ch of text) {
+    const code = ch.codePointAt(0);
+    bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+  }
+  return bytes;
+};
 
 const plain = (line) => line.replace(/\r?\n$/, "");
 

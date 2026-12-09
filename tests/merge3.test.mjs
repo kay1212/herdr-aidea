@@ -322,6 +322,19 @@ test("worktreeForm", () => {
   assert.equal(worktreeForm([], []), "same");
 });
 
+test("worktreeForm compares whole texts", () => {
+  const raw = ["a\nb\n", "a\nB\n", "a\nb\nc\n"];
+  assert.equal(worktreeForm(raw, ["a\r\nb\r\n", "a\r\nB\r\n", "a\r\nb\r\nc\r\n"]), "crlf");
+  assert.equal(worktreeForm(raw, ["a\r\nb\n", "a\r\nB\r\n", "a\r\nb\r\nc\r\n"]), "other");
+  assert.equal(worktreeForm(["a\r\nb\n"], ["a\r\nb\n"]), "same");
+  assert.equal(worktreeForm(["a\r\nb\n"], ["a\r\r\nb\r\n"]), "other");
+  assert.equal(worktreeForm(["abc", "abd", "abe"], ["abc", "abd", "abe"]), "same");
+});
+
+test("utf8Bytes counts every width", () => {
+  for (const [s, n] of [["", 0], ["a", 1], ["é", 2], ["中", 3], ["😀", 4], ["中a", 4], ["\ud800", 3]]) assert.equal(utf8Bytes(s), n);
+});
+
 test("utf8Bytes counts bytes, not characters", () => {
   assert.equal(utf8Bytes("中a"), 4);
   const text = "x\n".repeat(400 * 1024);
