@@ -1,8 +1,8 @@
 ## 1. 切區塊與結果（`mods/aidea/merge3.js`、`tests/merge3.test.mjs`）
 
-- [ ] 1.1 先寫測試：`splitLines`、`parseHunks`、`mergeBlocks` 的分組與分類、區塊狀態的各種操作、`edited`（空字串、沒改、單一空行、CRLF）、`resultText` 的串接規則與換行偵測、UTF-8 位元組數、`counts`（含只處理一邊的衝突）、「動過了沒」、`displayRows`、`hitZone`、工作目錄形式的判斷與換行轉換（不重複加 `\r`、轉換後才算大小）、`check-attr -z` 的解析、進度與草稿的儲存規則（design D2、D3、D4、D5、D9、D11）
-- [ ] 1.2 先寫與 git 對照的測試：手寫的邊界案例加上小字彙（重複行、空行、縮排、大括號）隨機案例至少 400 組；每組對 `git merge-file -p --ours`、`--theirs` 逐位元組比對並比對有沒有衝突，git 沒有衝突時「全部套用」也要與它的輸出相同；與 git 標記邊界不同的兩個例子用案例固定；在設了 `diff.interHunkContext` 與 `* binary` 的 repo 再跑一遍；只有結束碼 129 才跳過，印出 git 版本與實際比對的組數（design D11）
-- [ ] 1.3 實作 `merge3.js`（沒有任何 import），測試全過
+- [x] 1.1 先寫測試：`splitLines`、`parseHunks`、`mergeBlocks` 的分組與分類、區塊狀態的各種操作、`edited`（空字串、沒改、單一空行、CRLF）、`resultText` 的串接規則與換行偵測、UTF-8 位元組數、`counts`（含只處理一邊的衝突）、「動過了沒」、`displayRows`、`hitZone`、工作目錄形式的判斷與換行轉換（不重複加 `\r`、轉換後才算大小）、`check-attr -z` 的解析、進度與草稿的儲存規則（design D2、D3、D4、D5、D9、D11）
+- [x] 1.2 先寫與 git 對照的測試：手寫的邊界案例加上小字彙（重複行、空行、縮排、大括號）隨機案例至少 400 組；每組對 `git merge-file -p --ours`、`--theirs` 逐位元組比對並比對有沒有衝突，git 沒有衝突時「全部套用」也要與它的輸出相同；與 git 標記邊界不同的兩個例子用案例固定；在設了 `diff.interHunkContext` 與 `* binary` 的 repo 再跑一遍；只有結束碼 129 才跳過，印出 git 版本與實際比對的組數（design D11）
+- [x] 1.3 實作 `merge3.js`（沒有任何 import），測試全過
 
 ## 2. 衝突檔案的身分與路徑（`mods/aidea/git.js`、`tests/git.test.mjs`）
 
