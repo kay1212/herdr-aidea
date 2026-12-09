@@ -212,8 +212,7 @@ export const displayRows = (blocks, states, lines, { showBase }) => {
   return rows;
 };
 
-// While a block is edited its rows become one item holding the editor; it grows with the editor's content
-// and keeps room for a few lines even when the block itself is a single row.
+// While a block is edited its rows become one item holding the editor; it grows with the editor's content.
 export const listItems = (rows, edit) => {
   const items = [];
   for (const row of rows) {
@@ -226,10 +225,13 @@ export const listItems = (rows, edit) => {
     }
   }
   for (const item of items) {
-    if (item.kind === "edit") item.lines = Math.max(item.rows.length, edit.editorLines + 1, 3);
+    if (item.kind === "edit") item.lines = Math.max(item.rows.length, edit.editorLines);
   }
   return { items, lines: items.map((item) => (item.kind === "edit" ? item.lines : 1)) };
 };
+
+// The editor shows a line after a final newline, and an empty value as one line.
+export const editorLineCount = (value) => value.split("\n").length;
 
 // The second side applied to a conflict goes after the first, so its arrow points below the result.
 export const applyGlyph = (block, state, side) => {

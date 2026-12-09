@@ -36,6 +36,7 @@ import {
   applyGlyph,
   countsText,
   unprocessedText,
+  editorLineCount,
 } from "../mods/aidea/merge3.js";
 
 const L = splitLines;
@@ -626,7 +627,7 @@ test("listItems without an edit gives one row item per row", () => {
 
 test("listItems collapses the edited block in the middle into one item", () => {
   const rows = fakeRows([0, 0, 1, 1, 1, 1, 2]);
-  const { items, lines } = listItems(rows, { block: 1, editorLines: 2 });
+  const { items, lines } = listItems(rows, { block: 1, editorLines: 3 });
   assert.deepEqual(items, [
     { kind: "row", row: rows[0] },
     { kind: "row", row: rows[1] },
@@ -636,27 +637,29 @@ test("listItems collapses the edited block in the middle into one item", () => {
   assert.deepEqual(lines, [1, 1, 4, 1]);
 });
 
-test("listItems grows the edit item with the editor and keeps at least three lines", () => {
+test("listItems sizes the edit item to the larger of the block's rows and the editor's lines", () => {
   const rows = fakeRows([0, 1, 1, 2]);
-  assert.equal(listItems(rows, { block: 1, editorLines: 4 }).items[1].lines, 5);
-  assert.equal(listItems(rows, { block: 1, editorLines: 0 }).items[1].lines, 3);
+  assert.equal(listItems(rows, { block: 1, editorLines: 4 }).items[1].lines, 4);
+  assert.equal(listItems(rows, { block: 1, editorLines: 1 }).items[1].lines, 2);
+  assert.equal(listItems(fakeRows([0, 1, 2]), { block: 1, editorLines: 2 }).items[1].lines, 2);
+  assert.equal(listItems(fakeRows([0, 1, 2]), { block: 1, editorLines: 1 }).items[1].lines, 1);
 });
 
 test("listItems for the first and the last block", () => {
   const rows = fakeRows([0, 0, 1, 2, 2]);
   const first = listItems(rows, { block: 0, editorLines: 1 });
-  assert.deepEqual(first.items[0], { kind: "edit", block: 0, rows: rows.slice(0, 2), lines: 3 });
-  assert.deepEqual(first.lines, [3, 1, 1, 1]);
+  assert.deepEqual(first.items[0], { kind: "edit", block: 0, rows: rows.slice(0, 2), lines: 2 });
+  assert.deepEqual(first.lines, [2, 1, 1, 1]);
   const last = listItems(rows, { block: 2, editorLines: 1 });
-  assert.deepEqual(last.items.at(-1), { kind: "edit", block: 2, rows: rows.slice(3), lines: 3 });
-  assert.deepEqual(last.lines, [1, 1, 1, 3]);
+  assert.deepEqual(last.items.at(-1), { kind: "edit", block: 2, rows: rows.slice(3), lines: 2 });
+  assert.deepEqual(last.lines, [1, 1, 1, 2]);
 });
 
 test("listItems for a one-row block with a ten-line editor value", () => {
   const rows = fakeRows([0, 1, 2]);
   const { items, lines } = listItems(rows, { block: 1, editorLines: 10 });
-  assert.deepEqual(items[1], { kind: "edit", block: 1, rows: [rows[1]], lines: 11 });
-  assert.deepEqual(lines, [1, 11, 1]);
+  assert.deepEqual(items[1], { kind: "edit", block: 1, rows: [rows[1]], lines: 10 });
+  assert.deepEqual(lines, [1, 10, 1]);
 });
 
 test("applyGlyph: an undecided conflict has plain arrows", () => {
@@ -697,4 +700,12 @@ test("unprocessedText uses singular forms for one", () => {
   assert.equal(unprocessedText({ changes: 1, conflicts: 1 }), "1 change is not processed (1 conflict).");
   assert.equal(unprocessedText({ changes: 4, conflicts: 2 }), "4 changes are not processed (2 conflicts).");
   assert.equal(unprocessedText({ changes: 2, conflicts: 0 }), "2 changes are not processed (0 conflicts).");
+});
+
+test("editorLineCount counts the lines the editor shows, including an empty last one", () => {
+  assert.equal(editorLineCount(""), 1);
+  assert.equal(editorLineCount("a"), 1);
+  assert.equal(editorLineCount("a\n"), 2);
+  assert.equal(editorLineCount("a\nb"), 2);
+  assert.equal(editorLineCount("\n\n"), 3);
 });

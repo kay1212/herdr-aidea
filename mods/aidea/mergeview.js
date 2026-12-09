@@ -196,11 +196,11 @@ export class MergeView {
       language: langOf(this.p.path), value: restored ? restored.text : M.toEditor(base), font_family: s.font_family,
       tab_size: this.tabSize, hard_tabs: this.hardTabs, syntax: syntaxColors(theme(), s.dark !== false),
     });
-    const edit = { block: i, state, base, lines: M.splitLines(state.value()).length };
+    const edit = { block: i, state, base, lines: M.editorLineCount(state.value()) };
     // Written on every change, not later: Herdr cancels timers when it closes the window, so a delayed write would lose the last keys.
     state.on("change", (_e, cx) => {
       if (this.edit !== edit) return;
-      const lines = M.splitLines(state.value()).length;
+      const lines = M.editorLineCount(state.value());
       if (lines !== edit.lines) { edit.lines = lines; cx.notify(); }
       if (this.ended) return;
       setShared(DRAFT_KEY, M.saveRecord(record(DRAFT_KEY), this.key,
@@ -288,7 +288,7 @@ export class MergeView {
     const row = this.rows[Number(key.slice(1))];
     if (!row) return;
     const i = row.block;
-    if (!press) { this.current = i; return; }
+    if (!press) { this.commitEdit(); this.current = i; return; }
     const zone = M.hitZone(press.x, press.width, { gutter: GUTTER, reset: RESET });
     const action = row.first ? this.buttonAction(i, zone) : null;
     if (action) {
@@ -300,7 +300,6 @@ export class MergeView {
       return;
     }
     const editable = (zone === "middle" || zone === "reset") && row.kind !== "same" && !this.showBase;
-    if (editable && this.edit?.block === i) { this.edit.state.focus(); return; }
     this.commitEdit();
     this.current = i;
     if (editable) this.startEdit(i);
@@ -353,14 +352,12 @@ export class MergeView {
     cx.spawn(async (cx) => {
       await cx.sleep(1);
       if (!this.edit) this.handle.focus();
-      if (free) {
-        try {
-          await pending.run(cx);
-        } finally {
-          this.busy = false;
-        }
+      try {
+        if (free) await pending.run(cx);
+      } finally {
+        if (free) this.busy = false;
+        cx.notify();
       }
-      cx.notify();
     });
   }
 
