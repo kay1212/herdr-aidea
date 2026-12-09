@@ -395,9 +395,14 @@ export function mergeArgs(ref, { refs = [], current = null } = {}) {
 
 export const sequenceArgs = (op, action) => [op, `--${action}`];
 
+// Pathspec magic (`[`, `*`, `:(`) in a file name must not widen the match, so every pathspec goes through here.
+export const literal = (path) => `:(literal)${path}`;
+
+export const unmergedPathArgs = (path) => ["ls-files", "-u", "-z", "--", literal(path)];
+
 export function acceptSteps(side, entry, mode) {
   const stage = side === "ours" ? 2 : 3;
-  const path = entry.path;
+  const path = literal(entry.path);
   const has = entry.stages.includes(stage);
   if (mode === "restore") {
     return [has ? ["checkout", `--${side}`, "--", path] : ["rm", "-f", "--", path], ["reset", "-q", "--", path]];
@@ -405,15 +410,57 @@ export function acceptSteps(side, entry, mode) {
   return has ? [["checkout", `--${side}`, "--", path], ["add", "--", path]] : [["rm", "--", path]];
 }
 
+export const resolveArgs = (path, mode) => (mode === "restore" ? ["reset", "-q", "--", literal(path)] : ["add", "--", literal(path)]);
+
 export function parseUnmerged(stdout) {
   const byPath = new Map();
   for (const record of stdout.split("\0")) {
-    const m = /^\d+ [0-9a-f]+ ([123])\t([\s\S]+)$/.exec(record);
+    const m = /^(\d+) ([0-9a-f]+) ([123])\t([\s\S]+)$/.exec(record);
     if (!m) continue;
-    if (!byPath.has(m[2])) byPath.set(m[2], []);
-    byPath.get(m[2]).push(Number(m[1]));
+    if (!byPath.has(m[4])) byPath.set(m[4], { stages: [], oids: {}, modes: {} });
+    const item = byPath.get(m[4]);
+    const stage = Number(m[3]);
+    item.stages.push(stage);
+    item.oids[stage] = m[2];
+    item.modes[stage] = m[1];
   }
-  return [...byPath].map(([path, stages]) => ({ path, stages: stages.sort((a, b) => a - b) }));
+  return [...byPath].map(([path, { stages, oids, modes }]) => ({ path, stages: stages.sort((a, b) => a - b), oids, modes }));
+}
+
+// Screen order is [base, left, right]; restore mode shows the committed side on the right.
+export function conflictIdentity(entry, mode) {
+  if (![1, 2, 3].every((stage) => entry.stages.includes(stage))) return null;
+  const order = mode === "restore" ? [1, 3, 2] : [1, 2, 3];
+  return { oids: order.map((stage) => entry.oids[stage]), modes: order.map((stage) => entry.modes[stage]) };
+}
+
+const REGULAR_MODES = ["100644", "100755"];
+
+export function mergeAvailability(entry) {
+  if (![1, 2, 3].every((stage) => entry.stages.includes(stage))) return { ok: false, reason: "Merge needs both sides and a common ancestor" };
+  if (![1, 2, 3].every((stage) => REGULAR_MODES.includes(entry.modes[stage]))) return { ok: false, reason: "Only regular files can be merged here" };
+  return { ok: true, reason: null };
+}
+
+export const blobSizeArgs = (oid) => ["cat-file", "-s", oid];
+export const blobArgs = (oid) => ["cat-file", "blob", oid];
+// check-attr and --path= take the literal path, a pathspec prefix would be read as part of the name.
+export const filteredBlobArgs = (path, oid) => ["cat-file", "--filters", `--path=${path}`, oid];
+export const attrArgs = (path) => ["check-attr", "-z", "filter", "working-tree-encoding", "ident", "--", path];
+export const blobDiffArgs = (baseOid, sideOid) => [
+  "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "--no-indent-heuristic",
+  "--inter-hunk-context=0", "-U0", "--diff-algorithm=histogram", baseOid, sideOid,
+];
+
+export function parseAttrs(stdout, path) {
+  const parts = stdout.split("\0");
+  const values = new Map();
+  for (let i = 0; i + 2 < parts.length; i += 3) {
+    if (parts[i] === path) values.set(parts[i + 1], parts[i + 2]);
+  }
+  const names = ["filter", "working-tree-encoding", "ident"];
+  if (!names.every((name) => values.has(name))) return null;
+  return { converted: names.some((name) => !["unspecified", "unset"].includes(values.get(name))) };
 }
 
 export const progressArgs = () => ({
@@ -549,7 +596,7 @@ export function pickCommit(commits, prefix) {
 }
 
 // `visible` false means the window was in the background: operations then skip their refresh, so refs may be stale.
-export function scriptSnapshot({ repo, rows, header, status, busy, bar, noticeButtons, visible, progress = null, progressButtons = [] }) {
+export function scriptSnapshot({ repo, rows, header, status, busy, bar, noticeButtons, visible, progress = null, progressButtons = [], progressFiles = [] }) {
   const n = repo.notice;
   return {
     visible,
@@ -567,6 +614,7 @@ export function scriptSnapshot({ repo, rows, header, status, busy, bar, noticeBu
         target: progress.target,
         conflicts: progress.conflicts.map((c) => ({ path: c.path, stages: [...c.stages] })),
         buttons: [...progressButtons],
+        files: progressFiles.map((f) => ({ path: f.path, buttons: f.buttons.map((b) => ({ label: b.label, disabled: b.disabled })) })),
         backup: progress.backup ? { phase: progress.backup.phase, ref: progress.backup.ref } : null,
       }
       : null,

@@ -1,19 +1,31 @@
 // The flows that change the user's repository: plain checkout plans, Smart Checkout, Keep Changes, Roll Back,
-// and cherry-pick, revert and merge with putting saved changes back.
+// cherry-pick, revert and merge with putting saved changes back, and reading and writing back a three-way merge.
 // `run(args, opts?)` executes git with the given arguments and resolves { code, stdout, stderr } without throwing.
 // Free of Herdr imports so it runs under `node --test`.
 import {
+  FILE_MAX_LINES,
   acceptSteps,
+  attrArgs,
   backupInfo,
   backupRef,
+  blobArgs,
+  blobDiffArgs,
+  blobSizeArgs,
   blockedBy,
   blockedFiles,
+  conflictIdentity,
+  filteredBlobArgs,
   headArgs,
   headState,
   indexOnly,
+  literal,
+  mergeAvailability,
+  parseAttrs,
   parseUnmerged,
   resolvable,
+  resolveArgs,
   sequenceArgs,
+  unmergedPathArgs,
 } from "./git.js";
 
 const BACKUP_PREFIX = "refs/aidea/smart-checkout/";
@@ -503,7 +515,7 @@ export async function finishRestore(run, backup, entries) {
 
   // `git add` would stage the file and `git restore --staged` fails on a deleted side, so reset takes it out of the conflict.
   if (entries.length > 0) {
-    const resetArgs = ["reset", "-q", "--", ...entries.map((entry) => entry.path)];
+    const resetArgs = ["reset", "-q", "--", ...entries.map((entry) => literal(entry.path))];
     const reset = await run(resetArgs);
     if (failed(reset)) return outcomeOf(run, "failed", { backup, failed: failure(resetArgs, reset) });
   }
@@ -524,7 +536,7 @@ export async function finishRestore(run, backup, entries) {
   if (failed(staged)) return outcomeOf(run, "failed", { backup, failed: failure(stagedArgs, staged) });
   const restaged = indexOnly(names(staged.stdout), names(touched.stdout));
   if (restaged.length > 0) {
-    const unstageArgs = ["reset", "-q", "--", ...restaged];
+    const unstageArgs = ["reset", "-q", "--", ...restaged.map(literal)];
     const unstaged = await run(unstageArgs);
     if (failed(unstaged)) return outcomeOf(run, "failed", { backup, failed: failure(unstageArgs, unstaged) });
   }
@@ -552,7 +564,7 @@ export async function continueOp(run, op, { readFile }) {
   if (refused.length > 0) return outcomeOf(run, "refused", { refused, conflicts: unmerged.entries });
 
   if (unmerged.entries.length > 0) {
-    const addArgs = ["add", "--", ...unmerged.entries.map((entry) => entry.path)];
+    const addArgs = ["add", "--", ...unmerged.entries.map((entry) => literal(entry.path))];
     const added = await run(addArgs);
     if (failed(added)) return outcomeOf(run, "failed", { failed: failure(addArgs, added) });
   }
@@ -597,4 +609,130 @@ export async function readBackups(run) {
       return info ? { ref, hash, ...info } : null;
     })
     .filter(Boolean);
+}
+
+// ---- three-way merge window ----
+
+const MAX_BLOB_BYTES = 1024 * 1024;
+const BINARY_SCAN_CHARS = 8000;
+const SIDES = ["base", "left", "right"];
+
+const bySide = (values) => Object.fromEntries(SIDES.map((side, i) => [side, values[i]]));
+const lineCount = (text) => (text === "" ? 0 : text.split("\n").length - (text.endsWith("\n") ? 1 : 0));
+const sameList = (a, b) => a.length === b.length && a.every((value, i) => value === b[i]);
+const sameConflict = (a, b) => Boolean(a) && Boolean(b) && sameList(a.oids, b.oids) && sameList(a.modes, b.modes);
+const unmergeable = (reason) => ({ kind: "unmergeable", reason });
+const readFailed = (cause) => ({ kind: "failed", failed: cause });
+
+// Only the entry whose path is exactly this one counts; a missing stage means it is no longer a three-way conflict.
+async function readConflict(run, path, mode) {
+  const args = unmergedPathArgs(path);
+  const result = await run(args);
+  if (failed(result)) return { failed: failure(args, result) };
+  const entry = parseUnmerged(result.stdout).find((item) => item.path === path) ?? null;
+  return { entry, identity: entry ? conflictIdentity(entry, mode) : null };
+}
+
+async function eachOid(run, oids, build) {
+  const values = [];
+  for (const oid of oids) {
+    const args = build(oid);
+    const result = await run(args);
+    if (failed(result)) return { failed: failure(args, result) };
+    values.push(result.stdout);
+  }
+  return { values };
+}
+
+export async function readMergeInput(run, { path, mode }, readFile) {
+  const conflict = await readConflict(run, path, mode);
+  if (conflict.failed) return readFailed(conflict.failed);
+  if (!conflict.entry) return { kind: "resolved" };
+  // The panel's list may be older than the index, so the stages and modes are checked again here.
+  const availability = mergeAvailability(conflict.entry);
+  if (!availability.ok) return unmergeable(availability.reason);
+  const { identity } = conflict;
+
+  // Sizes first: a huge blob would be read in full just to be refused.
+  const sizes = await eachOid(run, identity.oids, blobSizeArgs);
+  if (sizes.failed) return readFailed(sizes.failed);
+  if (sizes.values.some((size) => Number(size.trim()) > MAX_BLOB_BYTES)) return unmergeable("File is too large to merge here");
+
+  const blobs = await eachOid(run, identity.oids, blobArgs);
+  if (blobs.failed) return readFailed(blobs.failed);
+  const raw = blobs.values;
+  if (raw.some((text) => text.slice(0, BINARY_SCAN_CHARS).includes("\0"))) return unmergeable("Binary file");
+  // exec has already decoded the output, so invalid bytes only show up as replacement characters.
+  if (raw.some((text) => text.includes("\uFFFD"))) return unmergeable("Not UTF-8 text");
+  if (raw.some((text) => lineCount(text) > FILE_MAX_LINES)) return unmergeable("File is too large to merge here");
+
+  // Writing back is only safe against a baseline; without one the file cannot be merged here.
+  let disk;
+  try {
+    disk = (await readFile(path)) ?? null;
+  } catch {
+    return unmergeable("The file in the working tree is too large or not UTF-8 text");
+  }
+
+  const attrsArgs = attrArgs(path);
+  const attrs = await run(attrsArgs);
+  if (failed(attrs)) return readFailed(failure(attrsArgs, attrs));
+  const parsed = parseAttrs(attrs.stdout, path);
+  if (!parsed) return readFailed(failure(attrsArgs, attrs));
+  if (parsed.converted) return unmergeable("This file is converted by git when checked out");
+
+  const filtered = await eachOid(run, identity.oids, (oid) => filteredBlobArgs(path, oid));
+  if (filtered.failed) return readFailed(filtered.failed);
+
+  const diffs = {};
+  for (const side of ["left", "right"]) {
+    const args = blobDiffArgs(identity.oids[0], identity.oids[SIDES.indexOf(side)]);
+    const result = await run(args);
+    if (failed(result)) return readFailed(failure(args, result));
+    // Output with no hunk header means git printed something else (a binary notice), not a diff to split.
+    if (result.stdout.trim() !== "" && !/^@@ /m.test(result.stdout)) return readFailed(failure(args, result));
+    diffs[side] = result.stdout;
+  }
+
+  return { kind: "ready", identity, texts: bySide(raw), filtered: bySide(filtered.values), diffs, disk };
+}
+
+const thrown = (error) => ({ code: -1, stdout: "", stderr: String(error?.message ?? error) });
+
+export async function applyMerged(run, { path, identity, mode }, write, chmod = null) {
+  const outcome = (name, written, cause = null) => ({ outcome: name, written, failed: cause });
+
+  const before = await readConflict(run, path, mode);
+  // A failed read is not the same as "no longer in conflict", so it never counts as changed.
+  if (before.failed) return outcome("failed", false, before.failed);
+  if (!sameConflict(before.identity, identity)) return outcome("changed", false);
+
+  let wrote;
+  try {
+    wrote = await write();
+  } catch (error) {
+    return outcome("failed", false, failure(null, thrown(error)));
+  }
+  if (!wrote) return outcome("stale", false);
+
+  // The panel, a terminal or Abort may have ended the conflict while the file was being written; touching the
+  // index or the mode now would act on a state nobody chose.
+  const after = await readConflict(run, path, mode);
+  if (after.failed) return outcome("failed", true, after.failed);
+  if (!sameConflict(after.identity, before.identity)) return outcome("superseded", true);
+
+  if (chmod) {
+    let changed;
+    try {
+      changed = await chmod();
+    } catch (error) {
+      changed = thrown(error);
+    }
+    if (failed(changed)) return outcome("failed", true, failure(null, changed));
+  }
+
+  const args = resolveArgs(path, mode);
+  const resolved = await run(args);
+  if (failed(resolved)) return outcome("failed", true, failure(args, resolved));
+  return outcome("done", true);
 }

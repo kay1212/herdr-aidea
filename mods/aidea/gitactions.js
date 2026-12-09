@@ -1,9 +1,9 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Input } from "gpui-base";
-import { exec, settings, readTextFile } from "herdr";
+import { exec, settings, readTextFile, openOverlay } from "herdr";
 import {
   checkoutPlan, newBranchPlan, aheadArgs, fetchArgs, blockedBy, applyArgs, mergeArgs, commitMenuState, mergeMenuState,
-  progressArgs, progressState, parseUnmerged,
+  progressArgs, progressState, parseUnmerged, mergeAvailability,
 } from "./git.js";
 import {
   runPlan, smartCheckout, keepChanges, rollBack, applyChange, applyWithChangesSaved, restoreChanges, finishRestore, keepSide,
@@ -43,11 +43,12 @@ export function where(head) {
   return head.branch ? `${head.branch} (no commits yet)` : "a branch with no commits yet";
 }
 
-export function button(t, id, label, onClick, { disabled = false, active = false } = {}) {
+export function button(t, id, label, onClick, { disabled = false, active = false, tooltip = null } = {}) {
   return div().id(id).px(7).h(20).flex_none().rounded(4).text_size(11).whitespace_nowrap()
     .text_color(disabled ? t.dim : active ? t.accent : t.muted)
     .when(disabled, (el) => el.opacity(0.5))
     .when(!disabled, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)))
+    .when(Boolean(tooltip), (el) => el.tooltip(tooltip))
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
     .on_click((_e, cx) => {
       if (disabled) return;
@@ -821,7 +822,7 @@ const withText = (state) => ({
   ...state,
   text: JSON.stringify([
     state.progress?.kind ?? null, state.progress?.target ?? null,
-    state.unmerged.map((e) => [e.path, e.stages]), state.backups.map((b) => [b.ref, b.hash]),
+    state.unmerged.map((e) => [e.path, e.stages, e.oids, e.modes]), state.backups.map((b) => [b.ref, b.hash]),
   ]),
 });
 
@@ -881,12 +882,27 @@ function progressTitle(repo) {
 
 const spawned = (flow) => (cx) => cx.spawn(async (cx) => flow(cx));
 
-function conflictRows(view, repo, entries, choices) {
+function openMergeWindow(repo, entry, mode) {
+  const left = mode === "accept" ? `Yours (${currentName(repo)})` : "Your Changes";
+  const right = mode === "accept" ? `Theirs (${repo.progress.target})` : "Committed";
+  openOverlay({
+    mod: "aidea", kind: "window", key: "aidea-merge", width: 0.9, height: 0.9, frame: "none",
+    props: { view: "merge", root: repo.root, path: entry.path, mode, left, right },
+  });
+}
+
+function conflictRows(view, repo, entries, choices, mode) {
   const open = (entry) => ({ id: "open", label: "Open", disabled: false, run: () => openFile(repo.root, `${repo.root}/${entry.path}`) });
+  // Opening the window changes nothing in the repository, so only the file's shape can disable it, not a running operation.
+  const merge = (entry) => {
+    const { ok, reason } = mergeAvailability(entry);
+    return { id: "merge", label: "Merge…", disabled: !ok, reason, run: () => openMergeWindow(repo, entry, mode) };
+  };
   return entries.map((entry) => ({
     ...entry,
     buttons: [
       open(entry),
+      merge(entry),
       ...choices.map(({ id, label, side, mode }) => ({
         id, label, disabled: Boolean(view.busy), run: spawned((cx) => acceptFlow(view, cx, repo, entry, side, mode, label)),
       })),
@@ -916,7 +932,7 @@ export function progressPanel(view, repo) {
   const base = { files: [], conflicts: [], backup, target: null };
 
   if (backup?.phase === "restoring") {
-    const files = conflictRows(view, repo, repo.unmerged, KEEP);
+    const files = conflictRows(view, repo, repo.unmerged, KEEP, "restore");
     const none = files.length ? [] : ["No conflicted files left. Done finishes putting your changes back."];
     return {
       ...base, kind: "restore", tone: "conflict", title: "Your changes conflict with the result.",
@@ -943,7 +959,7 @@ export function progressPanel(view, repo) {
     ];
     return {
       ...base, kind: progress.kind, tone: progress.conflicts.length ? "conflict" : "info", title: progressTitle(repo),
-      lines: [...saved, ...extra], files: sequence ? conflictRows(view, repo, progress.conflicts, ACCEPT) : [],
+      lines: [...saved, ...extra], files: sequence ? conflictRows(view, repo, progress.conflicts, ACCEPT, "accept") : [],
       conflicts: progress.conflicts, target: progress.target, buttons,
     };
   }
@@ -971,7 +987,7 @@ export function renderProgress(view, t, mono) {
     .when(panel.files.length > 0, (el) => el.child(v_flex().id("aidea-git-progress-files").max_h(140).overflow_y_scrollbar().font_family(mono)
       .children(panel.files.map((file, i) => h_flex().h(24).flex_none().gap(6).items_center()
         .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(file.path))
-        .children(file.buttons.map((b) => button(t, `aidea-git-f-${i}-${b.id}`, b.label, b.run, { disabled: b.disabled })))))));
+        .children(file.buttons.map((b) => button(t, `aidea-git-f-${i}-${b.id}`, b.label, b.run, { disabled: b.disabled, tooltip: b.disabled ? b.reason : null })))))));
 }
 
 // ---- message area ---------------------------------------------------
