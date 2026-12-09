@@ -102,6 +102,19 @@ export class MergeView {
   }
 
   settle(input) {
+    let restoring = false;
+    try {
+      this.load(input, () => { restoring = true; });
+    } catch (error) {
+      // A draft that throws on restore would throw again on every reopen.
+      if (restoring) setShared(DRAFT_KEY, M.dropRecord(record(DRAFT_KEY), this.key));
+      this.edit = null;
+      this.phase = "failed";
+      this.failure = { command: null, result: { code: -1, stdout: "", stderr: String(error?.message ?? error) } };
+    }
+  }
+
+  load(input, restoringDraft) {
     if (input.kind === "resolved") { this.phase = "resolved"; return; }
     if (input.kind === "unmergeable") { this.phase = "unmergeable"; this.reason = input.reason; return; }
     if (input.kind !== "ready") { this.phase = "failed"; this.failure = input.failed; return; }
@@ -139,6 +152,7 @@ export class MergeView {
     const block = draft?.block;
     if (draft && M.sameIdentity(draft.identity, identity) && Number.isInteger(block) && this.blocks[block] && this.blocks[block].kind !== "same"
       && typeof draft.text === "string" && typeof draft.base === "string") {
+      restoringDraft();
       this.startEdit(block, { text: draft.text, base: draft.base });
     } else if (draft) {
       setShared(DRAFT_KEY, M.dropRecord(record(DRAFT_KEY), this.key));
@@ -217,6 +231,8 @@ export class MergeView {
   commitEdit() {
     const ended = this.endEdit();
     if (!ended) return;
+    // The editor shows every line ending as LF, so a block with mixed endings would otherwise change just by passing through it.
+    if (ended.value === M.toEditor(ended.edit.base)) return;
     const text = M.fromEditor(ended.value, this.eol);
     if (text !== ended.edit.base) this.setStates(M.setEdited(this.states, ended.edit.block, text));
   }
@@ -331,6 +347,7 @@ export class MergeView {
   }
 
   apply(cx) {
+    if (this.busy) return;
     this.commitEdit();
     const { changes, conflicts } = M.counts(this.blocks, this.states);
     const go = (cx) => this.write(cx, "merge");
@@ -343,10 +360,15 @@ export class MergeView {
   }
 
   accept(cx, side) {
+    if (this.busy) return;
     this.commitEdit();
     const go = (cx) => this.write(cx, side);
     if (!M.touched(this.states, null)) { cx.spawn(go); return; }
-    this.ask({ title: "Discard this merge?", detail: this.p.path, yes: side === "left" ? "Accept Left" : "Accept Right" }, go);
+    this.ask({
+      title: `Replace your choices with the ${side} side?`,
+      detail: `${this.p.path}: the whole file becomes the ${side} side and is marked resolved.`,
+      yes: side === "left" ? "Accept Left" : "Accept Right", wrap: true,
+    }, go);
   }
 
   // ---- writing ----

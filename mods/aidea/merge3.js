@@ -83,10 +83,9 @@ export const initialStates = (blocks) => blocks.map((b) => (b.kind === "same" ? 
 
 const replaceAt = (states, i, state) => states.map((s, j) => (j === i ? state : s));
 
-export const applySide = (states, i, side) => {
-  const s = states[i];
-  return replaceAt(states, i, { ...s, [side]: "applied", order: [...s.order.filter((x) => x !== side), side] });
-};
+const withSide = (s, side) => ({ ...s, [side]: "applied", order: [...s.order.filter((x) => x !== side), side] });
+
+export const applySide = (states, i, side) => replaceAt(states, i, withSide(states[i], side));
 
 export const ignoreSide = (states, i, side) => {
   const s = states[i];
@@ -115,7 +114,7 @@ export const applyNonConflicting = (blocks, states, which) => {
   return states.map((s, i) => {
     const side = sides[blocks[i].kind];
     if (!side || !s || handled(blocks[i], s)) return s;
-    return applySide(states, i, side)[i];
+    return withSide(s, side);
   });
 };
 

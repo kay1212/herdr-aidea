@@ -882,7 +882,6 @@ function progressTitle(repo) {
 
 const spawned = (flow) => (cx) => cx.spawn(async (cx) => flow(cx));
 
-// Opening the window changes nothing in the repository, so only the file's shape can disable it, not a running operation.
 function openMergeWindow(repo, entry, mode) {
   const left = mode === "accept" ? `Yours (${currentName(repo)})` : "Your Changes";
   const right = mode === "accept" ? `Theirs (${repo.progress.target})` : "Committed";
@@ -894,6 +893,7 @@ function openMergeWindow(repo, entry, mode) {
 
 function conflictRows(view, repo, entries, choices, mode) {
   const open = (entry) => ({ id: "open", label: "Open", disabled: false, run: () => openFile(repo.root, `${repo.root}/${entry.path}`) });
+  // Opening the window changes nothing in the repository, so only the file's shape can disable it, not a running operation.
   const merge = (entry) => {
     const { ok, reason } = mergeAvailability(entry);
     return { id: "merge", label: "Merge…", disabled: !ok, reason, run: () => openMergeWindow(repo, entry, mode) };

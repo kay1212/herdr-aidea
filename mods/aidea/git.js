@@ -446,11 +446,11 @@ export const blobSizeArgs = (oid) => ["cat-file", "-s", oid];
 export const blobArgs = (oid) => ["cat-file", "blob", oid];
 // check-attr and --path= take the literal path, a pathspec prefix would be read as part of the name.
 export const filteredBlobArgs = (path, oid) => ["cat-file", "--filters", `--path=${path}`, oid];
+export const attrArgs = (path) => ["check-attr", "-z", "filter", "working-tree-encoding", "ident", "--", path];
 export const blobDiffArgs = (baseOid, sideOid) => [
   "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "--no-indent-heuristic",
   "--inter-hunk-context=0", "-U0", "--diff-algorithm=histogram", baseOid, sideOid,
 ];
-export const attrArgs = (path) => ["check-attr", "-z", "filter", "working-tree-encoding", "ident", "--", path];
 
 export function parseAttrs(stdout, path) {
   const parts = stdout.split("\0");

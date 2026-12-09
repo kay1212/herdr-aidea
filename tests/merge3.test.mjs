@@ -301,6 +301,11 @@ test("editor text and line endings", () => {
   assert.equal(fromEditor("a\r\nb\n", "\r\n"), "a\r\nb\r\n");
 });
 
+test("a block with mixed endings does not survive the editor round trip, so Done compares the editor text", () => {
+  const base = "b\r\n";
+  assert.notEqual(fromEditor(toEditor(base), "\n"), base);
+});
+
 test("an edit in a CRLF file keeps CRLF", () => {
   const { blocks, states, lines } = setup("a\r\nb\r\nc\r\n", "a\r\nB\r\nc\r\n", "a\r\nb\r\nc\r\n", [h(1, 2, 1, 2)], []);
   const typed = fromEditor(toEditor("x\ny"), eolOf(lines));
@@ -545,9 +550,10 @@ const compare = (repo, files, c) => {
   const blocks = mergeBlocks(lines.base, lines.left, lines.right, hunksOf(repo, oids[0], oids[1]), hunksOf(repo, oids[0], oids[2]));
   const ref = ["left", "base", "right"].map((k) => path.join(files, k));
   const plain = mergeFile(files, [], ref);
-  assert.ok(plain.code >= 0 && plain.code < 128, `${c.name}: git merge-file failed: ${plain.err}`);
+  assert.ok(Number.isInteger(plain.code) && plain.code >= 0 && plain.code < 128, `${c.name}: git merge-file failed: ${plain.err}`);
   const pick = (which, side) => {
     const flag = mergeFile(files, [which], ref);
+    assert.ok(Number.isInteger(flag.code) && flag.code >= 0 && flag.code < 128, `${c.name}: git merge-file ${which} failed: ${flag.err}`);
     let states = applyNonConflicting(blocks, initialStates(blocks), "all");
     const other = side === "left" ? "right" : "left";
     blocks.forEach((b, i) => {
@@ -566,6 +572,7 @@ const compare = (repo, files, c) => {
   } else {
     assert.equal(hasConflict, true, `${c.name}: git reported ${plain.code} conflicts`);
   }
+  return { kinds: new Set(blocks.map((b) => b.kind)), repeated: new Set(lines.base).size < lines.base.length };
 };
 
 const probe = (dir) => {
@@ -590,8 +597,15 @@ for (const variant of ["plain", "inter-hunk context and binary attribute"]) {
     if (known.code === 129) return t.skip("git merge-file does not know --diff-algorithm");
     assert.equal(known.code, 1, `merge-file probe failed: ${known.err}`);
     const cases = [...handCases, ...randomCases(420)];
-    for (const c of cases) compare(repo, files, c);
+    const seen = { kinds: new Set(), repeated: 0 };
+    for (const c of cases) {
+      const result = compare(repo, files, c);
+      result.kinds.forEach((kind) => seen.kinds.add(kind));
+      if (result.repeated) seen.repeated += 1;
+    }
     assert.ok(cases.length >= 400);
+    assert.ok(seen.kinds.has("conflict") && seen.kinds.has("both"), `cases lack block kinds: ${[...seen.kinds]}`);
+    assert.ok(seen.repeated > 0, "no case has repeated lines");
     t.diagnostic(`${git(root, "--version").trim()}; ${cases.length} cases compared against git merge-file (${variant})`);
   });
 }

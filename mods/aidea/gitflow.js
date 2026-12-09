@@ -647,8 +647,8 @@ async function eachOid(run, oids, build) {
 export async function readMergeInput(run, { path, mode }, readFile) {
   const conflict = await readConflict(run, path, mode);
   if (conflict.failed) return readFailed(conflict.failed);
-  if (!conflict.identity) return { kind: "resolved" };
-  // The panel's list may be older than the index, so the modes are checked again here.
+  if (!conflict.entry) return { kind: "resolved" };
+  // The panel's list may be older than the index, so the stages and modes are checked again here.
   const availability = mergeAvailability(conflict.entry);
   if (!availability.ok) return unmergeable(availability.reason);
   const { identity } = conflict;

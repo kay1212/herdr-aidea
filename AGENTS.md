@@ -54,7 +54,7 @@ bash tests/install.test.sh
 node --test tests/dock.test.mjs tests/find.test.mjs tests/click.test.mjs tests/decl.test.mjs tests/setup.test.mjs tests/tree.test.mjs tests/fsops.test.mjs tests/git.test.mjs tests/gitflow.test.mjs tests/gitscript.test.mjs tests/merge3.test.mjs
 ```
 
-`tests/gitflow.test.mjs` 在 `os.tmpdir()` 底下建暫存 repo，跑真正的 git，約需 40 秒；它不碰這個 repo，也不讀寫使用者的 git 設定。`tests/merge3.test.mjs` 同樣在 `os.tmpdir()` 建暫存 repo，與 `git merge-file` 對照合併結果，約需 1 分鐘。
+`tests/gitflow.test.mjs` 在 `os.tmpdir()` 底下建暫存 repo，跑真正的 git，約需 1 分鐘；它不碰這個 repo，也不讀寫使用者的 git 設定。`tests/merge3.test.mjs` 同樣在 `os.tmpdir()` 建暫存 repo，與 `git merge-file` 對照合併結果，約需 1.5 分鐘。
 
 agita（底部 git 面板）的右鍵選單與按鈕無法送點擊，用 `herdr-app do aidea.git-script`：它照面板目前 repo 的 `.git/aidea-script.json` 走同樣的點擊路徑，把每一步之後的畫面狀態寫進 `.git/aidea-script.out.json`。只在丟棄式的 repo 上用；步驟與輸出格式見 `docs/internals.md` 12.12。
 

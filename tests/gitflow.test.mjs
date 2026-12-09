@@ -1702,6 +1702,40 @@ for (const [label, opts, form] of [
   });
 }
 
+test("readMergeInput with eol=lf: ready, working tree form is same", async (t) => {
+  const { dir, run } = conflictRepo(t, { ...CONFLICT, attributes: "f.txt eol=lf\n" });
+  const input = await open(run, dir);
+  assert.equal(input.kind, "ready");
+  assert.equal(formOf(input), "same");
+});
+
+test("readMergeInput with a carriage return inside a line: ready, kept as it is", async (t) => {
+  const withCr = (extra) => `a\rb\n${extra}\n`;
+  const { dir, run } = conflictRepo(t, { base: withCr("x"), ours: withCr("o"), theirs: withCr("t") });
+  const input = await open(run, dir);
+  assert.equal(input.kind, "ready");
+  assert.deepEqual(input.texts, { base: withCr("x"), left: withCr("o"), right: withCr("t") });
+  assert.equal(formOf(input), "same");
+});
+
+test("readMergeInput with the ident attribute: converted by git", async (t) => {
+  await unmergeable(t, () => conflictRepo(t, { ...CONFLICT, attributes: "f.txt ident\n" }), "This file is converted by git when checked out");
+});
+
+test("readMergeInput when the first ls-files fails: failed, not resolved", async (t) => {
+  const { dir, run } = conflictRepo(t, CONFLICT);
+  const broken = failing(run, (args) => args[0] === "ls-files", { code: -1, stdout: "", stderr: "timed out" });
+  const input = await open(broken, dir);
+  assert.equal(input.kind, "failed");
+  assert.deepEqual(input.failed.command, ["ls-files", "-u", "-z", "--", ":(literal)f.txt"]);
+});
+
+test("readMergeInput when only stages 2 and 3 exist: unmergeable, not resolved", async (t) => {
+  const { dir, run } = conflictFiles(t, { base: { "keep.txt": "k\n" }, ours: { "f.txt": "ours\n" }, theirs: { "f.txt": "theirs\n" } });
+  assert.deepEqual(entryOf(dir, "f.txt").stages, [2, 3]);
+  assert.deepEqual(await open(run, dir), { kind: "unmergeable", reason: "Merge needs both sides and a common ancestor" });
+});
+
 const FILTER = [["filter.up.clean", "cat"], ["filter.up.smudge", "cat"]];
 for (const [name, pattern] of [["f.txt", "f.txt"], ["a[1].txt", "a\\[1\\].txt"], ["中文.txt", "中文.txt"]]) {
   test(`readMergeInput with a filter on ${name}: converted by git`, async (t) => {
@@ -1798,7 +1832,8 @@ test("applyMerged when the file changes between the check and the write: stale, 
 });
 
 test("applyMerged when the merge is aborted right after the write: superseded, no chmod, index untouched", async (t) => {
-  const { dir, run } = conflictRepo(t, CONFLICT);
+  const { dir, run: plain } = conflictRepo(t, CONFLICT);
+  const run = record(plain);
   const input = await readyInput(run, dir);
   let chmodded = false;
   const chmod = async () => {
@@ -1811,6 +1846,9 @@ test("applyMerged when the merge is aborted right after the write: superseded, n
   assert.equal(chmodded, false);
   assert.equal(status(dir), "");
   assert.equal(has(dir, "MERGE_HEAD"), false);
+  const secondLsFiles = run.calls.map((args, i) => (args[0] === "ls-files" ? i : -1)).filter((i) => i >= 0)[1];
+  assert.ok(secondLsFiles > 0);
+  assert.deepEqual(run.calls.slice(secondLsFiles + 1).filter((args) => ["add", "reset"].includes(args[0])), []);
 });
 
 test("applyMerged when git add fails: failed after writing; a retry with the result as baseline finishes", async (t) => {
@@ -1876,6 +1914,20 @@ test("applyMerged when chmod fails: failed after writing, not added", async (t) 
   assert.equal(res.written, true);
   assert.equal(res.failed.result.stderr, "Operation not permitted");
   assert.equal(unmerged(dir)[0].stages.length, 3);
+});
+
+test("applyMerged when chmod fails and then a retry succeeds: the retry finishes", async (t) => {
+  const { dir, run } = conflictRepo(t, CONFLICT);
+  const input = await readyInput(run, dir);
+  const target = { path: "f.txt", identity: input.identity, mode: "accept" };
+  const refuse = async () => ({ code: 1, stdout: "", stderr: "Operation not permitted" });
+  const first = await applyMerged(run, target, writer(dir, "f.txt", MERGED, input.disk), refuse);
+  assert.equal(first.outcome, "failed");
+  assert.equal(first.written, true);
+  assert.equal(unmerged(dir)[0].stages.length, 3);
+  const again = await applyMerged(run, target, writer(dir, "f.txt", MERGED, MERGED), async () => OK);
+  assert.deepEqual(again, { outcome: "done", written: true, failed: null });
+  assert.equal(git(dir, "ls-files", "-u"), "");
 });
 
 test("applyMerged when write throws: failed, not written", async (t) => {
