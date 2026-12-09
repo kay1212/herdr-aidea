@@ -32,6 +32,10 @@ import {
   saveRecord,
   dropRecord,
   usableProgress,
+  listItems,
+  applyGlyph,
+  countsText,
+  unprocessedText,
 } from "../mods/aidea/merge3.js";
 
 const L = splitLines;
@@ -609,3 +613,88 @@ for (const variant of ["plain", "inter-hunk context and binary attribute"]) {
     t.diagnostic(`${git(root, "--version").trim()}; ${cases.length} cases compared against git merge-file (${variant})`);
   });
 }
+
+// Rows stand in for displayRows output: only `block` matters to listItems.
+const fakeRows = (blocksPerRow) => blocksPerRow.map((block, i) => ({ block, first: i === 0 || blocksPerRow[i - 1] !== block, n: i }));
+
+test("listItems without an edit gives one row item per row", () => {
+  const rows = fakeRows([0, 1, 1, 2]);
+  const { items, lines } = listItems(rows, null);
+  assert.deepEqual(items, rows.map((row) => ({ kind: "row", row })));
+  assert.deepEqual(lines, [1, 1, 1, 1]);
+});
+
+test("listItems collapses the edited block in the middle into one item", () => {
+  const rows = fakeRows([0, 0, 1, 1, 1, 1, 2]);
+  const { items, lines } = listItems(rows, { block: 1, editorLines: 2 });
+  assert.deepEqual(items, [
+    { kind: "row", row: rows[0] },
+    { kind: "row", row: rows[1] },
+    { kind: "edit", block: 1, rows: rows.slice(2, 6), lines: 4 },
+    { kind: "row", row: rows[6] },
+  ]);
+  assert.deepEqual(lines, [1, 1, 4, 1]);
+});
+
+test("listItems grows the edit item with the editor and keeps at least three lines", () => {
+  const rows = fakeRows([0, 1, 1, 2]);
+  assert.equal(listItems(rows, { block: 1, editorLines: 4 }).items[1].lines, 5);
+  assert.equal(listItems(rows, { block: 1, editorLines: 0 }).items[1].lines, 3);
+});
+
+test("listItems for the first and the last block", () => {
+  const rows = fakeRows([0, 0, 1, 2, 2]);
+  const first = listItems(rows, { block: 0, editorLines: 1 });
+  assert.deepEqual(first.items[0], { kind: "edit", block: 0, rows: rows.slice(0, 2), lines: 3 });
+  assert.deepEqual(first.lines, [3, 1, 1, 1]);
+  const last = listItems(rows, { block: 2, editorLines: 1 });
+  assert.deepEqual(last.items.at(-1), { kind: "edit", block: 2, rows: rows.slice(3), lines: 3 });
+  assert.deepEqual(last.lines, [1, 1, 1, 3]);
+});
+
+test("listItems for a one-row block with a ten-line editor value", () => {
+  const rows = fakeRows([0, 1, 2]);
+  const { items, lines } = listItems(rows, { block: 1, editorLines: 10 });
+  assert.deepEqual(items[1], { kind: "edit", block: 1, rows: [rows[1]], lines: 11 });
+  assert.deepEqual(lines, [1, 11, 1]);
+});
+
+test("applyGlyph: an undecided conflict has plain arrows", () => {
+  const block = { kind: "conflict" };
+  const state = { left: "none", right: "none", order: [], edited: null };
+  assert.equal(applyGlyph(block, state, "left"), ">>");
+  assert.equal(applyGlyph(block, state, "right"), "<<");
+});
+
+test("applyGlyph: the undecided side of a half-applied conflict appends below", () => {
+  const block = { kind: "conflict" };
+  assert.equal(applyGlyph(block, { left: "applied", right: "none", order: ["left"], edited: null }, "right"), "↙");
+  assert.equal(applyGlyph(block, { left: "none", right: "applied", order: ["right"], edited: null }, "left"), "↘");
+});
+
+test("applyGlyph: an ignored side leaves the other arrow plain", () => {
+  const block = { kind: "conflict" };
+  assert.equal(applyGlyph(block, { left: "ignored", right: "none", order: [], edited: null }, "right"), "<<");
+  assert.equal(applyGlyph(block, { left: "none", right: "ignored", order: [], edited: null }, "left"), ">>");
+});
+
+test("applyGlyph: non-conflict kinds always use plain arrows", () => {
+  for (const kind of ["left", "right", "both"]) {
+    const state = { left: "applied", right: "none", order: ["left"], edited: null };
+    assert.equal(applyGlyph({ kind }, state, "right"), "<<");
+    assert.equal(applyGlyph({ kind }, { ...state, left: "none", right: "applied", order: ["right"] }, "left"), ">>");
+  }
+});
+
+test("countsText uses singular forms for one", () => {
+  assert.equal(countsText({ changes: 5, conflicts: 1 }), "5 changes · 1 conflict");
+  assert.equal(countsText({ changes: 1, conflicts: 0 }), "1 change · 0 conflicts");
+  assert.equal(countsText({ changes: 3, conflicts: 2 }), "3 changes · 2 conflicts");
+  assert.equal(countsText({ changes: 0, conflicts: 0 }), "All changes processed");
+});
+
+test("unprocessedText uses singular forms for one", () => {
+  assert.equal(unprocessedText({ changes: 1, conflicts: 1 }), "1 change is not processed (1 conflict).");
+  assert.equal(unprocessedText({ changes: 4, conflicts: 2 }), "4 changes are not processed (2 conflicts).");
+  assert.equal(unprocessedText({ changes: 2, conflicts: 0 }), "2 changes are not processed (0 conflicts).");
+});

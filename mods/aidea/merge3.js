@@ -212,6 +212,41 @@ export const displayRows = (blocks, states, lines, { showBase }) => {
   return rows;
 };
 
+// While a block is edited its rows become one item holding the editor; it grows with the editor's content
+// and keeps room for a few lines even when the block itself is a single row.
+export const listItems = (rows, edit) => {
+  const items = [];
+  for (const row of rows) {
+    if (edit && row.block === edit.block) {
+      const last = items[items.length - 1];
+      if (last?.kind === "edit") last.rows.push(row);
+      else items.push({ kind: "edit", block: edit.block, rows: [row], lines: 0 });
+    } else {
+      items.push({ kind: "row", row });
+    }
+  }
+  for (const item of items) {
+    if (item.kind === "edit") item.lines = Math.max(item.rows.length, edit.editorLines + 1, 3);
+  }
+  return { items, lines: items.map((item) => (item.kind === "edit" ? item.lines : 1)) };
+};
+
+// The second side applied to a conflict goes after the first, so its arrow points below the result.
+export const applyGlyph = (block, state, side) => {
+  const other = side === "left" ? "right" : "left";
+  const appends = block.kind === "conflict" && Boolean(state) && state[side] === "none" && state[other] === "applied";
+  if (side === "left") return appends ? "↘" : ">>";
+  return appends ? "↙" : "<<";
+};
+
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+export const countsText = ({ changes, conflicts }) =>
+  changes === 0 ? "All changes processed" : `${plural(changes, "change")} · ${plural(conflicts, "conflict")}`;
+
+export const unprocessedText = ({ changes, conflicts }) =>
+  `${plural(changes, "change")} ${changes === 1 ? "is" : "are"} not processed (${plural(conflicts, "conflict")}).`;
+
 export const hitZone = (x, width, { gutter, reset }) => {
   const text = (width - 2 * gutter) / 3;
   const leftGutter = text;

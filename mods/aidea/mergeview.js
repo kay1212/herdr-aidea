@@ -17,7 +17,6 @@ const GUTTER = SIDE_CELL * 2;
 const RESET = 24;
 const MAX_RESULT_BYTES = 1024 * 1024;
 const TINT = "55";
-const EDIT_HEIGHT = 200;
 const SIDES = ["base", "left", "right"];
 
 const untab = (text) => text.replace(/[^\t]*\t/g, (s) => s.slice(0, -1).padEnd((s.length - 1) - ((s.length - 1) % 4) + 4));
@@ -197,15 +196,20 @@ export class MergeView {
       language: langOf(this.p.path), value: restored ? restored.text : M.toEditor(base), font_family: s.font_family,
       tab_size: this.tabSize, hard_tabs: this.hardTabs, syntax: syntaxColors(theme(), s.dark !== false),
     });
-    const edit = { block: i, state, base };
+    const edit = { block: i, state, base, lines: M.splitLines(state.value()).length };
     // Written on every change, not later: Herdr cancels timers when it closes the window, so a delayed write would lose the last keys.
-    state.on("change", () => {
-      if (this.ended || this.edit !== edit) return;
+    state.on("change", (_e, cx) => {
+      if (this.edit !== edit) return;
+      const lines = M.splitLines(state.value()).length;
+      if (lines !== edit.lines) { edit.lines = lines; cx.notify(); }
+      if (this.ended) return;
       setShared(DRAFT_KEY, M.saveRecord(record(DRAFT_KEY), this.key,
         { identity: this.identity, block: i, base, text: state.value() }, Date.now()));
     });
     this.edit = edit;
     this.current = i;
+    // Rows before the edited block stay one item each, so its first row's index is also the edit item's index.
+    this.scroll.scroll_to_item(this.firstRow.get(i));
     state.focus();
   }
 
@@ -263,11 +267,25 @@ export class MergeView {
     return this.phase === "ready" && !this.over && !this.busy;
   }
 
-  clickRow(key) {
+  // The editor sits inside the edit item, so the list reports clicks into it too; only the item's first line has buttons.
+  clickEditItem(press, lineHeight) {
+    const edit = this.edit;
+    if (!press || !edit) return;
+    const zone = M.hitZone(press.x, press.width, { gutter: GUTTER, reset: RESET });
+    const top = this.itemTop ?? 0;
+    const onFirstLine = press.y + this.scroll.offset().y - top < lineHeight;
+    const action = onFirstLine ? this.buttonAction(edit.block, zone) : null;
+    if (!action) return;
+    this.cancelEdit();
+    this.setStates(action());
+  }
+
+  clickRow(key, lineHeight) {
     const press = this.press;
     this.press = null;
     if (!this.idle()) return;
-    const row = this.rows[Number(key)];
+    if (key.startsWith("e")) { this.clickEditItem(press, lineHeight); return; }
+    const row = this.rows[Number(key.slice(1))];
     if (!row) return;
     const i = row.block;
     if (!press) { this.current = i; return; }
@@ -329,10 +347,19 @@ export class MergeView {
     const pending = this.pending;
     if (!answersDelete(pending, shared("aidea.confirm"), Date.now())) return;
     this.pending = null;
+    // Taken before the task starts, so a click on Apply or Accept in the meantime is ignored.
+    const free = this.idle();
+    if (free) this.busy = true;
     cx.spawn(async (cx) => {
       await cx.sleep(1);
       if (!this.edit) this.handle.focus();
-      if (this.idle()) await pending.run(cx);
+      if (free) {
+        try {
+          await pending.run(cx);
+        } finally {
+          this.busy = false;
+        }
+      }
       cx.notify();
     });
   }
@@ -349,12 +376,12 @@ export class MergeView {
   apply(cx) {
     if (this.busy) return;
     this.commitEdit();
-    const { changes, conflicts } = M.counts(this.blocks, this.states);
+    const counts = M.counts(this.blocks, this.states);
     const go = (cx) => this.write(cx, "merge");
-    if (changes === 0) { cx.spawn(go); return; }
+    if (counts.changes === 0) { this.busy = true; cx.spawn(go); return; }
     this.ask({
       title: "Apply with unprocessed changes?",
-      detail: `${changes} changes are not processed (${conflicts} conflicts). The file is written as the Result column shows it now.`,
+      detail: `${M.unprocessedText(counts)} The file is written as the Result column shows it now.`,
       yes: "Apply", wrap: true,
     }, go);
   }
@@ -363,7 +390,7 @@ export class MergeView {
     if (this.busy) return;
     this.commitEdit();
     const go = (cx) => this.write(cx, side);
-    if (!M.touched(this.states, null)) { cx.spawn(go); return; }
+    if (!M.touched(this.states, null)) { this.busy = true; cx.spawn(go); return; }
     this.ask({
       title: `Replace your choices with the ${side} side?`,
       detail: `${this.p.path}: the whole file becomes the ${side} side and is marked resolved.`,
@@ -374,22 +401,25 @@ export class MergeView {
   // ---- writing ----
 
   async write(cx, kind, prepared = null) {
-    const text = prepared ?? M.toWorktree(kind === "merge" ? M.resultText(this.blocks, this.states, this.lines) : this.texts[kind], this.form);
-    if (M.utf8Bytes(text) > MAX_RESULT_BYTES) { this.message = ["The result is larger than 1 MiB."]; cx.notify(); return; }
-    // The whole-file choice also takes that side's mode, as git checkout --ours/--theirs does, whatever the file's mode is now.
-    const mode = kind === "merge" ? null : this.identity.modes[kind === "left" ? 1 : 2];
-    const chmod = mode ? () => exec("chmod", [mode === "100755" ? "+x" : "-x", this.abs]) : null;
     this.busy = true;
-    this.message = null;
-    cx.notify();
-    let res;
+    let text;
+    let res = null;
     try {
+      text = prepared ?? M.toWorktree(kind === "merge" ? M.resultText(this.blocks, this.states, this.lines) : this.texts[kind], this.form);
+      if (M.utf8Bytes(text) > MAX_RESULT_BYTES) { this.message = ["The result is larger than 1 MiB."]; return; }
+      // The whole-file choice also takes that side's mode, as git checkout --ours/--theirs does, whatever the file's mode is now.
+      const mode = kind === "merge" ? null : this.identity.modes[kind === "left" ? 1 : 2];
+      const chmod = mode ? () => exec("chmod", [mode === "100755" ? "+x" : "-x", this.abs]) : null;
+      this.message = null;
+      cx.notify();
       res = await applyMerged(this.run, { path: this.p.path, identity: this.identity, mode: this.p.mode }, writer(this.abs, text, this.disk), chmod);
     } catch (error) {
       res = { outcome: "failed", written: false, failed: { command: null, result: { code: -1, stdout: "", stderr: String(error?.message ?? error) } } };
     } finally {
       this.busy = false;
+      cx.notify();
     }
+    if (!res) return;
     if (res.outcome === "done") {
       this.forget();
       this.close();
@@ -442,7 +472,7 @@ export class MergeView {
     const s = settings();
     const ready = this.phase === "ready";
     const counts = ready ? M.counts(this.blocks, this.states) : null;
-    const countText = !counts ? "" : counts.changes === 0 ? "All changes processed" : `${counts.changes} changes · ${counts.conflicts} conflicts`;
+    const countText = counts ? M.countsText(counts) : "";
     const live = ready && !this.over;
     const disabled = this.busy;
     const tool = (id, label, onClick, opts = {}) => button(t, `aidea-merge-${id}`, label, onClick, { disabled, ...opts }).border_1().border_color(t.border);
@@ -452,6 +482,12 @@ export class MergeView {
       .child(div().min_w(0).truncate().font_semibold().child(this.p.path ?? ""))
       .when(ready, (el) => el.child(div().flex_none().text_color(t.dim).child(countText)))
       .child(div().flex_1())
+      .when(live && Boolean(this.edit), (el) => el
+        .child(div().flex_none().text_color(t.muted)
+          .child(`Editing change ${this.changes.indexOf(this.edit.block) + 1} of ${this.changes.length}`))
+        .child(tool("edit-cancel", "Cancel", () => this.cancelEdit()))
+        .child(tool("edit-done", "Done", () => this.commitEdit()))
+        .child(div().w(8).flex_none()))
       .when(live, (el) => el
         .child(div().flex_none().text_size(11).text_color(t.dim).child("Apply Non-Conflicting"))
         .child(tool("nc-left", "Left", () => this.applyNonConflicting("left")))
@@ -501,17 +537,35 @@ export class MergeView {
     const number = Math.ceil(Math.max(3, this.digits) * charWidth) + 4;
     const mark = Math.ceil(charWidth) + 4;
     const live = !this.over;
+    const edit = this.edit;
 
     const tintOf = (kind) => `${kind === "conflict" ? t.ansi1 : t.ansi4}${TINT}`;
     // Every cell keeps the same fixed-width children, so the three text columns split the row evenly as hitZone expects.
-    const cell = (c, { tint, current, sign = "" }) => h_flex().flex_1().min_w(0).h_full()
+    const cellBody = (c, { tint, current, sign = "" }) => h_flex()
       .when(Boolean(tint), (el) => el.bg(tint))
       .child(div().w(3).h_full().flex_none().when(current, (el) => el.bg(t.accent)))
       .child(div().w(number).flex_none().text_right().text_color(t.dim).child(c ? String(c.n) : ""))
       .child(div().w(mark).flex_none().text_center().text_color(t.dim).child(sign))
       .child(div().flex_1().min_w(0).truncate().child(c ? untab(c.text) : ""));
-    const side = (label, color) => div().w(SIDE_CELL).h_full().flex_none().flex().items_center().justify_center()
+    const cell = (c, opts) => cellBody(c, opts).flex_1().min_w(0).h_full();
+    const side = (label, color) => div().w(SIDE_CELL).flex_none().flex().items_center().justify_center()
       .text_color(color).child(label);
+    const resetCell = (shown) => div().w(RESET).flex_none().flex().items_center().justify_center().text_color(t.muted).child(shown ? "↺" : "");
+
+    const firstButtons = (i, first, change) => {
+      const buttons = first && change && live;
+      const block = this.blocks[i];
+      const state = this.states[i];
+      const leftOpen = buttons && this.sideOpen(i, "left");
+      const rightOpen = buttons && this.sideOpen(i, "right");
+      return {
+        leftApply: leftOpen ? M.applyGlyph(block, state, "left") : "",
+        leftIgnore: leftOpen ? "×" : "",
+        rightApply: rightOpen ? M.applyGlyph(block, state, "right") : "",
+        rightIgnore: rightOpen ? "×" : "",
+        reset: buttons && this.canReset(i),
+      };
+    };
 
     // Rows are drawn inside the list's layout pass, where registering any handler or creating state throws;
     // clicks are read from the list's on_item_click and the press position recorded around it.
@@ -522,23 +576,61 @@ export class MergeView {
       const change = row.kind !== "same";
       const current = change && i === this.current;
       const open = change && !row.handled;
-      const buttons = row.first && change && live;
-      const leftOpen = buttons && this.sideOpen(i, "left");
-      const rightOpen = buttons && this.sideOpen(i, "right");
-      const reset = buttons && this.canReset(i);
+      const b = firstButtons(i, row.first, change);
       return h_flex().w_full().h(height).flex_none()
         .child(cell(row.left, { tint: open && changesSide(block.kind, "left") ? tintOf(row.kind) : null, current }))
-        .child(side(leftOpen ? ">>" : "", t.accent))
-        .child(side(leftOpen ? "×" : "", t.muted))
+        .child(side(b.leftApply, t.accent).h_full())
+        .child(side(b.leftIgnore, t.muted).h_full())
         .child(h_flex().flex_1().min_w(0).h_full()
           .child(cell(row.mid, { tint: open ? tintOf(row.kind) : null, current, sign: row.first && change && row.handled ? "✓" : "" }))
           .when(row.first && row.edited && Boolean(state), (el) => el.child(div().flex_none().px(4).text_size(10).text_color(t.dim)
             .flex().items_center().child("edited")))
-          .child(div().w(RESET).h_full().flex_none().flex().items_center().justify_center().text_color(t.muted).child(reset ? "↺" : "")))
-        .child(side(rightOpen ? "×" : "", t.muted))
-        .child(side(rightOpen ? "<<" : "", t.accent))
+          .child(resetCell(b.reset).h_full()))
+        .child(side(b.rightIgnore, t.muted).h_full())
+        .child(side(b.rightApply, t.accent).h_full())
         .child(cell(row.right, { tint: open && changesSide(block.kind, "right") ? tintOf(row.kind) : null, current }));
     };
+
+    // The editor state was made outside the renderer; only its element is built here, which the list allows.
+    const editEl = (item) => {
+      const i = item.block;
+      const block = this.blocks[i];
+      const first = item.rows[0];
+      const open = !first.handled;
+      const b = firstButtons(i, true, true);
+      const stack = (pick, sideName) => v_flex().flex_1().min_w(0).h_full()
+        .children(item.rows.map((row) => cellBody(row[pick], {
+          tint: open && changesSide(block.kind, sideName) ? tintOf(block.kind) : null, current: true,
+        }).w_full().h(height).flex_none()));
+      const gutter = (label, color) => div().w(SIDE_CELL).h_full().flex_none().child(side(label, color).h(height));
+      return h_flex().w_full().h(item.lines * height).flex_none()
+        .child(stack("left", "left"))
+        .child(gutter(b.leftApply, t.accent))
+        .child(gutter(b.leftIgnore, t.muted))
+        .child(h_flex().flex_1().min_w(0).h_full()
+          .child(div().flex_1().min_w(0).h_full().border_1().border_color(t.accent)
+            .child(Editor.new(edit.state).font_family(s.font_family).text_size(size).size_full()))
+          .child(div().w(RESET).h_full().flex_none().child(resetCell(b.reset).h(height))))
+        .child(gutter(b.rightIgnore, t.muted))
+        .child(gutter(b.rightApply, t.accent))
+        .child(stack("right", "right"));
+    };
+
+    const { items, lines } = M.listItems(this.rows, edit ? { block: edit.block, editorLines: edit.lines } : null);
+    const keys = [];
+    let rowIndex = 0;
+    let editTop = 0;
+    items.forEach((item, n) => {
+      if (item.kind === "edit") {
+        keys.push(`e${item.block}`);
+        editTop = lines.slice(0, n).reduce((sum, count) => sum + count, 0) * height;
+        rowIndex += item.rows.length;
+      } else {
+        keys.push(`r${rowIndex}`);
+        rowIndex += 1;
+      }
+    });
+    this.itemTop = editTop;
 
     const head = (label) => h_flex().flex_1().min_w(0).h_full().items_center()
       .child(div().w(3 + number + mark).flex_none())
@@ -550,31 +642,24 @@ export class MergeView {
       .child(div().w(GUTTER).flex_none())
       .child(head(this.p.right ?? ""));
 
-    const list = div().id("aidea-merge-list").flex_1().min_h(0).relative().font_family(s.font_family).text_size(size)
+    // The edit key bindings live in this context; the probe showed Escape handled here never reaches the root's on_key_down.
+    const list = div().id("aidea-merge-list").key_context(EDIT_CTX).flex_1().min_h(0).relative().font_family(s.font_family).text_size(size)
       .on_mouse_down("left", (e, cx) => {
         const zoom = settings().zoom ?? 1;
-        this.press = e.local_position && e.bounds ? { x: e.local_position.x / zoom, width: e.bounds.width / zoom } : null;
+        this.press = e.local_position && e.bounds
+          ? { x: e.local_position.x / zoom, y: e.local_position.y / zoom, width: e.bounds.width / zoom }
+          : null;
         if (!this.edit) this.handle.focus();
         cx.stop_propagation();
       })
-      .child(v_virtual_list("aidea-merge-rows", this.rows.length, height, (i) => String(i),
-        (range) => this.rows.slice(range.start, range.end).map(rowEl))
+      .on_action("aidea::mergeDone", (_e, cx) => { this.commitEdit(); cx.stop_propagation(); cx.notify(); })
+      .on_action("aidea::mergeCancelEdit", (_e, cx) => { this.cancelEdit(); cx.stop_propagation(); cx.notify(); })
+      .child(v_virtual_list("aidea-merge-rows", items.length, lines.map((count) => count * height), (n) => keys[n],
+        (range) => items.slice(range.start, range.end).map((item) => (item.kind === "edit" ? editEl(item) : rowEl(item.row))))
         .track_scroll(this.scroll)
-        .on_item_click((key, cx) => { this.clickRow(key); cx.notify(); })
+        .on_item_click((key, cx) => { this.clickRow(key, height); cx.notify(); })
         .size_full())
       .child(Scrollbar.vertical("aidea-merge-rows").absolute().inset_0());
-
-    const edit = this.edit;
-    const editArea = !edit ? null : v_flex().h(EDIT_HEIGHT).flex_none().border_t(1).border_color(t.border)
-      .child(h_flex().h(30).flex_none().px(12).gap(8).items_center().bg(t.chrome)
-        .child(div().flex_1().min_w(0).truncate().text_color(t.muted)
-          .child(`Editing change ${this.changes.indexOf(edit.block) + 1} of ${this.changes.length}`))
-        .child(tool("edit-cancel", "Cancel", () => this.cancelEdit()))
-        .child(tool("edit-done", "Done", () => this.commitEdit())))
-      .child(div().id("aidea-merge-editor").key_context(EDIT_CTX).flex_1().min_h(0)
-        .on_action("aidea::mergeDone", (_e, cx) => { this.commitEdit(); cx.stop_propagation(); cx.notify(); })
-        .on_action("aidea::mergeCancelEdit", (_e, cx) => { this.cancelEdit(); cx.stop_propagation(); cx.notify(); })
-        .child(Editor.new(edit.state).font_family(s.font_family).text_size(size).size_full()));
 
     const note = this.over ?? this.message;
     const notice = !note ? null : v_flex().id("aidea-merge-message").max_h(140).flex_none().px(12).py(8).gap(2).overflow_y_scroll()
@@ -596,7 +681,6 @@ export class MergeView {
     return body
       .child(header)
       .child(list)
-      .when(Boolean(editArea), (el) => el.child(editArea))
       .when(Boolean(notice), (el) => el.child(notice))
       .child(footer);
   }
