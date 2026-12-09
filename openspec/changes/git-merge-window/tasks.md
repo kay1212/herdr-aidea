@@ -30,8 +30,8 @@
 
 ## 6. 安裝與實機確認（開始前停下來問 Kay）
 
-- [ ] 6.1 `scripts/install.sh --dry-run` 給 Kay 看，Kay 存檔後安裝
-- [ ] 6.2 在丟棄式 repo 上用 git-script 把 `Merge…` 點開並截圖確認初始畫面與二進位檔的畫面（只有說明與 `Close`）；一邊刪除的檔案看快照裡 `Merge…` 是停用的
-- [ ] 6.3 Kay 用滑鼠在丟棄式 repo 上做：選邊、兩邊都要、編輯（含沒改就 `Done`、清空）、`Apply Non-Conflicting Changes`、`Apply` 後 `Continue`、`Accept Left`、放回修改的衝突、Esc 的確認、編輯到一半立刻關掉視窗後續做、兩個檔案各自編輯到一半互相切換、在編輯器存檔後 `Apply` 與 `Accept Left` 的覆蓋確認、視窗開著時在面板 `Accept Theirs` 或 `Abort` 之後視窗拒絕寫入；我對照 repo 的狀態
-- [ ] 6.4 在 `pixel-hq` 的複製品上打開合併視窗確認顯示正常（基本要件），複製品用完刪掉
+- [x] 6.1 `scripts/install.sh --dry-run` 給 Kay 看，Kay 存檔後安裝
+- [x] 6.2 在丟棄式 repo 上用 git-script 把 `Merge…` 點開並截圖確認初始畫面與二進位檔的畫面（只有說明與 `Close`）；一邊刪除的檔案看快照裡 `Merge…` 是停用的
+- [x] 6.3 Kay 用滑鼠在丟棄式 repo 上做：選邊、兩邊都要、編輯（含沒改就 `Done`、清空）、`Apply Non-Conflicting Changes`、`Apply` 後 `Continue`、`Accept Left`、放回修改的衝突、Esc 的確認、編輯到一半立刻關掉視窗後續做、兩個檔案各自編輯到一半互相切換、在編輯器存檔後 `Apply` 與 `Accept Left` 的覆蓋確認、視窗開著時在面板 `Accept Theirs` 或 `Abort` 之後視窗拒絕寫入；我對照 repo 的狀態
+- [x] 6.4 在 `pixel-hq` 的複製品上打開合併視窗確認顯示正常（基本要件），複製品用完刪掉
 - [ ] 6.5 `docs/spec.md` 把確認過的條目改成〔已驗證〕；清掉暫存 repo、截圖與暫存檔

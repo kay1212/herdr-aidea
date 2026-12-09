@@ -61,7 +61,7 @@
 
 | 項目 | JetBrains | 這裡 | 原因 |
 | --- | --- | --- | --- |
-| 中間欄 | 整欄是編輯器 | 唯讀列；點有修改的區塊，在視窗下方的編輯區修改（D6） | 編輯器元件不能上底色、不回報行的位置；清單的列裡不能放有事件的元件 |
+| 中間欄 | 整欄是編輯器 | 唯讀列；點有修改的區塊，那一塊原地變成編輯框（D6） | 編輯器元件不能上底色、不回報行的位置，所以不能整欄都是編輯器 |
 | 切區塊 | 自己的逐行比較 | git 自己的比較結果（D3） | 不衝突的部分要跟 git 的判斷一致；也省掉自己寫比較演算法 |
 | 逐字差異 | 有 | 沒有 | 範圍 |
 | 處理過的區塊 | 靠復原鍵回頭 | 每塊有 `↺` | 這裡沒有復原堆疊 |
@@ -78,7 +78,7 @@
 - 滑鼠移上去要看得到原因：`button()` 多一個 `tooltip` 選項，`renderProgress` 把每個按鈕的 `reason` 傳進去（目前兩者都沒有）。
 - `git.js` 的 `parseUnmerged` 每筆多帶 `oids`（`{1, 2, 3}` 各 stage 的 blob 雜湊）與 `modes`；既有的 `path`、`stages` 不變。`withText` 的比對內容加上 `oids` 與 `modes`，否則衝突內容換了而路徑與 stage 相同時，輪詢不會重畫。
 - 按下去呼叫 `openOverlay({ mod: "aidea", kind: "window", key: "aidea-merge", width: 0.9, height: 0.9, frame: "none", props })`。`props` 是 `{ view: "merge", root, path, mode, left, right }`：
-  - `mode: "accept"`（merge、cherry-pick、revert 的衝突）：左欄是 stage 2，標題 `Yours (<目前分支或短雜湊>)`；右欄是 stage 3，標題 `Theirs (<進行中提示的對象>)`。
+  - `mode: "accept"`（merge、cherry-pick、revert 的衝突）：左欄是 stage 2，標題 `Yours (<目前位置>)`，用面板既有的寫法（分支名；HEAD 分離時是 `detached HEAD at <短雜湊>`）；右欄是 stage 3，標題 `Theirs (<進行中提示的對象>)`。
   - `mode: "restore"`（放回修改的衝突）：左欄是 stage 3（原本的修改），標題 `Your Changes`；右欄是 stage 2（操作完成的結果），標題 `Committed`。這與 2a 的 `Keep My Changes`／`Keep Committed` 同一個對應，JetBrains 對 unstash 也是對調。
 - `key` 固定，所以同時只有一個合併視窗；對另一個檔案按 `Merge…` 會換掉它，原本那個檔案的進度已經存著（D9）。
 - `main.js` 加一個分支：`p.view === "merge"` 用 `MergeView`。
@@ -87,7 +87,7 @@
 
 視窗自己讀，不靠面板傳內容（面板的狀態可能是舊的）。收 pathspec 的 git 指令（`ls-files`、`add`、`reset`）用 `:(literal)<路徑>`，並在解析結果裡只取 `path` 完全相同的那一筆（D8a）。`git check-attr` 與 `git cat-file --path=` 收的是字面的檔案路徑，不是 pathspec，**不能加 `:(literal)`**：加了會被當成檔名的一部分，`.gitattributes` 的規則全部對不上，檢查等於沒做（審查者實測）。
 
-1. `git ls-files -u -z -- :(literal)<路徑>`，取出三個 blob 雜湊與模式。不是三個 stage 都在：顯示 `This file is no longer in conflict.`，只有 `Close`。任何一個 stage 的模式不是 `100644`／`100755`（面板的清單可能是舊的）：進「不能在這裡合併」的畫面（`Only regular files can be merged here`）。三個雜湊加三個模式合起來是這個衝突的**身分**，D8 與 D9 都用它。
+1. `git ls-files -u -z -- :(literal)<路徑>`，取出三個 blob 雜湊與模式。這個路徑已經沒有未合併的項目：顯示 `This file is no longer in conflict.`，只有 `Close`。項目還在但不是三個 stage 都有（兩邊都新增、一邊刪除；面板的清單是舊的才會走到）：進「不能在這裡合併」的畫面（`Merge needs both sides and a common ancestor`）。任何一個 stage 的模式不是 `100644`／`100755`（面板的清單可能是舊的）：進「不能在這裡合併」的畫面（`Only regular files can be merged here`）。三個雜湊加三個模式合起來是這個衝突的**身分**，D8 與 D9 都用它。
 2. `git cat-file -s <雜湊>` 各問一次大小。任何一份超過 1 MiB：不讀內容，進「不能在這裡合併」的畫面（原因 `File is too large to merge here`）。
 3. `git cat-file blob <雜湊>` 讀三份內容，依序檢查；任何一項不通過就進「不能在這裡合併」的畫面：
    - 前 8000 個字元裡有 NUL（`Binary file`）。
@@ -102,7 +102,7 @@
 6. 兩次 `git diff --no-color --no-ext-diff --no-textconv --text --no-indent-heuristic --inter-hunk-context=0 -U0 --diff-algorithm=histogram <共同祖先> <一邊>`，取出兩邊各自相對共同祖先的修改範圍。輸出裡有內容卻解析不出任何 `@@` 時當成讀取失敗。
 7. 「不能在這裡合併」的畫面顯示原因與一行說明 `Use Accept Yours / Accept Theirs in agita to take one side.`（`restore` 模式是 `Keep My Changes / Keep Committed`），只有 `Close`。這個畫面不提供整檔選邊：這類檔案讀不成文字，做不到 D8 的「內容沒被改過才寫入」，而面板上本來就有整檔選邊。
 8. git 指令一律 `env LC_ALL=C git …`，逾時 60 秒，與面板的 runner 相同。讀取失敗顯示指令與輸出，只有 `Close`。
-9. 這些讀取放在 `gitflow.js` 的 `readMergeInput(run, path, readFile)`，回傳 `{ kind: "ready" | "resolved" | "unmergeable" | "failed", … }`，可以用真實暫存 repo 測。
+9. 這些讀取放在 `gitflow.js` 的 `readMergeInput(run, { path, mode }, readFile)`，回傳 `{ kind: "ready" | "resolved" | "unmergeable" | "failed", … }`，可以用真實暫存 repo 測。`gitflow.js` 只匯入 `git.js`，所以 `ready` 回傳的是原始資料（三份內容、三份 `--filters` 的輸出、兩次 `git diff` 的輸出、磁碟內容）；步驟 5 的形式判斷（`merge3.js` 的 `worktreeForm`）與 `parseHunks` 由視窗做，`check-attr` 顯示有指定時則由 `readMergeInput` 直接回 `unmergeable`。
 
 ### D3 切區塊（`mods/aidea/merge3.js`，沒有任何 import）
 
@@ -134,54 +134,57 @@
 ### D5 畫面與點擊（`mods/aidea/mergeview.js`）
 
 ```
-src/app.js · 5 changes · 2 conflicts     Apply Non-Conflicting: [Left] [All] [Right]   [↑] [↓]  [Show Base]
+src/app.js · 5 changes · 2 conflicts   [Editing change 3 of 5] [Cancel] [Done]   Apply Non-Conflicting: [Left] [All] [Right]   [↑] [↓]  [Show Base]
  Yours (main)              │ Result                    │ Theirs (feature)
  12 const a = 1;           │ 12 const a = 1;           │ 12 const a = 1;
- 13 return a + b;    >>  × │ 13 return a;            ↺ │ ×  <<  13 return a * b;
+ 13 return a + b;    >>  × │ ┌ return a + b * 2;     ┐ │ ×  <<  13 return a * b;
+                           │ └                       ┘ │
  …
-┌ Editing change 3 of 5 ─────────────────────────────────────── [Cancel] [Done] ┐
-│ return a + b * 2;                                                              │
-└────────────────────────────────────────────────────────────────────────────────┘
 [Accept Left] [Accept Right]                                                   [Cancel] [Apply]
 ```
 
-- 一列是一行，橫跨三欄；每欄有自己的行號。區塊三欄的行數不同時，短的那幾欄用空白列補到一樣高；有修改的區塊至少一列（純新增或純刪除時空的那一邊也要有地方放按鈕）。列的安排由 `merge3.js` 的 `displayRows(blocks, states, { showBase })` 算出，畫面只負責畫。清單用 `v_virtual_list`，列高固定。
+- 一列是一行，橫跨三欄；每欄有自己的行號。區塊三欄的行數不同時，短的那幾欄用空白列補到一樣高；有修改的區塊至少一列（純新增或純刪除時空的那一邊也要有地方放按鈕）。列的安排由 `merge3.js` 的 `displayRows(blocks, states, { showBase })` 算出，畫面只負責畫。清單用 `v_virtual_list`；沒有在編輯時列高固定，編輯中的那一塊是一格比較高的項目（D6），項目的安排由 `merge3.js` 的 `listItems(rows, edit)` 算出。
 - **點擊**：清單的列裡不能註冊事件，所以欄邊的 `>>`、`×`、`<<`、`↺` 只是畫出來的字，位置固定：
   - 版面是「左欄文字｜左按鈕區（固定寬）｜中欄文字與 `↺`（固定寬）｜右按鈕區（固定寬）｜右欄文字」，三個文字欄平分剩下的寬度。
   - 包住清單的外層元件用 `on_mouse_down` 記下按下的位置與自己的寬度，並擋住事件（否則 Herdr 會把按下當成拖動視窗）；清單的 `on_item_click(key)` 給出是哪一列。
   - 位置與寬度是 `local_position.x` 與 `bounds.width` 各自除以 `settings().zoom`，這樣才跟版面裡寫的固定寬度同一個單位。事件沒有帶這兩個值時不記錄；`on_item_click` 用過一次就清掉，沒有記錄時只把那一列的區塊設成目前的區塊，不做任何動作。
   - `merge3.js` 的 `hitZone(x, width, layout)` 把位置換成區域（`left-apply`、`left-ignore`、`middle`、`reset`、`right-ignore`、`right-apply`、`left-text`、`right-text`），可以單獨測。
   - 按鈕只畫在區塊的第一列，也只有那一列的按鈕區有作用；點區塊的其他位置會把它設成目前的區塊；點中欄文字會開啟編輯（D6）。
-  - 這個做法（外層的 `on_mouse_down` 先於 `on_item_click`、位置可用）要在實作第一步用最小試驗確認，縮放不是 100% 時也要試一次。不成立的話改成：點列只選取區塊，`>>`、`<<`、`×`、`↺`、`Edit` 放在清單上方、對目前的區塊作用的一排按鈕，並記成偏離。
-- 底色：`conflict` 用紅（`theme().ansi1`），`left`／`right`／`both` 用藍（`ansi4`），透明度與 diff 分頁相同；左右欄只在「那一邊有修改」的區塊上色，中間欄整塊上色。處理過的區塊底色拿掉，行號旁留一個淡色的記號；用 `edited` 的另外標 `edited`。目前的區塊欄邊加粗。
+  - 這個做法已用探針確認成立（Open Questions），縮放 100% 與 140% 都對。
+  - 衝突區塊一邊已經套用、另一邊還沒決定時，還沒決定那一邊的套用鈕畫成斜箭頭（左邊 `↘`、右邊 `↙`），表示會接在後面；其他情況是 `>>`／`<<`。畫哪一個由 `merge3.js` 的 `applyGlyph` 決定（Kay 2026-12-09 試用後要求，對齊 JetBrains）。
+- 底色：`conflict` 用紅（`theme().ansi1`），`left`／`right`／`both` 用藍（`ansi4`），透明度與 diff 分頁相同；左右欄只在「那一邊有修改」的區塊上色，中間欄整塊上色。處理過的區塊底色拿掉，行號旁留一個淡色的記號；用 `edited` 的另外標 `edited`。目前的區塊在每個文字格的左緣有一條 3 px 的強調色；不用邊框，因為邊框會改變欄寬，點擊換算就不準了。
 - 等寬字、字級與編輯器相同、tab 補成空白（同 diff 分頁）。唯讀欄沒有語法上色。過長的行截斷，不能橫向捲動（已知限制；要看完整內容可以開啟編輯或在編輯器開檔）。
 - `↑`／`↓`：跳到上一個或下一個還沒處理的修改並捲到畫面中；都處理完了就在所有修改之間跳。
 - `Show Base`：中間欄改顯示共同祖先（不能開啟編輯，欄邊按鈕照常），按鈕變成 `Show Result`。
-- 標題列的數字是還沒處理的數量：`<n> changes · <m> conflicts`；都處理完顯示 `All changes processed`。
-- 工具列、編輯區、下方按鈕都在清單外面，是一般的按鈕；它們的按下也都要擋住事件，只留標題列可以拖動視窗。
+- 標題列的數字是還沒處理的數量：`<n> changes · <m> conflicts`，1 個時用單數（`1 change`、`1 conflict`）；都處理完顯示 `All changes processed`。文字由 `merge3.js` 的 `countsText` 產生。
+- 工具列與下方按鈕都在清單外面，是一般的按鈕；它們的按下也都要擋住事件，只留標題列可以拖動視窗。
 - 開啟時自己取得鍵盤焦點（視窗預設不取），做法同 `ConfirmView`。
 
 ### D6 編輯
 
-- 點中欄任何有修改的區塊（`Show Base` 時不行），清單與下方按鈕之間出現編輯區：標題 `Editing change <k> of <n>`，一個編輯器元件（`EditorState`，語言由副檔名決定，有語法上色），加 `Done` 與 `Cancel`。當初跟 Kay 講的是「結果格就地變成編輯框」；清單的列裡不能放有事件與狀態的元件，所以改成固定在下方的編輯區，其餘規則不變。
-- 編輯器的內容是這一塊目前的結果，**原樣放入、原樣取回**（只把 `\r\n` 換成 `\n` 顯示，取回時在檔案是 CRLF 的情況下換回去）：結尾的換行也在裡面，所以內容以換行結尾時編輯器最後會多一個空行，與一般編輯器開檔相同。
-  - 內容與這一塊開始編輯之前的結果相同就按 `Done`：等同 `Cancel`，區塊狀態不變（只有一個空行的區塊不會因此消失）。比的是區塊狀態算出來的結果，不是編輯器剛打開時的內容：從上次的草稿接著編輯時，編輯器一打開就已經跟原本的結果不同，直接按 `Done` 要算有改。
+- 點中欄任何有修改的區塊（`Show Base` 時不行），那一塊在清單裡的幾列合成一個比較高的項目：左右兩欄照樣顯示兩邊的行，中間那一格是編輯器元件（`EditorState`，語言由副檔名決定，有語法上色）。工具列在編輯期間多出 `Editing change <k> of <n>`、`Cancel`、`Done`。
+  - 原本的設計是固定在清單下方的編輯區（清單的列裡不能放有事件與狀態的元件）。Kay 2026-12-09 試用後要求照 JetBrains 在中間原地編輯；第二個探針確認編輯器元件可以放在清單的列裡（狀態在外面建立、它的事件是內建的），所以改成原地。
+  - 項目的高度是行高乘上「這一塊原本的列數」與「編輯器內容的行數」取大的那個（`merge3.js` 的 `listItems` 與 `editorLineCount`）；內容以換行結尾時最後那個空行也算一行，所以一行的區塊點開是兩行高。內容的行數改變時重算。
+  - 編輯器自己畫的行號從 1 開始，不是檔案裡的行號（已知限制）。
+- 點擊：清單對「點在編輯器裡」也會回報那個項目被點了，這種點擊不做任何事。編輯中的那一塊自己的 `>>`、`<<`、`×`、`↺` 只在項目的第一行有作用（用按下位置的 y、清單的捲動位移與行高判斷），按了先放棄這次編輯再做那個動作，否則收回的編輯會蓋過剛按的選擇。點其他項目或視窗裡其他控制項，先收回編輯再做它自己的動作。
+- 按鍵：⌘Enter 與 Esc 用 `cx.bind_keys` 綁在「清單外層的 context > Input」，由外層的 `on_action` 接到（⌘Enter 等同 `Done`，Esc 等同 `Cancel`），Esc 不會再傳到視窗最外層，所以編輯中按 Esc 只取消編輯。一般打字的按鍵會傳到最外層，最外層只處理它認得的鍵。Enter 是換行，所以不用它結束。
+- 編輯器的內容是這一塊目前的結果，**原樣放入、原樣取回**：只把 `\r\n` 換成 `\n` 顯示，取回時若這個檔案在 repo 裡的換行是 `\r\n` 就換回去（工作目錄才是 CRLF 的 `crlf` 形式不在這裡處理，那是寫入時 `toWorktree` 的事，D8）。結尾的換行也在裡面，所以內容以換行結尾時編輯器最後會多一個空行。
+  - 編輯器裡的內容與這一塊開始編輯之前的結果（同樣換成 `\n` 之後）相同就按 `Done`：等同 `Cancel`，區塊狀態不變。先比再轉換：區塊裡混著 `\r\n` 與 `\n` 時，轉換會改掉換行，不先比的話沒打字也會被當成有改。比的是區塊狀態算出來的結果，不是編輯器剛打開時的內容：從上次的草稿接著編輯時，直接按 `Done` 要算有改。
   - 清空：這一塊什麼都不留（`edited = ""`）。
   - 打了字但結尾沒有換行：照樣存；不在檔尾時由 D4 的串接規則補上換行。
-- 結束編輯：`Done`、⌘Enter，或點視窗裡的其他控制項（它們在執行自己的動作之前先收回編輯）。例外是正在編輯的那一塊自己的 `>>`、`<<`、`×`、`↺`：先放棄這次編輯再做那個動作，否則收回的編輯會蓋過剛按的選擇。Esc 或 `Cancel` 放棄這次編輯，區塊回到編輯前的狀態。Enter 是換行，所以不用它結束。
 - 同時只編輯一個區塊。編輯後的區塊算處理過；`↺` 可以丟掉編輯。
-- 還沒收回的內容也要記住：編輯器內容每次改變就立刻把草稿寫進 `shared`（D9，單獨一個小的鍵，不延後；畫面被關掉時計時器會被取消，延後寫會漏掉最後幾個字）；重開時那個區塊直接回到編輯中，內容是上次打到的地方。
+- 還沒收回的內容也要記住：編輯器內容每次改變就立刻把草稿寫進 `shared`（D9，不延後；畫面被關掉時計時器會被取消，延後寫會漏掉最後幾個字）；重開時那個區塊直接回到編輯中，內容是上次打到的地方。
 
 ### D7 下方按鈕與 Esc
 
-- `Accept Left`／`Accept Right`：整個檔案用那一邊，結果等同提示列的 `Accept Yours`／`Accept Theirs`（`restore` 模式是 `Keep My Changes`／`Keep Committed`）。做法是把那一邊的完整內容當成結果，走與 `Apply` 完全相同的 `applyMerged`（D8），不用 `git checkout --ours|--theirs`：checkout 沒有「內容沒被改過才寫入」，檢查之後、checkout 寫檔之前在編輯器存的內容會被蓋掉。寫入後一律把執行權限設成所選那一邊的模式（`100755` 就 `chmod +x`，`100644` 就 `chmod -x`；不看兩邊是否相同，因為工作目錄的檔案可能被另外改過權限），再標成已解決，這樣內容與模式都跟 `git checkout --ours|--theirs` 一致。`Apply`（合併出來的結果）不動權限。`core.filemode=false` 的 repo 裡 git 本來就不看這個權限，不另外處理。動過（D4）時先確認。完成後清掉進度、關視窗。
-- `Cancel` 與 Esc（沒有在編輯時）：沒動過就直接關；動過就先確認（標題 `Discard this merge?`，說明是檔名，按鈕 `Discard`／`Cancel`），確認後清掉進度、關視窗，檔案不動。
+- `Accept Left`／`Accept Right`：整個檔案用那一邊，結果等同提示列的 `Accept Yours`／`Accept Theirs`（`restore` 模式是 `Keep My Changes`／`Keep Committed`）。做法是把那一邊的完整內容當成結果，走與 `Apply` 完全相同的 `applyMerged`（D8），不用 `git checkout --ours|--theirs`：checkout 沒有「內容沒被改過才寫入」，檢查之後、checkout 寫檔之前在編輯器存的內容會被蓋掉。寫入後一律把執行權限設成所選那一邊的模式（`100755` 就 `chmod +x`，`100644` 就 `chmod -x`；不看兩邊是否相同，因為工作目錄的檔案可能被另外改過權限），再標成已解決，這樣內容與模式都跟 `git checkout --ours|--theirs` 一致。`Apply`（合併出來的結果）不動權限。`core.filemode=false` 的 repo 裡 git 本來就不看這個權限，不另外處理。動過（D4）時先確認：標題 `Replace your choices with the left side?`（右邊是 `… the right side?`），說明 `<路徑>: the whole file becomes the left side and is marked resolved.`，按鈕 `Accept Left`／`Accept Right`。完成後清掉進度、關視窗。
+- `Cancel` 與 Esc（沒有在編輯時）：沒動過就直接關；動過就先確認（標題 `Discard this merge?`，說明是 repo 內的相對路徑，同名檔案才分得出來；按鈕 `Discard`／`Cancel`），確認後清掉進度、關視窗，檔案不動。
 - 載入中、「已經不在衝突」、讀取失敗、「不能在這裡合併」這幾個畫面只有 `Close`，Esc 直接關視窗。
 - 確認用既有的 `ConfirmView`（`openOverlay` 的 dialog 加 `aidea.confirm` 的 token），對話框會蓋在視窗上面。`ConfirmView` 的說明目前是單行截斷，這裡的說明比較長，所以加一個 `wrap` 選項（預設關，刪除確認不變）：開啟時說明可以換行，呼叫端把高度開到 200。標題放問句，說明放細節。
 
 ### D8 寫入（`gitflow.js`）
 
-三個入口都走 `applyMerged(run, { path, identity, mode, chmod }, write)`，差別只在結果是合併出來的還是某一邊的完整內容。交給 `write` 的內容是工作目錄的形式：D2 判定是 `crlf` 時先把結果裡每個換行（`\r?\n`，已經是 `\r\n` 的不重複加）換成 `\r\n`（`merge3.js` 的純函式）。1 MiB 的檢查在轉換之後做，算的是實際要寫進磁碟的內容。
+三個入口都走 `applyMerged(run, { path, identity, mode }, write, chmod = null)`（回傳 `{ outcome, written, failed }`；`write` 丟例外或 `chmod` 失敗時沒有 git 指令可報，`failed.command` 是 `null`，視窗這時只顯示錯誤文字），差別只在結果是合併出來的還是某一邊的完整內容。交給 `write` 的內容是工作目錄的形式：D2 判定是 `crlf` 時先把結果裡每個換行（`\r?\n`，已經是 `\r\n` 的不重複加）換成 `\r\n`（`merge3.js` 的純函式）。1 MiB 的檢查在轉換之後做，算的是實際要寫進磁碟的內容。
 
 1. 重讀 `git ls-files -u -z -- :(literal)<路徑>`，只取路徑完全相同的那筆；身分（三個雜湊加三個模式，D2）與開啟時不同、或已經不在衝突，回傳 `changed`，什麼都不寫。只改了某個 stage 的模式也算不同。
 2. `write()`（視窗傳入，內容是 `writeTextFile(<絕對路徑>, 結果, 基準)`）。磁碟上的內容與基準不同時 `writeTextFile` 不寫，回傳 `stale`，索引不動。「比對」與「寫入」是 `writeTextFile` 一次做完的，中間沒有空檔。
@@ -199,11 +202,11 @@ src/app.js · 5 changes · 2 conflicts     Apply Non-Conflicting: [Left] [All] [
 - `Apply` 在還有沒處理的修改時先確認：標題 `Apply with unprocessed changes?`，說明 `<n> changes are not processed (<m> conflicts). The file is written as the Result column shows it now.`，按鈕 `Apply`／`Cancel`。說明講的是「照目前中間欄的內容寫」而不是「維持共同祖先」：衝突只處理了一邊時算還沒處理，但中間欄已經是那一邊的內容。
 - 轉成工作目錄形式之後的 UTF-8 位元組數超過 1 MiB 時不寫，訊息 `The result is larger than 1 MiB.`（寫了之後編輯器與這個視窗都讀不回來）。位元組數由 `merge3.js` 自己算，不用字元數。
 - `done`：清掉進度（D9），關視窗。面板靠既有的 3 秒輪詢更新衝突清單。
-- `changed`：訊息 `This file's conflict changed since the window opened. Close and open Merge… again.`，`Apply` 與 `Accept` 停用。
+- `changed`：訊息 `This file's conflict changed since the window opened. Close and open Merge… again.`，工具列與下方的動作都收掉，只留 `Close`。
 - `superseded`：訊息 `This file was resolved elsewhere while the result was being written. Check it in agita.`，清掉進度，只留 `Close`。
 - `stale`：重讀磁碟內容後確認（標題 `Overwrite <檔名>?`，說明 `It was changed outside this window since the merge started.`）；同意就以新讀到的內容當基準再做一次，重讀失敗（變得太大或不是 UTF-8）時不提供覆蓋，只說明原因。
 - `failed`：顯示指令與輸出，視窗留著，可以再按一次；只有 `written` 是真的時候才把基準改成剛寫入的內容，否則基準不變。
-- 執行期間視窗的按鈕都停用。
+- 執行期間視窗的按鈕都停用；`Apply` 與 `Accept` 在還沒開始執行之前就先記下「正在執行」，連點兩下不會啟動兩次。
 
 ### D8a 路徑一律照字面
 
@@ -216,7 +219,7 @@ git 的 pathspec 預設是 glob，檔名含 `[`、`*`、`?` 時會連到別的�
 - `shared` 的 `aidea.merge`：`{ [root + "\n" + path]: { mode, identity, states, at } }`。`identity` 是 D2 的身分（三個雜湊加三個模式），照畫面的左右排，不是照 stage 編號。區塊狀態每次改變就寫。
 - `shared` 的 `aidea.merge.draft`：`{ [root + "\n" + path]: { identity, block, base, text, at } }`，每個檔案最多一份正在編輯的草稿（`base` 是開始編輯前那一塊的結果，D6 的比較用它）。編輯器內容每次改變就寫自己那一筆，收回或放棄編輯時只刪自己那一筆。與 `aidea.merge` 分開存，是因為每打一個字就要寫一次，不該每次都重寫全部區塊的狀態；照檔案分開，是因為視窗被另一個檔案的 `Merge…` 換掉之後，兩個檔案的草稿都要留著。
 - 開啟時，同一個檔案有記錄，而且 `mode`、身分、區塊數都相同就接著用，否則丟掉那筆；草稿另外比對身分，符合就讓那個區塊回到編輯中。
-- `Apply` 成功、`Accept Left`／`Accept Right` 成功、確認過的 `Cancel` 會刪掉那個檔案的記錄與草稿，並在視窗上記下「已結束」，之後不再寫入（避免關閉途中又把進度寫回去）。視窗被 Herdr 關掉（切換 layout、重啟、被另一個檔案的 `Merge…` 換掉）時記錄與草稿都留著。
+- `Apply` 成功、`Accept Left`／`Accept Right` 成功、`superseded`、確認過的 `Cancel` 會刪掉那個檔案的記錄與草稿，並在視窗上記下「已結束」，之後不再寫入（避免關閉途中又把進度寫回去）。視窗被 Herdr 關掉（切換 layout、重啟、被另一個檔案的 `Merge…` 換掉）時記錄與草稿都留著。
 - 兩個鍵寫入時都順便清掉 30 天以前的記錄，各最多留 20 筆（丟最舊的）。
 
 ### D10 與面板同時操作
@@ -260,7 +263,7 @@ git 的 pathspec 預設是 glob，檔名含 `[`、`*`、`?` 時會連到別的�
     - git 的結束碼是 0 的話這裡沒有 `conflict`，而且「全部套用」等於 git 的輸出；大於 0 的話這裡至少有一個。
   - 這三項驗的是整個檔案的結果（Goals 的保證範圍），不驗區塊邊界；邊界由上面 `mergeBlocks` 的案例固定。
   - 同樣的案例在設了 `diff.interHunkContext=20` 與 `.gitattributes` 含 `* binary` 的 repo 再跑一遍。
-  - 先用 `git merge-file --diff-algorithm=histogram` 對一組已知輸入試一次：結束碼 129（不認得參數）才跳過這一組；255 或其他錯誤算測試失敗。測試結束時印出 git 版本與實際比對的組數，組數是 0 而沒有被標成跳過時算失敗。Kay 的機器是 2.50.1，會實際執行。
+  - 先用 `git merge-file --diff-algorithm=histogram` 對一組已知輸入試一次：結束碼 129（不認得參數）才跳過這一組；255 或其他錯誤算測試失敗。測試結束時印出 git 版本與實際比對的組數；案例數不到 400 算失敗，另外斷言這批案例裡確實出現過衝突區塊、兩邊相同的修改與重複的行。Kay 的機器是 2.50.1，會實際執行。
 - `tests/git.test.mjs`：`parseUnmerged` 的 `oids`、`modes`；衝突的身分（只差模式也算不同）；`Merge…` 停用的判斷與原因；`acceptSteps` 的 `:(literal)`；`scriptSnapshot` 多出的檔案按鈕。
 - `tests/gitflow.test.mjs`（真實暫存 repo）：
   - `readMergeInput`：正常、已經不在衝突、某個 stage 是 symlink、二進位、真正不是 UTF-8 的位元組、超過 20000 行、blob 超過 1 MiB（不讀內容）、三個 blob 都沒超過而工作目錄的檔案超過 1 MiB、`core.autocrlf=true`（形式是 `crlf`）、`core.autocrlf=input`（`same`）、`eol=crlf`、`eol=lf`、指定了 `filter`（不能合併；檔名含 `[` 與非 ASCII 字元各一次，確認沒有因為路徑的寫法而漏掉）、指定了 `working-tree-encoding`（不能合併）、內容本身含 `\r` 的檔案。
@@ -294,6 +297,19 @@ git 的 pathspec 預設是 glob，檔名含 `[`、`*`、`?` 時會連到別的�
 
 - 已確認（2026-12-09 探針，Kay 實機點擊）：外層元件的 `on_mouse_down` 先於清單的 `on_item_click`，`local_position` 與 `bounds` 都有值；除以 `settings().zoom` 之後，縮放 100% 與 140% 下七個區域（左右的套用與忽略、中間文字、`↺`、右邊文字）的判斷都與實際點的位置一致（縮放 140% 時原始寬度 1256、換算後 897，與 100% 時的 896 相符）。欄邊按鈕照 D5 的位置換算做，不需要替代做法。
 - 已確認（2026-12-09 探針）：`writeTextFile` 取代 `0755` 的檔案之後權限仍是 `755`。`Apply` 不需要另外補權限；整檔選邊照 D7 設成所選那一邊的模式。
+- 已確認（2026-12-09 第二個探針，Kay 實機打字）：狀態在外面建立的編輯器元件可以放在 `v_virtual_list` 的一列裡，列高可以逐項指定；點進去就有焦點、可以打字；清單的 `on_item_click` 對點在編輯器裡也會觸發；綁在「外層 context > Input」的 ⌘Enter 與 Esc 會由外層的 `on_action` 接到，Esc 不會傳到最外層的 `on_key_down`，一般打字的按鍵會；捲出畫面再捲回來內容與輸入都還在。
+- 實機確認 2026-12-09（丟棄式 repo，Kay 用滑鼠，主控者對照 repo 與 Herdr 的 shared 狀態）：開視窗、二進位檔與一邊刪除的檔案、選邊與斜箭頭、原地編輯、`Apply` 後 `Continue`、兩個檔案各自的草稿、面板選邊後視窗拒絕寫入、`Accept Left`、編輯器存檔後的覆蓋確認、放回修改的衝突、`pixel-hq` 的複製品。逐條的結果與還沒試過的項目寫在 `docs/spec.md` 各條的附註。
+- 放回修改的情境裡，只有 `Committed` 那一邊改過的地方一開始同樣是未套用；沒套用就 `Apply`，那些行會寫成共同祖先的內容，看起來像把合併進來的修改改回去。`Apply` 的確認會說還有幾個沒處理。目前照 JetBrains 預設不自動套用；用過覺得容易踩到，再考慮在這個模式下自動套用右邊的不衝突修改。
+- 實作階段的審查：七個 Task 各自審查通過；最終審查（opus）0 Critical、1 Important（沒改就 `Done` 會改掉混合換行區塊的換行，已修）、4 Minor，修正一輪後複審通過；試用後加的原地編輯與斜箭頭另外審查通過。決定不改、留著的項目：
+  - `cat-file -s` 的輸出不是數字時大小檢查會放行（git 成功時一定印數字）；`chmod` 的回傳值沒有防 `undefined`（依介面不會發生）。
+  - `finishRestore` 第二個 `reset` 的路徑照字面沒有專屬的測試（與第一個用同一個函式）。
+  - `conflictRows` 的接線、`mergeview.js` 整個畫面沒有自動測試（載入不了 node），靠 git-script 與實機。
+  - 覆蓋確認打開之前有一小段可以再按 `Apply`；現在 `Apply` 會先記下正在執行，剩下的只是重複的對話框。
+  - `untab` 與顯示失敗訊息的函式在視窗裡各有一份（面板那份不處理 `command: null`）。
+  - `main.js` 沒有把 Herdr 的 `close(cx)` 轉給各個畫面，視窗被 Herdr 關掉時不釋放捲動位置與編輯器狀態；要補的話得先把 `MergeView.close()` 改名，它現在的意思是「關掉 overlay」。
+  - 草稿每打一個字就把整塊的文字寫進 `shared`；區塊很大時留意打字的速度。
+  - 編輯中項目的第一行判斷、項目的 key 都寫在畫面裡，沒有搬進 `merge3.js`，所以沒有單元測試（實機確認過第一行的按鈕有作用）。
+  - 編輯中畫面上有兩顆 `Cancel`：工具列的取消編輯，右下角的放棄合併。
 - 視窗的 `width`／`height` 用比例時，Herdr 視窗縮放後會不會跟著變，實機看了再記。
 - JetBrains 的衝突分類規則（`MergeConflictModel`）沒讀到；目前以 git 為準。
 - 既有唯讀指令的路徑（`fileDiffArgs`、`fileAtArgs` 等）還是 glob pathspec；不會改動 repo，這次不處理，另開修正。會改索引的幾處已列入 D8a。
