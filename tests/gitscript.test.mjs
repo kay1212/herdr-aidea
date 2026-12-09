@@ -213,6 +213,7 @@ test("scriptSnapshot：進行中提示的種類、對象、衝突檔案、按鈕
     target: "abc1234",
     conflicts: [{ path: "a.txt", stages: [1, 2, 3] }, { path: "b.txt", stages: [1, 2] }],
     buttons: ["Continue", "Skip", "Abort"],
+    files: [],
     backup: { phase: "saved", ref: "refs/aidea/apply/saved/cherry-pick-t" },
   });
   assert.notEqual(snap.progress.conflicts[0].stages, progress.conflicts[0].stages);

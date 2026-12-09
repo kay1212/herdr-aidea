@@ -8,6 +8,7 @@ import {
   fileAtArgs, fileRows, absentAt, revisionTitle, FILE_MAX_LINES,
   applyArgs, mergeArgs, sequenceArgs, acceptSteps, blockedFiles, parseUnmerged, progressState, progressArgs, resolvable, hasConflictMarkers,
   backupInfo, backupRef, commitMenuState, mergeMenuState, parseScript, scriptSnapshot,
+  literal, unmergedPathArgs, conflictIdentity, mergeAvailability, blobSizeArgs, blobArgs, filteredBlobArgs, blobDiffArgs, attrArgs, parseAttrs, resolveArgs,
 } from "../mods/aidea/git.js";
 
 const H1 = "1".repeat(40);
@@ -474,6 +475,8 @@ test("fileRows：超過行數上限時截斷，最後一列說明還有幾行", 
   assert.deepEqual(rows[FILE_MAX_LINES], { kind: "", text: "… 5 more lines not shown" });
 });
 
+const A40 = "a".repeat(40);
+const M = "100644";
 const U = (stage, path, mode = "100644") => `${mode} ${"a".repeat(40)} ${stage}\t${path}\0`;
 const ok = (stdout = "") => ({ code: 0, stdout });
 const none = { code: 1, stdout: "" };
@@ -524,11 +527,11 @@ test("blockedFiles：tab 縮排、兩個空白縮排、沒有列檔案", () => {
 });
 
 test("parseUnmerged：一般衝突、我刪對方改、我改對方刪、新增衝突、空輸出", () => {
-  assert.deepEqual(parseUnmerged(U(1, "a.txt") + U(2, "a.txt") + U(3, "a.txt")), [{ path: "a.txt", stages: [1, 2, 3] }]);
-  assert.deepEqual(parseUnmerged(U(1, "b.txt") + U(3, "b.txt")), [{ path: "b.txt", stages: [1, 3] }]);
-  assert.deepEqual(parseUnmerged(U(1, "c.txt") + U(2, "c.txt")), [{ path: "c.txt", stages: [1, 2] }]);
-  assert.deepEqual(parseUnmerged(U(2, "d e.txt") + U(3, "d e.txt")), [{ path: "d e.txt", stages: [2, 3] }]);
-  assert.deepEqual(parseUnmerged(U(3, "x") + U(1, "x") + U(2, "y")), [{ path: "x", stages: [1, 3] }, { path: "y", stages: [2] }]);
+  assert.deepEqual(parseUnmerged(U(1, "a.txt") + U(2, "a.txt") + U(3, "a.txt")), [{ path: "a.txt", stages: [1, 2, 3], oids: { 1: A40, 2: A40, 3: A40 }, modes: { 1: M, 2: M, 3: M } }]);
+  assert.deepEqual(parseUnmerged(U(1, "b.txt") + U(3, "b.txt")), [{ path: "b.txt", stages: [1, 3], oids: { 1: A40, 3: A40 }, modes: { 1: M, 3: M } }]);
+  assert.deepEqual(parseUnmerged(U(1, "c.txt") + U(2, "c.txt")), [{ path: "c.txt", stages: [1, 2], oids: { 1: A40, 2: A40 }, modes: { 1: M, 2: M } }]);
+  assert.deepEqual(parseUnmerged(U(2, "d e.txt") + U(3, "d e.txt")), [{ path: "d e.txt", stages: [2, 3], oids: { 2: A40, 3: A40 }, modes: { 2: M, 3: M } }]);
+  assert.deepEqual(parseUnmerged(U(3, "x") + U(1, "x") + U(2, "y")), [{ path: "x", stages: [1, 3], oids: { 1: A40, 3: A40 }, modes: { 1: M, 3: M } }, { path: "y", stages: [2], oids: { 2: A40 }, modes: { 2: M } }]);
   assert.deepEqual(parseUnmerged(""), []);
 });
 
@@ -544,7 +547,7 @@ test("progressArgs：rebase 兩項分開查", () => {
 test("progressState：沒有進行中、merge、cherry-pick、revert、rebase", () => {
   assert.deepEqual(progressState(idle), { kind: null, target: null, conflicts: [] });
   const merge = progressState({ ...idle, mergeHead: ok(`${H1}\n`), mergeMsg: ok("Merge branch 'feat'\n\n# Conflicts:\n"), unmerged: ok(U(2, "a") + U(3, "a")) });
-  assert.deepEqual(merge, { kind: "merge", target: "feat", conflicts: [{ path: "a", stages: [2, 3] }] });
+  assert.deepEqual(merge, { kind: "merge", target: "feat", conflicts: [{ path: "a", stages: [2, 3], oids: { 2: A40, 3: A40 }, modes: { 2: M, 3: M } }] });
   assert.equal(progressState({ ...idle, mergeHead: ok(`${H1}\n`), mergeMsg: ok("Merge remote-tracking branch 'origin/feat' into dev\n") }).target, "origin/feat");
   assert.equal(progressState({ ...idle, mergeHead: ok(`${H1}\n`) }).target, "1111111");
   assert.equal(progressState({ ...idle, mergeHead: ok(`${H1}\n`), mergeMsg: ok("Merge made by hand\n") }).target, "1111111");
@@ -575,15 +578,15 @@ test("acceptSteps：op 與 restore，兩邊，該方有或沒有版本", () => {
   const both = { path: "a b.txt", stages: [1, 2, 3] };
   const noOurs = { path: "a b.txt", stages: [1, 3] };
   const noTheirs = { path: "a b.txt", stages: [1, 2] };
-  assert.deepEqual(acceptSteps("ours", both, "op"), [["checkout", "--ours", "--", "a b.txt"], ["add", "--", "a b.txt"]]);
-  assert.deepEqual(acceptSteps("theirs", both, "op"), [["checkout", "--theirs", "--", "a b.txt"], ["add", "--", "a b.txt"]]);
-  assert.deepEqual(acceptSteps("ours", noOurs, "op"), [["rm", "--", "a b.txt"]]);
-  assert.deepEqual(acceptSteps("theirs", noTheirs, "op"), [["rm", "--", "a b.txt"]]);
-  assert.deepEqual(acceptSteps("theirs", noOurs, "op"), [["checkout", "--theirs", "--", "a b.txt"], ["add", "--", "a b.txt"]]);
-  assert.deepEqual(acceptSteps("ours", both, "restore"), [["checkout", "--ours", "--", "a b.txt"], ["reset", "-q", "--", "a b.txt"]]);
-  assert.deepEqual(acceptSteps("theirs", both, "restore"), [["checkout", "--theirs", "--", "a b.txt"], ["reset", "-q", "--", "a b.txt"]]);
-  assert.deepEqual(acceptSteps("ours", noOurs, "restore"), [["rm", "-f", "--", "a b.txt"], ["reset", "-q", "--", "a b.txt"]]);
-  assert.deepEqual(acceptSteps("theirs", noTheirs, "restore"), [["rm", "-f", "--", "a b.txt"], ["reset", "-q", "--", "a b.txt"]]);
+  assert.deepEqual(acceptSteps("ours", both, "op"), [["checkout", "--ours", "--", ":(literal)a b.txt"], ["add", "--", ":(literal)a b.txt"]]);
+  assert.deepEqual(acceptSteps("theirs", both, "op"), [["checkout", "--theirs", "--", ":(literal)a b.txt"], ["add", "--", ":(literal)a b.txt"]]);
+  assert.deepEqual(acceptSteps("ours", noOurs, "op"), [["rm", "--", ":(literal)a b.txt"]]);
+  assert.deepEqual(acceptSteps("theirs", noTheirs, "op"), [["rm", "--", ":(literal)a b.txt"]]);
+  assert.deepEqual(acceptSteps("theirs", noOurs, "op"), [["checkout", "--theirs", "--", ":(literal)a b.txt"], ["add", "--", ":(literal)a b.txt"]]);
+  assert.deepEqual(acceptSteps("ours", both, "restore"), [["checkout", "--ours", "--", ":(literal)a b.txt"], ["reset", "-q", "--", ":(literal)a b.txt"]]);
+  assert.deepEqual(acceptSteps("theirs", both, "restore"), [["checkout", "--theirs", "--", ":(literal)a b.txt"], ["reset", "-q", "--", ":(literal)a b.txt"]]);
+  assert.deepEqual(acceptSteps("ours", noOurs, "restore"), [["rm", "-f", "--", ":(literal)a b.txt"], ["reset", "-q", "--", ":(literal)a b.txt"]]);
+  assert.deepEqual(acceptSteps("theirs", noTheirs, "restore"), [["rm", "-f", "--", ":(literal)a b.txt"], ["reset", "-q", "--", ":(literal)a b.txt"]]);
 });
 
 test("backupRef 與 backupInfo 互為反函式；別的 ref 回傳 null", () => {
@@ -642,7 +645,57 @@ test("scriptSnapshot：progress 帶操作、衝突、按鈕與備份", () => {
   assert.equal(scriptSnapshot(base).progress, null);
   const progress = { kind: "merge", target: "feat", conflicts: [{ path: "a", stages: [2, 3] }], backup: { phase: "saved", ref: "refs/aidea/apply/saved/merge-1", extra: 1 } };
   assert.deepEqual(scriptSnapshot({ ...base, progress, progressButtons: ["Continue", "Abort"] }).progress, {
-    kind: "merge", target: "feat", conflicts: [{ path: "a", stages: [2, 3] }], buttons: ["Continue", "Abort"], backup: { phase: "saved", ref: "refs/aidea/apply/saved/merge-1" },
+    kind: "merge", target: "feat", conflicts: [{ path: "a", stages: [2, 3] }], buttons: ["Continue", "Abort"], files: [], backup: { phase: "saved", ref: "refs/aidea/apply/saved/merge-1" },
   });
   assert.equal(scriptSnapshot({ ...base, progress: { ...progress, backup: null } }).progress.backup, null);
+  assert.deepEqual(scriptSnapshot({ ...base, progress }).progress.files, []);
+  const files = [{ path: "a", buttons: [{ label: "Merge…", disabled: false }] }];
+  assert.deepEqual(scriptSnapshot({ ...base, progress, progressFiles: files }).progress.files, files);
+});
+
+const entry = { path: "f.txt", stages: [1, 2, 3], oids: { 1: "aaa", 2: "bbb", 3: "ccc" }, modes: { 1: "100644", 2: "100755", 3: "100644" } };
+const twoStages = { path: "f.txt", stages: [2, 3], oids: { 2: "bbb", 3: "ccc" }, modes: { 2: "100644", 3: "100644" } };
+const symlinkOnOneSide = { ...entry, modes: { 1: "100644", 2: "120000", 3: "100644" } };
+
+test("parseUnmerged carries each stage's blob and mode", () => {
+  const out = "100644 aaa 1\tf.txt\x00100755 bbb 2\tf.txt\x00100644 ccc 3\tf.txt\x00";
+  assert.deepEqual(parseUnmerged(out), [{ path: "f.txt", stages: [1, 2, 3], oids: { 1: "aaa", 2: "bbb", 3: "ccc" }, modes: { 1: "100644", 2: "100755", 3: "100644" } }]);
+});
+
+test("conflictIdentity is in screen order", () => {
+  assert.deepEqual(conflictIdentity(entry, "accept"), { oids: ["aaa", "bbb", "ccc"], modes: ["100644", "100755", "100644"] });
+  assert.deepEqual(conflictIdentity(entry, "restore"), { oids: ["aaa", "ccc", "bbb"], modes: ["100644", "100644", "100755"] });
+  assert.equal(conflictIdentity({ ...entry, stages: [2, 3] }, "accept"), null);
+});
+
+test("mergeAvailability", () => {
+  assert.deepEqual(mergeAvailability(entry), { ok: true, reason: null });
+  assert.deepEqual(mergeAvailability(twoStages), { ok: false, reason: "Merge needs both sides and a common ancestor" });
+  assert.deepEqual(mergeAvailability(symlinkOnOneSide), { ok: false, reason: "Only regular files can be merged here" });
+});
+
+test("pathspec commands take the path literally, attribute commands take it as is", () => {
+  assert.equal(literal("a[1].txt"), ":(literal)a[1].txt");
+  assert.deepEqual(unmergedPathArgs("a[1].txt"), ["ls-files", "-u", "-z", "--", ":(literal)a[1].txt"]);
+  assert.deepEqual(attrArgs("a[1].txt"), ["check-attr", "-z", "filter", "working-tree-encoding", "ident", "--", "a[1].txt"]);
+  assert.deepEqual(filteredBlobArgs("a[1].txt", "abc"), ["cat-file", "--filters", "--path=a[1].txt", "abc"]);
+  assert.deepEqual(acceptSteps("ours", entry, "accept"), [["checkout", "--ours", "--", ":(literal)f.txt"], ["add", "--", ":(literal)f.txt"]]);
+  assert.deepEqual(resolveArgs("f.txt", "accept"), ["add", "--", ":(literal)f.txt"]);
+  assert.deepEqual(resolveArgs("f.txt", "restore"), ["reset", "-q", "--", ":(literal)f.txt"]);
+});
+
+test("blob readers", () => {
+  assert.deepEqual(blobSizeArgs("abc"), ["cat-file", "-s", "abc"]);
+  assert.deepEqual(blobArgs("abc"), ["cat-file", "blob", "abc"]);
+  assert.deepEqual(blobDiffArgs("b1", "s1"), [
+    "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--text", "--no-indent-heuristic",
+    "--inter-hunk-context=0", "-U0", "--diff-algorithm=histogram", "b1", "s1",
+  ]);
+});
+
+test("parseAttrs", () => {
+  const z = (...parts) => parts.join("\x00") + "\x00";
+  assert.deepEqual(parseAttrs(z("中: 文.txt", "filter", "unspecified", "中: 文.txt", "working-tree-encoding", "unspecified", "中: 文.txt", "ident", "unset"), "中: 文.txt"), { converted: false });
+  assert.deepEqual(parseAttrs(z("f", "filter", "lfs", "f", "working-tree-encoding", "unspecified", "f", "ident", "unspecified"), "f"), { converted: true });
+  assert.equal(parseAttrs("", "f"), null);
 });

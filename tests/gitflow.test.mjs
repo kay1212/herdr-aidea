@@ -824,7 +824,7 @@ test("applyChange cherry-pick with conflicts lists them and leaves the operation
   commitFiles(dir, { "a.txt": numbered({ 1: "1-main" }) }, "main");
   const res = await applyChange(run, pick(hash));
   assert.equal(res.outcome, "conflicts");
-  assert.deepEqual(res.conflicts, [{ path: "a.txt", stages: [1, 2, 3] }]);
+  assert.deepEqual(res.conflicts.map(({ path, stages }) => ({ path, stages })), [{ path: "a.txt", stages: [1, 2, 3] }]);
   assert.equal(has(dir, "CHERRY_PICK_HEAD"), true);
 });
 
@@ -834,7 +834,7 @@ test("applyChange revert with conflicts lists them and leaves the operation in p
   commitFiles(dir, { "a.txt": numbered({ 1: "1-y" }) }, "y");
   const res = await applyChange(run, revert(hash));
   assert.equal(res.outcome, "conflicts");
-  assert.deepEqual(res.conflicts, [{ path: "a.txt", stages: [1, 2, 3] }]);
+  assert.deepEqual(res.conflicts.map(({ path, stages }) => ({ path, stages })), [{ path: "a.txt", stages: [1, 2, 3] }]);
   assert.equal(has(dir, "REVERT_HEAD"), true);
 });
 
@@ -844,7 +844,7 @@ test("applyChange merge with conflicts lists them and leaves the operation in pr
   commitFiles(dir, { "a.txt": numbered({ 1: "1-main" }) }, "main");
   const res = await applyChange(run, merge("feat"));
   assert.equal(res.outcome, "conflicts");
-  assert.deepEqual(res.conflicts, [{ path: "a.txt", stages: [1, 2, 3] }]);
+  assert.deepEqual(res.conflicts.map(({ path, stages }) => ({ path, stages })), [{ path: "a.txt", stages: [1, 2, 3] }]);
   assert.equal(has(dir, "MERGE_HEAD"), true);
 });
 
@@ -1085,7 +1085,7 @@ test("Stash Changes and Retry that stops on conflicts keeps the changes in saved
   const { dir, run, hash } = waitingRepo(t);
   const res = await applyWithChangesSaved(run, { ...pick(hash), token: OP_TOKEN });
   assert.equal(res.outcome, "waiting");
-  assert.deepEqual(res.conflicts, [{ path: "a.txt", stages: [1, 2, 3] }]);
+  assert.deepEqual(res.conflicts.map(({ path, stages }) => ({ path, stages })), [{ path: "a.txt", stages: [1, 2, 3] }]);
   assert.equal(res.backup.phase, "saved");
   assert.equal(res.backup.ref, backupRef("saved", "cherry-pick", OP_TOKEN));
   assert.equal(git(dir, "rev-parse", res.backup.ref).trim(), res.backup.hash);
@@ -1131,7 +1131,7 @@ test("putting changes back conflicts: Keep My Changes keeps the original change 
   const { dir, run, hash } = restoreConflictRepo(t, { "a.txt": numbered({ 1: "1-pick" }) }, { "a.txt": numbered({ 1: "1-local" }) });
   const res = await applyWithChangesSaved(run, { ...pick(hash), token: OP_TOKEN });
   assert.equal(res.outcome, "restore-conflicts");
-  assert.deepEqual(res.conflicts, [{ path: "a.txt", stages: [1, 2, 3] }]);
+  assert.deepEqual(res.conflicts.map(({ path, stages }) => ({ path, stages })), [{ path: "a.txt", stages: [1, 2, 3] }]);
   assert.equal(res.backup.phase, "restoring");
   assert.equal(git(dir, "rev-parse", backupRef("restoring", "cherry-pick", OP_TOKEN)).trim(), res.backup.hash);
   assert.equal(subject(dir), "pick");
@@ -1178,7 +1178,7 @@ test("putting changes back over a deleted file: Keep My Changes leaves it untrac
   const { dir, run, hash } = restoreConflictRepo(t, { "a.txt": null }, { "a.txt": numbered({ 1: "1-local" }) });
   const res = await applyWithChangesSaved(run, { ...pick(hash), token: OP_TOKEN });
   assert.equal(res.outcome, "restore-conflicts");
-  assert.deepEqual(res.conflicts, [{ path: "a.txt", stages: [1, 3] }]);
+  assert.deepEqual(res.conflicts.map(({ path, stages }) => ({ path, stages })), [{ path: "a.txt", stages: [1, 3] }]);
   await keepSide(run, res.conflicts[0], "theirs", "restore");
   assert.equal(status(dir), "?? a.txt\n");
   assert.equal(read(dir, "a.txt"), numbered({ 1: "1-local" }));
