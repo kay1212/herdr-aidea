@@ -11,8 +11,8 @@
 
 ## 3. 讀取與寫入（`mods/aidea/gitflow.js`、`tests/gitflow.test.mjs`）
 
-- [ ] 3.1 先寫測試（真實暫存 repo）：`readMergeInput` 的各種結果（含 symlink、真正不是 UTF-8、blob 超限、只有工作目錄的檔案超限、`core.autocrlf=true`、`eol=crlf`、`filter`、`working-tree-encoding`）；`applyMerged` 的 `accept`（之後 `continueOp` 完成）、`restore`（之後 `finishRestore` 收尾）、雜湊或模式變了不寫、檢查之後磁碟被改回 `stale` 而且後改的內容還在、寫入之後衝突被別處結束回 `superseded` 而且不再 `chmod` 或改索引、`git add` 與 `git reset` 失敗後可重做；整檔選邊走 `applyMerged`，照 design D11 的矩陣與 `keepSide` 比對工作目錄的位元組、權限、索引與狀態；`chmod` 失敗可重做；`crlf` 形式下 `Apply` 寫出 CRLF、索引是 LF；`a1.txt` 與 `a[1].txt` 同時衝突時讀取、`applyMerged`、既有的 `keepSide`、`finishRestore`、`continueOp` 都只動指定的那一個（design D2、D7、D8、D8a、D11）
-- [ ] 3.2 實作，測試全過
+- [x] 3.1 先寫測試（真實暫存 repo）：`readMergeInput` 的各種結果（含 symlink、真正不是 UTF-8、blob 超限、只有工作目錄的檔案超限、`core.autocrlf=true`、`eol=crlf`、`filter`、`working-tree-encoding`）；`applyMerged` 的 `accept`（之後 `continueOp` 完成）、`restore`（之後 `finishRestore` 收尾）、雜湊或模式變了不寫、檢查之後磁碟被改回 `stale` 而且後改的內容還在、寫入之後衝突被別處結束回 `superseded` 而且不再 `chmod` 或改索引、`git add` 與 `git reset` 失敗後可重做；整檔選邊走 `applyMerged`，照 design D11 的矩陣與 `keepSide` 比對工作目錄的位元組、權限、索引與狀態；`chmod` 失敗可重做；`crlf` 形式下 `Apply` 寫出 CRLF、索引是 LF；`a1.txt` 與 `a[1].txt` 同時衝突時讀取、`applyMerged`、既有的 `keepSide`、`finishRestore`、`continueOp` 都只動指定的那一個（design D2、D7、D8、D8a、D11）
+- [x] 3.2 實作，測試全過
 
 ## 4. 合併視窗與入口（`mods/aidea/mergeview.js`、`mods/aidea/main.js`、`mods/aidea/gitactions.js`、`mods/aidea/gitscript.js`、`mods/aidea/confirmview.js`、`tests/gitscript.test.mjs`）
 
