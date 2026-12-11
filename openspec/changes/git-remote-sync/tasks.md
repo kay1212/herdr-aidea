@@ -31,8 +31,8 @@
 
 ## 7. 安裝與實機確認（開始前停下來問 Kay）
 
-- [ ] 7.1 `scripts/install.sh --dry-run` 給 Kay 看，Kay 存檔後安裝
-- [ ] 7.2 在丟棄式 repo（遠端是本地的 bare repo）用 git-script 跑：`Update`（目前與非目前分支）、兩種 `Pull into Current`、rebase 衝突的 `Accept Yours` 與 `Continue`、`Abort`；把 `Push…` 點開截圖
-- [ ] 7.3 Kay 用滑鼠做：推送、新分支的推送、被拒絕後 `Merge`、`Force Push` 的確認、`main` 上 `Force Push` 停用、rebase 衝突用合併視窗解；我對照本地與遠端的狀態
-- [ ] 7.4 在 `pixel-hq` 的複製品上打開推送視窗確認顯示正常（基本要件），複製品用完刪掉
-- [ ] 7.5 `docs/spec.md` 把確認過的部分寫進附註；清掉暫存 repo、截圖與暫存檔
+- [x] 7.1 `scripts/install.sh --dry-run` 給 Kay 看，Kay 存檔後安裝
+- [x] 7.2 在丟棄式 repo（遠端是本地的 bare repo）用 git-script 跑：`Update`（目前與非目前分支）、兩種 `Pull into Current`、rebase 衝突的 `Accept Yours` 與 `Continue`、`Abort`；把 `Push…` 點開截圖
+- [x] 7.3 Kay 用滑鼠做：推送、新分支的推送、被拒絕後 `Merge`、`Force Push` 的確認、`main` 上 `Force Push` 停用、rebase 衝突用合併視窗解；我對照本地與遠端的狀態
+- [x] 7.4 在 `pixel-hq` 的複製品上打開推送視窗確認顯示正常（基本要件），複製品用完刪掉
+- [x] 7.5 `docs/spec.md` 把確認過的部分寫進附註；清掉暫存 repo、截圖與暫存檔
