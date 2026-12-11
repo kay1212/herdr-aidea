@@ -21,9 +21,9 @@
 
 ## 5. 推送視窗（`mods/aidea/pushview.js`、`mods/aidea/main.js`）
 
-- [ ] 5.1 視窗：讀快照、清單、五種狀態、送出前重新確認、多個 push URL、push 與 fetch 位址不同的標示、`Push`、設上游、各種結果、`Force Push` 的確認與停用、Esc 與 `Cancel`（design D7）
-- [ ] 5.2 被拒絕的畫面（`fetch first` 時停用 `Force Push`）與 `Merge`／`Rebase` 的流程、更新後換清單由使用者再按 `Push`（design D8、D9）
-- [ ] 5.3 `main.js` 的 `view: "push"`；對暫存副本跑 `herdr-app check`，沒有錯誤
+- [x] 5.1 視窗：讀快照、清單、五種狀態、送出前重新確認、多個 push URL、push 與 fetch 位址不同的標示、`Push`、設上游、各種結果、`Force Push` 的確認與停用、Esc 與 `Cancel`（design D7）
+- [x] 5.2 被拒絕的畫面（`fetch first` 時停用 `Force Push`）與 `Merge`／`Rebase` 的流程、更新後換清單由使用者再按 `Push`（design D8、D9）
+- [x] 5.3 `main.js` 的 `view: "push"`；對暫存副本跑 `herdr-app check`，沒有錯誤
 
 ## 6. 文件
 
