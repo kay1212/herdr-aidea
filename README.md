@@ -129,3 +129,7 @@ bash tests/install.test.sh     # 安裝腳本的測試
 - [`docs/spec.md`](docs/spec.md)：行為規格。
 - [`docs/internals.md`](docs/internals.md)：內部結構與踩過的坑。
 - [`openspec/`](openspec/)：每一批功能變更的提案、設計與規格。
+
+## 授權
+
+[MIT](LICENSE)。
