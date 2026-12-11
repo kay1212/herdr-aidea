@@ -9,14 +9,17 @@ import {
   applyArgs, mergeArgs, sequenceArgs, acceptSteps, blockedFiles, parseUnmerged, progressState, progressArgs, resolvable, hasConflictMarkers,
   backupInfo, backupRef, commitMenuState, mergeMenuState, parseScript, scriptSnapshot,
   literal, unmergedPathArgs, conflictIdentity, mergeAvailability, blobSizeArgs, blobArgs, filteredBlobArgs, blobDiffArgs, attrArgs, parseAttrs, resolveArgs,
+  upstreamConfigArgs, parseUpstream, fetchBranchArgs, fetchIntoArgs, mergeOidArgs, rebaseArgs, changedFilesArgs, gitPathArgs,
+  REBASE_FILES, rebaseProgress, rebaseTitle, syncMenuState, pullLabel, menuWidth,
+  PROTECTED_BRANCHES, pushTarget, trackingQueryArgs, pushUrlArgs, aheadBehindArgs, parseAheadBehind, PUSH_LIST_MAX, pushLogArgs, pushArgs, parsePush, pushState, setUpstreamSteps,
 } from "../mods/aidea/git.js";
 
 const H1 = "1".repeat(40);
 const H2 = "2".repeat(40);
 const H3 = "3".repeat(40);
 const H4 = "4".repeat(40);
-const refLine = (name, obj, deref = "", upstream = "", track = "", head = "") =>
-  [name, obj, deref, upstream, track, head].join("\0");
+const refLine = (name, obj, deref = "", upstream = "", track = "", head = "", tracking = "") =>
+  [name, obj, deref, upstream, track, head, tracking].join("\0");
 const refOut = (...lines) => lines.join("\n") + "\n";
 
 test("讀取用的參數都以 --no-optional-locks 開頭", () => {
@@ -26,7 +29,7 @@ test("讀取用的參數都以 --no-optional-locks 開頭", () => {
 
 test("參數的內容", () => {
   assert.equal(PAGE, 200);
-  assert.deepEqual(refsArgs().slice(1, 3), ["for-each-ref", "--format=%(refname)%00%(objectname)%00%(*objectname)%00%(upstream:short)%00%(upstream:track)%00%(HEAD)"]);
+  assert.deepEqual(refsArgs().slice(1, 3), ["for-each-ref", "--format=%(refname)%00%(objectname)%00%(*objectname)%00%(upstream:short)%00%(upstream:track)%00%(HEAD)%00%(upstream)"]);
   assert.deepEqual(refsArgs().slice(3), ["refs/heads", "refs/remotes", "refs/tags"]);
   assert.deepEqual(remotesArgs(), ["--no-optional-locks", "remote"]);
   const [sym, rev] = headArgs();
@@ -42,16 +45,16 @@ test("參數的內容", () => {
 
 test("parseRefs：本地、遠端、輕量標籤、目前分支", () => {
   const refs = parseRefs(refOut(
-    refLine("refs/heads/main", H1, "", "origin/main", "", "*"),
+    refLine("refs/heads/main", H1, "", "origin/main", "", "*", "refs/remotes/origin/main"),
     refLine("refs/heads/feature/x", H2),
     refLine("refs/remotes/origin/main", H1),
     refLine("refs/tags/v1", H3),
   ));
   assert.deepEqual(refs, [
-    { kind: "local", name: "refs/heads/main", short: "main", hash: H1, upstream: "origin/main", ahead: 0, behind: 0, gone: false, current: true },
-    { kind: "local", name: "refs/heads/feature/x", short: "feature/x", hash: H2, upstream: "", ahead: 0, behind: 0, gone: false, current: false },
-    { kind: "remote", name: "refs/remotes/origin/main", short: "origin/main", hash: H1, upstream: "", ahead: 0, behind: 0, gone: false, current: false },
-    { kind: "tag", name: "refs/tags/v1", short: "v1", hash: H3, upstream: "", ahead: 0, behind: 0, gone: false, current: false },
+    { kind: "local", name: "refs/heads/main", short: "main", hash: H1, upstream: "origin/main", tracking: "refs/remotes/origin/main", ahead: 0, behind: 0, gone: false, current: true },
+    { kind: "local", name: "refs/heads/feature/x", short: "feature/x", hash: H2, upstream: "", tracking: "", ahead: 0, behind: 0, gone: false, current: false },
+    { kind: "remote", name: "refs/remotes/origin/main", short: "origin/main", hash: H1, upstream: "", tracking: "", ahead: 0, behind: 0, gone: false, current: false },
+    { kind: "tag", name: "refs/tags/v1", short: "v1", hash: H3, upstream: "", tracking: "", ahead: 0, behind: 0, gone: false, current: false },
   ]);
 });
 
@@ -373,7 +376,7 @@ test("checkoutPlan：同名本地分支雜湊不同又沒給 ahead 時，回報�
 test("checkoutPlan：ahead 是 0 就快轉到遠端的位置", () => {
   const refs = refsFor();
   const plan = checkoutPlan(byName(refs, "refs/remotes/origin/behind"), { refs, remotes: ["origin"], ahead: 0 });
-  assert.deepEqual(plan.steps, [["switch", "behind"], ["merge", "--ff-only", "refs/remotes/origin/behind"]]);
+  assert.deepEqual(plan.steps, [["switch", "behind"], ["merge", "--no-autostash", "--ff-only", "refs/remotes/origin/behind"]]);
   assert.match(plan.note, /updated/i);
 });
 
@@ -392,7 +395,7 @@ test("checkoutPlan：目前分支對應的遠端分支，同一個提交時不�
   assert.deepEqual(checkoutPlan(byName(refs, "refs/remotes/origin/main"), { refs, remotes: ["origin"] }), { disabled: true });
   const moved = refsFor().map((r) => (r.name === "refs/remotes/origin/main" ? { ...r, hash: H4 } : r));
   const plan = checkoutPlan(byName(moved, "refs/remotes/origin/main"), { refs: moved, remotes: ["origin"], ahead: 0 });
-  assert.deepEqual(plan.steps, [["switch", "main"], ["merge", "--ff-only", "refs/remotes/origin/main"]]);
+  assert.deepEqual(plan.steps, [["switch", "main"], ["merge", "--no-autostash", "--ff-only", "refs/remotes/origin/main"]]);
 });
 
 test("checkoutPlan：提交、無法處理的種類", () => {
@@ -495,12 +498,12 @@ test("mergeArgs：本地、遠端用短名稱；與標籤同名時帶 -m 與完�
     refLine("refs/heads/feat", H1), refLine("refs/remotes/origin/feat", H1), refLine("refs/tags/v1", H2), refLine("refs/heads/v1", H3), refLine("refs/remotes/origin/v1", H3), refLine("refs/tags/origin/v1", H4),
   ));
   const get = (name) => refs.find((r) => r.name === name);
-  assert.deepEqual(mergeArgs(get("refs/heads/feat"), { refs, current: "main" }), ["merge", "--no-edit", "feat"]);
-  assert.deepEqual(mergeArgs(get("refs/remotes/origin/feat"), { refs, current: "main" }), ["merge", "--no-edit", "origin/feat"]);
-  assert.deepEqual(mergeArgs(get("refs/heads/v1"), { refs, current: "main" }), ["merge", "--no-edit", "-m", "Merge branch 'v1'", "refs/heads/v1"]);
-  assert.deepEqual(mergeArgs(get("refs/heads/v1"), { refs, current: "dev" }), ["merge", "--no-edit", "-m", "Merge branch 'v1' into dev", "refs/heads/v1"]);
-  assert.deepEqual(mergeArgs(get("refs/heads/v1"), { refs, current: "master" }).slice(3, 4), ["Merge branch 'v1'"]);
-  assert.deepEqual(mergeArgs(get("refs/remotes/origin/v1"), { refs, current: "dev" }), ["merge", "--no-edit", "-m", "Merge remote-tracking branch 'origin/v1' into dev", "refs/remotes/origin/v1"]);
+  assert.deepEqual(mergeArgs(get("refs/heads/feat"), { refs, current: "main" }), ["merge", "--no-autostash", "--no-edit", "feat"]);
+  assert.deepEqual(mergeArgs(get("refs/remotes/origin/feat"), { refs, current: "main" }), ["merge", "--no-autostash", "--no-edit", "origin/feat"]);
+  assert.deepEqual(mergeArgs(get("refs/heads/v1"), { refs, current: "main" }), ["merge", "--no-autostash", "--no-edit", "-m", "Merge branch 'v1'", "refs/heads/v1"]);
+  assert.deepEqual(mergeArgs(get("refs/heads/v1"), { refs, current: "dev" }), ["merge", "--no-autostash", "--no-edit", "-m", "Merge branch 'v1' into dev", "refs/heads/v1"]);
+  assert.deepEqual(mergeArgs(get("refs/heads/v1"), { refs, current: "master" }).slice(4, 5), ["Merge branch 'v1'"]);
+  assert.deepEqual(mergeArgs(get("refs/remotes/origin/v1"), { refs, current: "dev" }), ["merge", "--no-autostash", "--no-edit", "-m", "Merge remote-tracking branch 'origin/v1' into dev", "refs/remotes/origin/v1"]);
 });
 
 test("blockedBy：design D3 的六種實測訊息與 checkout 的兩種", () => {
@@ -516,6 +519,11 @@ test("blockedBy：design D3 的六種實測訊息與 checkout 的兩種", () => 
   assert.equal(blockedBy(mergeLocal + untracked), "untracked");
   assert.equal(blockedBy(untracked + pickStaged), "untracked");
   assert.equal(blockedBy("CONFLICT (content): Merge conflict in a.txt\n"), "other");
+});
+
+test("blockedBy：rebase 的兩句是 tracked", () => {
+  assert.equal(blockedBy("error: cannot rebase: You have unstaged changes.\n"), "tracked");
+  assert.equal(blockedBy("error: cannot rebase: Your index contains uncommitted changes.\n"), "tracked");
 });
 
 test("blockedFiles：tab 縮排、兩個空白縮排、沒有列檔案", () => {
@@ -591,7 +599,7 @@ test("acceptSteps：op 與 restore，兩邊，該方有或沒有版本", () => {
 
 test("backupRef 與 backupInfo 互為反函式；別的 ref 回傳 null", () => {
   for (const phase of ["saved", "applying", "restoring"]) {
-    for (const op of ["merge", "cherry-pick", "revert"]) {
+    for (const op of ["merge", "cherry-pick", "revert", "rebase"]) {
       const ref = backupRef(phase, op, "k3-9f");
       assert.equal(ref, `refs/aidea/apply/${phase}/${op}-k3-9f`);
       assert.deepEqual(backupInfo(ref), { phase, op, token: "k3-9f" });
@@ -600,7 +608,7 @@ test("backupRef 與 backupInfo 互為反函式；別的 ref 回傳 null", () => 
   assert.equal(backupInfo("refs/aidea/smart-checkout/abc"), null);
   assert.equal(backupInfo("refs/heads/main"), null);
   assert.equal(backupInfo("refs/aidea/apply/other/merge-1"), null);
-  assert.equal(backupInfo("refs/aidea/apply/saved/rebase-1"), null);
+  assert.equal(backupInfo("refs/aidea/apply/saved/pull-1"), null);
 });
 
 test("commitMenuState：每個停用條件", () => {
@@ -698,4 +706,260 @@ test("parseAttrs", () => {
   assert.deepEqual(parseAttrs(z("中: 文.txt", "filter", "unspecified", "中: 文.txt", "working-tree-encoding", "unspecified", "中: 文.txt", "ident", "unset"), "中: 文.txt"), { converted: false });
   assert.deepEqual(parseAttrs(z("f", "filter", "lfs", "f", "working-tree-encoding", "unspecified", "f", "ident", "unspecified"), "f"), { converted: true });
   assert.equal(parseAttrs("", "f"), null);
+});
+
+test("backupInfo：rebase", () => {
+  assert.deepEqual(backupInfo("refs/aidea/apply/saved/rebase-abc"), { phase: "saved", op: "rebase", token: "abc" });
+});
+
+test("conflictIdentity 與 resolveArgs：rebase 的左右同 restore，標成已解決同 accept", () => {
+  const entry = { path: "a", stages: [1, 2, 3], oids: { 1: "o1", 2: "o2", 3: "o3" }, modes: { 1: "m1", 2: "m2", 3: "m3" } };
+  assert.deepEqual(conflictIdentity(entry, "rebase"), { oids: ["o1", "o3", "o2"], modes: ["m1", "m3", "m2"] });
+  assert.deepEqual(conflictIdentity(entry, "rebase"), conflictIdentity(entry, "restore"));
+  assert.deepEqual(resolveArgs("a b", "rebase"), ["add", "--", ":(literal)a b"]);
+});
+
+test("sequenceArgs：rebase", () => {
+  assert.deepEqual(sequenceArgs("rebase", "continue"), ["rebase", "--continue"]);
+});
+
+test("upstreamConfigArgs、fetchBranchArgs、fetchIntoArgs、gitPathArgs、changedFilesArgs", () => {
+  assert.deepEqual(upstreamConfigArgs("feat/x"), [
+    ["--no-optional-locks", "config", "--get", "branch.feat/x.remote"],
+    ["--no-optional-locks", "config", "--get", "branch.feat/x.merge"],
+  ]);
+  assert.deepEqual(fetchBranchArgs("origin", "main"), ["fetch", "--write-fetch-head", "origin", "refs/heads/main"]);
+  assert.deepEqual(fetchIntoArgs("origin", "main", "dev"), ["fetch", "--write-fetch-head", "origin", "refs/heads/main:refs/heads/dev"]);
+  assert.deepEqual(gitPathArgs("rebase-merge"), ["--no-optional-locks", "rev-parse", "--path-format=absolute", "--git-path", "rebase-merge"]);
+  assert.deepEqual(changedFilesArgs(), [["diff", "--cached", "--name-only", "--no-renames", "-z"], ["diff", "--name-only", "--no-renames", "-z"]]);
+});
+
+test("parseUpstream", () => {
+  assert.deepEqual(parseUpstream({ remote: "origin", merge: "refs/heads/main", tracking: "refs/remotes/origin/main" }), { remote: "origin", name: "main", tracking: "refs/remotes/origin/main" });
+  assert.deepEqual(parseUpstream({ remote: "origin", merge: "refs/heads/a/b", tracking: "refs/remotes/origin/a/b" }).name, "a/b");
+  assert.deepEqual(parseUpstream({ remote: ".", merge: "refs/heads/main", tracking: "refs/heads/main" }), { local: true });
+  assert.equal(parseUpstream({ remote: "origin", merge: "refs/tags/v1", tracking: "" }), null);
+  assert.equal(parseUpstream({ remote: "", merge: "refs/heads/main", tracking: "refs/remotes/origin/main" }), null);
+  assert.equal(parseUpstream({ remote: "origin", merge: "refs/heads/main", tracking: "" }), null);
+});
+
+test("rebaseArgs 與 mergeOidArgs", () => {
+  assert.deepEqual(rebaseArgs("abc"), ["rebase", "--merge", "--no-autostash", "abc"]);
+  assert.deepEqual(mergeOidArgs("abc", "origin/main", "main"), ["merge", "--no-autostash", "--no-edit", "-m", "Merge remote-tracking branch 'origin/main' into main", "abc"]);
+});
+
+test("REBASE_FILES", () => {
+  assert.deepEqual(REBASE_FILES, ["head-name", "onto", "msgnum", "end", "stopped-sha", "done", "git-rebase-todo"]);
+});
+
+const rebaseFiles = (over = {}) => ({
+  "head-name": "refs/heads/feat\n",
+  onto: `${H1}\n`,
+  msgnum: "2\n",
+  end: "5\n",
+  "stopped-sha": `${H2}\n`,
+  done: "pick aaa # one\n",
+  "git-rebase-todo": "pick bbb # two\n",
+  ...over,
+});
+const rebaseRefs = [
+  { kind: "local", short: "main", hash: H1 },
+  { kind: "remote", short: "origin/main", hash: H1 },
+  { kind: "tag", short: "v1", hash: H3 },
+];
+
+test("rebaseProgress：一般情形", () => {
+  assert.deepEqual(rebaseProgress(rebaseFiles(), rebaseRefs), { branch: "feat", onto: "origin/main", step: 2, total: 5, commit: H2, controls: true });
+});
+
+test("rebaseProgress：controls 的條件", () => {
+  const controls = (over, opts) => rebaseProgress(rebaseFiles(over), rebaseRefs, opts).controls;
+  assert.equal(controls({ "git-rebase-todo": "" }), true);
+  assert.equal(controls({ "git-rebase-todo": null }), false);
+  assert.equal(controls({ "git-rebase-todo": "pick b\nreword c # x\n" }), false);
+  assert.equal(controls({ "git-rebase-todo": "# Rebase abc\n\n# comment\n" }), true);
+  assert.equal(controls({ "git-rebase-todo": "pick b\nupdate-ref refs/heads/mid\n" }), true);
+  assert.equal(controls({ "git-rebase-todo": "update-ref refs/heads/mid\nreword c\n" }), false);
+  assert.equal(controls({ done: "pick a\nupdate-ref refs/heads/mid\n" }), false);
+  assert.equal(controls({ done: "pick a\nedit b\n" }), false);
+  assert.equal(controls({ done: "pick a\nexec false\n" }), false);
+  assert.equal(controls({ done: "pick a\nreword b\n" }), false);
+  assert.equal(controls({ done: "pick a\n\n" }), true);
+  assert.equal(controls({ done: null }), false);
+  assert.equal(controls({ onto: null }), false);
+  assert.equal(controls({ "head-name": null }), false);
+  assert.equal(controls({ msgnum: null }), false);
+  assert.equal(controls({ end: null }), false);
+  assert.equal(controls({}, { apply: true }), false);
+});
+
+test("rebaseProgress：分支、onto 與讀不到的欄位", () => {
+  assert.equal(rebaseProgress(rebaseFiles({ "head-name": "detached HEAD\n" }), rebaseRefs).branch, "detached HEAD");
+  assert.equal(rebaseProgress(rebaseFiles(), [{ kind: "local", short: "main", hash: H1 }]).onto, "main");
+  assert.equal(rebaseProgress(rebaseFiles(), [{ kind: "tag", short: "v1", hash: H1 }]).onto, H1.slice(0, 7));
+  assert.equal(rebaseProgress(rebaseFiles({ "stopped-sha": "  \n" }), rebaseRefs).commit, null);
+  assert.deepEqual(
+    rebaseProgress({ "head-name": null, onto: null, msgnum: null, end: null, "stopped-sha": null, done: null, "git-rebase-todo": null }, rebaseRefs),
+    { branch: null, onto: null, step: null, total: null, commit: null, controls: false },
+  );
+});
+
+test("rebaseTitle", () => {
+  assert.equal(rebaseTitle({ branch: "feat", onto: "origin/main", step: 2, total: 5 }), "Rebasing feat onto origin/main · 2/5");
+});
+
+test("progressState：rebase 帶進度欄位，沒有就是 controls: false", () => {
+  const idle = { mergeHead: null, cherryPickHead: null, revertHead: null, rebaseMerge: null, rebaseApply: null, mergeMsg: null, unmerged: null };
+  const rebase = rebaseProgress(rebaseFiles(), rebaseRefs);
+  assert.deepEqual(progressState({ ...idle, rebaseMerge: { code: 0, stdout: "x" }, rebase }), { kind: "rebase", target: null, conflicts: [], ...rebase });
+  assert.deepEqual(progressState({ ...idle, rebaseMerge: { code: 0, stdout: "x" } }), {
+    kind: "rebase", target: null, conflicts: [], branch: null, onto: null, step: null, total: null, commit: null, controls: false,
+  });
+  assert.equal(progressState({ ...idle, rebase }).kind, null);
+  assert.equal("controls" in progressState({ ...idle, rebase }), false);
+});
+
+test("scriptSnapshot：rebase 的 progress 多 step、total、controls", () => {
+  const repo = { notice: null, log: { commits: [] }, byCommit: new Map(), head: null };
+  const progress = { kind: "rebase", target: null, conflicts: [], step: 2, total: 5, controls: true, branch: "feat", onto: "main", commit: null, backup: null };
+  const snap = scriptSnapshot({ repo, rows: [], header: "", status: "", noticeButtons: [], progress }).progress;
+  assert.equal(snap.step, 2);
+  assert.equal(snap.total, 5);
+  assert.equal(snap.controls, true);
+});
+
+test("pullLabel", () => {
+  assert.equal(pullLabel("main", "Merge"), "Pull into 'main' Using Merge");
+  assert.equal(pullLabel("main", "Rebase"), "Pull into 'main' Using Rebase");
+  const long = pullLabel("feature/a-very-long-branch-name-for-testing-the-menu-width", "Merge", 40);
+  assert.equal(long.length, 40);
+  assert.ok(long.endsWith("' Using Merge"));
+  assert.ok(long.startsWith("Pull into 'feature"));
+  assert.ok(long.includes("…"));
+  const rebase = pullLabel("feature/a-very-long-branch-name-for-testing-the-menu-width", "Rebase");
+  assert.equal(rebase.length, 62);
+  assert.ok(rebase.endsWith("' Using Rebase"));
+});
+
+test("menuWidth", () => {
+  assert.equal(menuWidth(["Checkout"]), 260);
+  assert.equal(menuWidth(["x".repeat(100)]), 480);
+  assert.equal(menuWidth(["x".repeat(40)]), 320);
+  assert.equal(menuWidth([]), 260);
+});
+
+test("syncMenuState：本地分支", () => {
+  const local = { kind: "local", short: "feat", tracking: "refs/remotes/origin/feat", current: false };
+  const ctx = { head: { kind: "branch", branch: "main", hash: H1 }, blocked: false, inProgress: false, remotes: ["origin"] };
+  const ok = { disabled: false, reason: null };
+  assert.deepEqual(syncMenuState(local, ctx), { update: ok, push: ok });
+  const stop = (reason) => ({ disabled: true, reason });
+  assert.deepEqual(syncMenuState(local, { ...ctx, blocked: true }), { update: stop("Another operation is running"), push: stop("Another operation is running") });
+  assert.deepEqual(syncMenuState(local, { ...ctx, inProgress: true }), { update: stop("Finish the operation in progress first"), push: stop("Finish the operation in progress first") });
+  assert.deepEqual(syncMenuState(local, { ...ctx, blocked: true, inProgress: true }).update, stop("Another operation is running"));
+  assert.deepEqual(syncMenuState({ ...local, tracking: "" }, ctx), { update: stop("No tracking branch"), push: ok });
+  assert.deepEqual(syncMenuState({ ...local, tracking: "refs/heads/main" }, ctx), { update: stop("Tracks a local branch"), push: stop("Tracks a local branch") });
+  assert.deepEqual(syncMenuState(local, { ...ctx, remotes: [] }), { update: ok, push: stop("No remotes") });
+  assert.deepEqual(syncMenuState({ ...local, tracking: "refs/heads/main" }, { ...ctx, remotes: [] }).push, stop("No remotes"));
+  assert.deepEqual(syncMenuState({ ...local, tracking: "" }, { ...ctx, remotes: [] }).push, stop("No remotes"));
+});
+
+test("syncMenuState：遠端分支", () => {
+  const remote = { kind: "remote", short: "origin/feat", tracking: "", current: false };
+  const ctx = { head: { kind: "branch", branch: "main", hash: H1 }, blocked: false, inProgress: false, remotes: ["origin"] };
+  const merge = "Pull into 'main' Using Merge";
+  const rebase = "Pull into 'main' Using Rebase";
+  const ok = (label) => ({ label, disabled: false, reason: null });
+  const stop = (label, reason) => ({ label, disabled: true, reason });
+  assert.deepEqual(syncMenuState(remote, ctx), { pullMerge: ok(merge), pullRebase: ok(rebase) });
+  assert.deepEqual(syncMenuState(remote, { ...ctx, blocked: true }), { pullMerge: stop(merge, "Another operation is running"), pullRebase: stop(rebase, "Another operation is running") });
+  assert.deepEqual(syncMenuState(remote, { ...ctx, inProgress: true }).pullMerge, stop(merge, "Finish the operation in progress first"));
+  const detached = syncMenuState(remote, { ...ctx, head: { kind: "detached", hash: H1 } });
+  assert.deepEqual(detached, { pullMerge: stop("Pull into 'HEAD' Using Merge", "Check out a branch first"), pullRebase: stop("Pull into 'HEAD' Using Rebase", "Check out a branch first") });
+  const unborn = syncMenuState(remote, { ...ctx, head: { kind: "unborn", branch: "main" } });
+  assert.equal(unborn.pullMerge.reason, "The current branch has no commits yet");
+  assert.equal(unborn.pullRebase.disabled, true);
+  assert.deepEqual(syncMenuState({ ...remote, tracking: "" }, { ...ctx, remotes: [] }).pullMerge.disabled, false);
+});
+
+test("pushTarget", () => {
+  const upstream = { remote: "up", name: "main", tracking: "refs/remotes/up/main" };
+  assert.deepEqual(pushTarget({ branch: "feat", upstream, remotes: ["origin", "up"] }), { remote: "up", name: "main", setUpstream: false });
+  assert.deepEqual(pushTarget({ branch: "feat", upstream: null, remotes: ["a", "origin"] }), { remote: "origin", name: "feat", setUpstream: true });
+  assert.deepEqual(pushTarget({ branch: "feat", upstream: null, remotes: ["a", "b"] }), { remote: "a", name: "feat", setUpstream: true });
+  assert.equal(pushTarget({ branch: "feat", upstream: null, remotes: [] }), null);
+  assert.deepEqual(pushTarget({ branch: "feat", upstream: { local: true }, remotes: ["origin"] }), { remote: "origin", name: "feat", setUpstream: true });
+});
+
+test("推送的參數", () => {
+  assert.deepEqual(PROTECTED_BRANCHES, ["main", "master"]);
+  assert.deepEqual(trackingQueryArgs("feat", { remote: "origin", name: "topic" }), [
+    "-c", "branch.feat.remote=origin", "-c", "branch.feat.merge=refs/heads/topic", "for-each-ref", "--format=%(upstream)", "refs/heads/feat",
+  ]);
+  assert.deepEqual(pushUrlArgs("origin"), [
+    ["--no-optional-locks", "remote", "get-url", "--push", "--all", "origin"],
+    ["--no-optional-locks", "remote", "get-url", "origin"],
+  ]);
+  assert.deepEqual(aheadBehindArgs("t1", "s1"), ["--no-optional-locks", "rev-list", "--left-right", "--count", "t1...s1"]);
+  assert.equal(PUSH_LIST_MAX, 500);
+  assert.deepEqual(setUpstreamSteps("feat", { remote: "origin", name: "topic" }), [["config", "branch.feat.remote", "origin"], ["config", "branch.feat.merge", "refs/heads/topic"]]);
+});
+
+test("parseAheadBehind", () => {
+  assert.deepEqual(parseAheadBehind("2\t3\n"), { behind: 2, ahead: 3 });
+  assert.deepEqual(parseAheadBehind("0\t0\n"), { behind: 0, ahead: 0 });
+});
+
+test("pushLogArgs", () => {
+  const fmt = "--format=%H%x00%P%x00%an%x00%at%x00%s%x1e";
+  assert.deepEqual(pushLogArgs("src", { trackingOid: "trk", remote: "origin" }), ["--no-optional-locks", "log", fmt, "-n", "501", "trk..src", "--"]);
+  assert.deepEqual(pushLogArgs("src", { remote: "origin" }), ["--no-optional-locks", "log", fmt, "-n", "501", "src", "--not", "--remotes=origin/*", "--"]);
+});
+
+test("pushArgs", () => {
+  assert.deepEqual(pushArgs({ remote: "origin", name: "topic", source: "aaa" }), ["push", "--porcelain", "origin", "aaa:refs/heads/topic"]);
+  assert.deepEqual(pushArgs({ remote: "origin", name: "topic", source: "aaa", lease: "bbb" }), ["push", "--porcelain", "--force-with-lease=refs/heads/topic:bbb", "origin", "aaa:refs/heads/topic"]);
+});
+
+test("parsePush", () => {
+  assert.deepEqual(parsePush("To ../r.git\n*\taaa:refs/heads/topic\t[new branch]\nDone\n", 0, "topic"), { ok: true, flag: "*" });
+  assert.deepEqual(parsePush("To ../r.git\n \taaa:refs/heads/topic\tx..y\nDone\n", 0, "topic"), { ok: true, flag: " " });
+  assert.deepEqual(parsePush("To ../r.git\n=\taaa:refs/heads/topic\t[up to date]\nDone\n", 0, "topic"), { ok: true, flag: "=" });
+  assert.deepEqual(parsePush("To ../r.git\n+\taaa:refs/heads/topic\tx...y (forced update)\nDone\n", 0, "topic"), { ok: true, flag: "+" });
+  assert.deepEqual(parsePush("To ../r.git\n!\taaa:refs/heads/topic\t[rejected] (fetch first)\nDone\n", 1, "topic"), { ok: false, reason: "fetch first" });
+  assert.deepEqual(parsePush("To ../r.git\n!\taaa:refs/heads/topic\t[rejected] (non-fast-forward)\nDone\n", 1, "topic"), { ok: false, reason: "non-fast-forward" });
+  assert.deepEqual(parsePush("To ../r.git\n!\taaa:refs/heads/topic\t[rejected] (stale info)\nDone\n", 1, "topic"), { ok: false, reason: "stale info" });
+  assert.deepEqual(parsePush("To ../r.git\n!\taaa:refs/heads/topic\t[remote rejected] (failed to lock)\nDone\n", 1, "topic"), { ok: false, reason: "failed to lock" });
+  assert.deepEqual(parsePush("To ../r.git\n!\taaa:refs/heads/topic\t[remote rejected] (pre-receive hook declined)\nDone\n", 1, "topic"), { ok: false, reason: "other" });
+  assert.deepEqual(parsePush("To a\n \taaa:refs/heads/topic\tx..y\nDone\nTo b\n!\taaa:refs/heads/topic\t[rejected] (non-fast-forward)\nDone\n", 1, "topic"), { ok: false, reason: "other" });
+  assert.deepEqual(parsePush("To a\n \taaa:refs/heads/topic\tx..y\nDone\n", 1, "topic"), { ok: false, reason: "other" });
+  assert.deepEqual(parsePush("To a\n \taaa:refs/heads/other\tx..y\nDone\n", 0, "topic"), { ok: false, reason: "other" });
+  assert.deepEqual(parsePush("", 128, "topic"), { ok: false, reason: "other" });
+});
+
+test("pushState", () => {
+  const base = { branch: "feat", remote: "origin", name: "feat", source: "s1", trackingOid: "t1", ahead: 0, behind: 0, isNew: false, separatePush: false };
+  const free = { disabled: false, reason: null };
+  const no = { disabled: true, reason: null };
+  assert.deepEqual(pushState({ ...base, isNew: true, trackingOid: null }), { kind: "new", line: null, push: free, force: no });
+  assert.deepEqual(pushState({ ...base, source: "t1" }), { kind: "same", line: "Everything is up to date", push: no, force: no });
+  assert.deepEqual(pushState({ ...base, ahead: 2 }), { kind: "ahead", line: null, push: free, force: free });
+  assert.deepEqual(pushState({ ...base, ahead: 2, behind: 1 }), { kind: "diverged", line: "origin/feat has 1 commit that are not in feat.", push: free, force: free });
+  assert.equal(pushState({ ...base, ahead: 1, behind: 3 }).line, "origin/feat has 3 commits that are not in feat.");
+  assert.deepEqual(pushState({ ...base, behind: 2 }), { kind: "behind", line: "Nothing to push. origin/feat has 2 commits that are not in feat.", push: no, force: free });
+});
+
+test("pushState：受保護的分支與 push URL 不同", () => {
+  const base = { branch: "main", remote: "origin", name: "main", source: "s1", trackingOid: "t1", ahead: 1, behind: 0, isNew: false, separatePush: false };
+  const prohibited = { disabled: true, reason: 'Force push to "main" is prohibited.' };
+  assert.deepEqual(pushState(base).force, prohibited);
+  assert.deepEqual(pushState({ ...base, source: "t1" }).force, prohibited);
+  assert.equal(pushState({ ...base, branch: "feat", name: "feat", source: "t1" }).force.disabled, true);
+  assert.deepEqual(pushState({ ...base, ahead: 0, behind: 1 }).force, prohibited);
+  assert.deepEqual(pushState({ ...base, isNew: true, trackingOid: null }).force, { disabled: true, reason: null });
+  assert.equal(pushState({ ...base, name: "master" }).force.reason, 'Force push to "master" is prohibited.');
+  const separate = { ...base, separatePush: true };
+  assert.equal(pushState({ ...separate, source: "t1" }).push.disabled, false);
+  assert.equal(pushState({ ...separate, ahead: 0, behind: 1 }).push.disabled, false);
+  assert.equal(pushState({ ...separate, source: "t1" }).kind, "same");
 });

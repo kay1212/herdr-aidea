@@ -13,19 +13,25 @@ import {
   blobSizeArgs,
   blockedBy,
   blockedFiles,
+  changedFilesArgs,
   conflictIdentity,
+  fetchBranchArgs,
+  fetchIntoArgs,
   filteredBlobArgs,
+  gitPathArgs,
   headArgs,
   headState,
   indexOnly,
   literal,
   mergeAvailability,
   parseAttrs,
+  parseUpstream,
   parseUnmerged,
   resolvable,
   resolveArgs,
   sequenceArgs,
   unmergedPathArgs,
+  upstreamConfigArgs,
 } from "./git.js";
 
 const BACKUP_PREFIX = "refs/aidea/smart-checkout/";
@@ -284,9 +290,20 @@ async function readUnmerged(run) {
   return failed(result) ? { failed: failure(args, result) } : { entries: parseUnmerged(result.stdout) };
 }
 
-async function blockedList(run, kind, stderr) {
+async function changedFiles(run) {
+  const found = new Set();
+  for (const args of changedFilesArgs()) {
+    const result = await run(args);
+    if (failed(result)) return [];
+    for (const name of names(result.stdout)) found.add(name);
+  }
+  return [...found];
+}
+
+async function blockedList(run, kind, stderr, op) {
   const listed = blockedFiles(stderr);
   if (listed.length > 0 || kind !== "tracked") return listed;
+  if (op === "rebase") return changedFiles(run);
   // With anything staged, cherry-pick and revert refuse without naming files; every staged file is in the way.
   const cached = await run(["diff", "--cached", "--name-only", "-z"]);
   return failed(cached) ? [] : names(cached.stdout);
@@ -299,18 +316,45 @@ async function stoppedEmpty(run, op) {
   return quiet.code === 0;
 }
 
-async function attempt(run, op, args) {
+const thrown = (error) => ({ code: -1, stdout: "", stderr: String(error?.message ?? error) });
+
+// Asked through git because a linked worktree keeps its rebase state outside the directory the panel was opened in.
+export async function inRebase(run, isDir) {
+  for (const name of ["rebase-merge", "rebase-apply"]) {
+    const args = gitPathArgs(name);
+    const located = await run(args);
+    if (failed(located)) return { failed: failure(args, located) };
+    try {
+      if (await isDir(located.stdout.trim())) return { active: true };
+    } catch (error) {
+      return { failed: failure(null, thrown(error)) };
+    }
+  }
+  return { active: false };
+}
+
+const alreadyCurrent = (op, result) => (op === "rebase" ? /is up to date/ : /Already up to date/).test(`${result.stdout}\n${result.stderr}`);
+
+async function attempt(run, op, args, isDir) {
   const result = await run(args);
-  if (result.code === 0) return { outcome: "done" };
+  if (result.code === 0) return { outcome: "done", upToDate: alreadyCurrent(op, result) };
   const cause = failure(args, result);
   if (result.code === -1) return { outcome: "failed", failed: cause };
-  const kind = blockedBy(result.stderr);
-  if (kind !== "other") return { outcome: "blocked", kind, files: await blockedList(run, kind, result.stderr), failed: cause };
+  let midRebase = false;
+  if (op === "rebase") {
+    const state = await inRebase(run, isDir);
+    // The rebase's own message is what the user needs; the failed inspection is kept beside it.
+    if (state.failed) return { outcome: "failed", failed: cause, stateFailed: state.failed };
+    midRebase = state.active;
+  }
+  const kind = midRebase ? "other" : blockedBy(result.stderr);
+  if (kind !== "other") return { outcome: "blocked", kind, files: await blockedList(run, kind, result.stderr, op), failed: cause };
   const unmerged = await readUnmerged(run);
   if (unmerged.failed) return { outcome: "failed", failed: cause };
   if (unmerged.entries.length > 0) return { outcome: "conflicts", conflicts: unmerged.entries };
+  if (midRebase) return { outcome: "stopped", failed: cause };
   // git stops with exit 1, no conflicts and nothing staged when the commit's changes are already there.
-  if (op !== "merge" && (await stoppedEmpty(run, op))) {
+  if ((op === "cherry-pick" || op === "revert") && (await stoppedEmpty(run, op))) {
     const skipArgs = sequenceArgs(op, "skip");
     const skipped = await run(skipArgs, NO_EDITOR);
     if (failed(skipped)) return { outcome: "failed", failed: failure(skipArgs, skipped) };
@@ -319,8 +363,8 @@ async function attempt(run, op, args) {
   return { outcome: "failed", failed: cause };
 }
 
-export async function applyChange(run, { op, args, label }) {
-  const { outcome, ...fields } = await attempt(run, op, args);
+export async function applyChange(run, { op, args, label }, isDir) {
+  const { outcome, ...fields } = await attempt(run, op, args, isDir);
   return outcomeOf(run, outcome, { label, ...fields });
 }
 
@@ -401,7 +445,7 @@ export async function settleApplying(run, backup) {
 
 // Unmerged entries that are not the restore's own would land on the restore screen, and Done would then drop the backup
 // although `git stash apply` never wrote it. A pending operation would be lost to the reset before a retry.
-async function cleanStart(run) {
+export async function cleanStart(run, isDir) {
   const unmerged = await readUnmerged(run);
   if (unmerged.failed) return { failed: unmerged.failed };
   if (unmerged.entries.length > 0) return { clean: false };
@@ -411,13 +455,16 @@ async function cleanStart(run) {
     if (pending.code === 0) return { clean: false };
     if (pending.code !== 1) return { failed: failure(args, pending) };
   }
+  const rebasing = await inRebase(run, isDir);
+  if (rebasing.failed) return { failed: rebasing.failed };
+  if (rebasing.active) return { clean: false };
   return { clean: true };
 }
 
-export async function restoreChanges(run, backup) {
+export async function restoreChanges(run, backup, isDir) {
   // From restoring/ the snapshot is already in the working tree; from applying/ nobody knows how much of it is.
   if (backup.phase !== "saved") return outcomeOf(run, "wrong-phase", { backup });
-  const start = await cleanStart(run);
+  const start = await cleanStart(run, isDir);
   if (start.failed) return outcomeOf(run, "saved", { backup, failed: start.failed });
   if (!start.clean) return outcomeOf(run, "not-clean", { backup });
   const applying = await moveBackup(run, backup, "applying");
@@ -449,12 +496,12 @@ export async function restoreChanges(run, backup) {
   return outcomeOf(run, settled.outcome, { backup: settled.backup, failed: cause });
 }
 
-export async function applyWithChangesSaved(run, { op, args, label, token }) {
+export async function applyWithChangesSaved(run, { op, args, label, token }, isDir) {
   const createArgs = ["stash", "create", `aidea: before ${op} ${label}`];
   const created = await run(createArgs);
   if (failed(created)) return outcomeOf(run, "failed", { label, failed: failure(createArgs, created) });
   const hash = created.stdout.trim();
-  if (!hash) return applyChange(run, { op, args, label });
+  if (!hash) return applyChange(run, { op, args, label }, isDir);
 
   const backup = makeBackup("saved", op, token, hash);
   const keepArgs = ["update-ref", backup.ref, hash];
@@ -462,7 +509,7 @@ export async function applyWithChangesSaved(run, { op, args, label, token }) {
   if (failed(kept)) return outcomeOf(run, "failed", { label, failed: failure(keepArgs, kept) });
 
   // The reset would end an operation in progress; nothing has been changed yet, so the snapshot is not needed.
-  const start = await cleanStart(run);
+  const start = await cleanStart(run, isDir);
   if (!start.clean) {
     const dropArgs = dropBackupArgs(backup);
     const dropped = await run(dropArgs);
@@ -477,16 +524,19 @@ export async function applyWithChangesSaved(run, { op, args, label, token }) {
   // From here on a failure leaves the working tree alone: the backup in saved/ is the way back.
   if (failed(reset)) return outcomeOf(run, "failed", { label, backup, failed: failure(resetArgs, reset) });
 
-  const { outcome, ...fields } = await attempt(run, op, args);
-  if (outcome === "conflicts") return outcomeOf(run, "waiting", { label, conflicts: fields.conflicts, backup });
+  const { outcome, ...fields } = await attempt(run, op, args, isDir);
+  if (outcome === "conflicts" || outcome === "stopped") {
+    return outcomeOf(run, "waiting", { label, conflicts: fields.conflicts ?? [], backup, failed: fields.failed ?? null });
+  }
   if (outcome === "done" || outcome === "already-applied") {
-    const restored = await restoreChanges(run, backup);
+    const restored = await restoreChanges(run, backup, isDir);
     return {
       ...restored,
       outcome: restored.outcome === "done" ? "done-restored" : restored.outcome,
       label,
       applied: true,
       alreadyApplied: outcome === "already-applied",
+      upToDate: fields.upToDate ?? false,
     };
   }
   return outcomeOf(run, "failed", { label, backup, failed: fields.failed, kind: fields.kind ?? null });
@@ -553,7 +603,7 @@ async function readContent(readFile, path) {
   }
 }
 
-export async function continueOp(run, op, { readFile }) {
+export async function continueOp(run, op, { readFile, isDir }) {
   const unmerged = await readUnmerged(run);
   if (unmerged.failed) return outcomeOf(run, "failed", { failed: unmerged.failed });
   const refused = [];
@@ -569,17 +619,17 @@ export async function continueOp(run, op, { readFile }) {
     if (failed(added)) return outcomeOf(run, "failed", { failed: failure(addArgs, added) });
   }
   // `--continue` on an empty cherry-pick or revert exits 1 and leaves the operation in progress. A merge always has two
-  // parents, so it is never empty.
-  if (op !== "merge") {
+  // parents, and a rebase drops a commit that became empty by itself.
+  if (op === "cherry-pick" || op === "revert") {
     const quietArgs = ["diff", "--cached", "--quiet"];
     const quiet = await run(quietArgs);
     if (quiet.code === 0) return outcomeOf(run, "empty");
     if (quiet.code !== 1) return outcomeOf(run, "failed", { failed: failure(quietArgs, quiet) });
   }
-  return sequence(run, op, "continue");
+  return sequence(run, op, "continue", isDir);
 }
 
-async function sequence(run, op, action) {
+async function sequence(run, op, action, isDir) {
   const args = sequenceArgs(op, action);
   const result = await run(args, NO_EDITOR);
   if (result.code === 0) return outcomeOf(run, "done");
@@ -590,11 +640,16 @@ async function sequence(run, op, action) {
     if (!unmerged.failed && unmerged.entries.length > 0) {
       return outcomeOf(run, "conflicts", { conflicts: unmerged.entries, failed: cause });
     }
+    if (op === "rebase") {
+      const state = await inRebase(run, isDir);
+      if (state.failed) return outcomeOf(run, "failed", { failed: state.failed });
+      if (state.active) return outcomeOf(run, "stopped", { failed: cause });
+    }
   }
   return outcomeOf(run, "failed", { failed: cause });
 }
 
-export const endOp = (run, op, action) => sequence(run, op, action);
+export const endOp = (run, op, action, isDir) => sequence(run, op, action, isDir);
 
 export async function readBackups(run) {
   const args = ["for-each-ref", "--sort=-committerdate", "--format=%(refname)%00%(objectname)", "refs/aidea/apply/"];
@@ -697,8 +752,6 @@ export async function readMergeInput(run, { path, mode }, readFile) {
   return { kind: "ready", identity, texts: bySide(raw), filtered: bySide(filtered.values), diffs, disk };
 }
 
-const thrown = (error) => ({ code: -1, stdout: "", stderr: String(error?.message ?? error) });
-
 export async function applyMerged(run, { path, identity, mode }, write, chmod = null) {
   const outcome = (name, written, cause = null) => ({ outcome: name, written, failed: cause });
 
@@ -735,4 +788,65 @@ export async function applyMerged(run, { path, identity, mode }, write, chmod = 
   const resolved = await run(args);
   if (failed(resolved)) return outcome("failed", true, failure(args, resolved));
   return outcome("done", true);
+}
+
+// ---- remote sync ----
+
+export async function readUpstream(run, branch, tracking) {
+  const [remoteArgs, mergeArgs] = upstreamConfigArgs(branch);
+  const values = {};
+  for (const [key, args] of [["remote", remoteArgs], ["merge", mergeArgs]]) {
+    const result = await run(args);
+    // git config --get exits 1 only for a key that is not set; any other code means the read itself did not work.
+    if (result.code === 1) values[key] = "";
+    else if (failed(result)) return { failed: failure(args, result) };
+    else values[key] = result.stdout;
+  }
+  return parseUpstream({ ...values, tracking });
+}
+
+export async function onBranch(run, branch) {
+  const args = ["symbolic-ref", "-q", "HEAD"];
+  const head = await run(args);
+  if (head.code === 1) return { ok: false };
+  if (failed(head)) return { failed: failure(args, head) };
+  return { ok: head.stdout.trim() === `refs/heads/${branch}` };
+}
+
+const revision = async (run, args) => {
+  const result = await run(args);
+  return failed(result) ? null : result.stdout.trim() || null;
+};
+
+// A fetch that only names the branch updates the remote-tracking ref when the remote's fetch refspec maps it; an oid read
+// from FETCH_HEAD that differs from the tracking ref means the ref was not updated and the panel would show stale data.
+export async function fetchBranch(net, run, { remote, name, tracking }) {
+  const short = tracking.replace(/^refs\/remotes\//, "");
+  const args = fetchBranchArgs(remote, name);
+  const fetched = await net(args);
+  if (failed(fetched)) return { ok: false, reason: "fetch", failed: failure(args, fetched), short };
+  const oid = await revision(run, ["rev-parse", "FETCH_HEAD"]);
+  const tracked = await revision(run, ["rev-parse", "--verify", "-q", tracking]);
+  if (!oid || oid !== tracked) return { ok: false, reason: "unmapped", short };
+  return { ok: true, oid, short };
+}
+
+export async function updateOther(net, run, { remote, name, local }) {
+  const localRef = `refs/heads/${local}`;
+  const before = await revision(run, ["rev-parse", localRef]);
+  const args = fetchIntoArgs(remote, name, local);
+  const fetched = await net(args);
+  if (failed(fetched)) {
+    if (fetched.code !== -1 && fetched.stderr.includes("(non-fast-forward)")) {
+      const ancestorArgs = ["merge-base", "--is-ancestor", "FETCH_HEAD", localRef];
+      const ancestor = await run(ancestorArgs);
+      if (ancestor.code === 0) return { outcome: "up-to-date" };
+      if (ancestor.code === 1) return { outcome: "not-fast-forward" };
+      return { outcome: "failed", failed: failure(ancestorArgs, ancestor) };
+    }
+    return { outcome: "failed", failed: failure(args, fetched) };
+  }
+  const after = await revision(run, ["rev-parse", localRef]);
+  if (after === null) return { outcome: "failed", failed: failure(["rev-parse", localRef], { code: -1, stdout: "", stderr: `Could not read ${localRef} after the fetch.` }) };
+  return { outcome: after === before ? "up-to-date" : "updated" };
 }

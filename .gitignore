@@ -3,3 +3,7 @@ jsconfig.json
 .DS_Store
 .install-state/
 .superpowers/
+.agent/
+.claude/
+.codex/
+.codegraph/

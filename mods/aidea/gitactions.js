@@ -3,18 +3,18 @@ import { v_flex, h_flex, Input } from "gpui-base";
 import { exec, settings, readTextFile, openOverlay } from "herdr";
 import {
   checkoutPlan, newBranchPlan, aheadArgs, fetchArgs, blockedBy, applyArgs, mergeArgs, commitMenuState, mergeMenuState,
-  progressArgs, progressState, parseUnmerged, mergeAvailability,
+  progressArgs, progressState, parseUnmerged, mergeAvailability, syncMenuState, menuWidth, rebaseProgress, rebaseTitle,
+  REBASE_FILES, gitPathArgs, mergeOidArgs, rebaseArgs, splitRemote, refsArgs, parseRefs,
 } from "./git.js";
 import {
   runPlan, smartCheckout, keepChanges, rollBack, applyChange, applyWithChangesSaved, restoreChanges, finishRestore, keepSide,
-  continueOp, endOp, readBackups, settleApplying, stashBackup,
+  continueOp, endOp, readBackups, settleApplying, stashBackup, onBranch, readUpstream, fetchBranch, updateOther,
 } from "./gitflow.js";
 import { menuPosition } from "./tree.js";
 import { openFile } from "./lib.js";
 
 const OP_TIMEOUT = 60000;
 const FETCH_TIMEOUT = 120000;
-const MENU_WIDTH = 260;
 const ITEM_HEIGHT = 24;
 const MENU_PADDING = 8;
 const READ_TIMEOUT = 10000;
@@ -35,6 +35,16 @@ export function gitRunner(root, { env = [], timeout = OP_TIMEOUT } = {}) {
     }
   };
 }
+
+export const netRunner = (root) => gitRunner(root, { env: ["GIT_TERMINAL_PROMPT=0"], timeout: FETCH_TIMEOUT });
+
+// A throw, not false, when the answer is unknown: the flows must not take "cannot tell" for "no such directory".
+export const isDir = (root) => async (path) => {
+  const r = await exec("test", ["-d", path], { cwd: root, timeout: READ_TIMEOUT });
+  if (r.code === 0) return true;
+  if (r.code === 1) return false;
+  throw new Error(`test -d ${path} exited with code ${r.code}`);
+};
 
 export function where(head) {
   if (!head) return "an unknown position";
@@ -59,16 +69,16 @@ export function button(t, id, label, onClick, { disabled = false, active = false
 }
 
 function outputLines(command, result) {
-  const lines = [`$ ${commandText(command)}`];
+  const lines = command ? [`$ ${commandText(command)}`] : [];
   for (const stream of [result.stderr, result.stdout]) {
     const text = (stream ?? "").replace(/\s+$/, "");
     if (text) lines.push(...text.split("\n"));
   }
-  if (lines.length === 1) lines.push(`(exit code ${result.code}, no output)`);
+  if (lines.length === (command ? 1 : 0)) lines.push(`(exit code ${result.code}, no output)`);
   return lines;
 }
 
-const failureLines = (failure) => outputLines(failure.command, failure.result);
+export const failureLines = (failure) => outputLines(failure.command, failure.result ?? {});
 
 const backupLines = (backup) => [
   `Your changes are backed up in ${backup.ref} (${backup.hash}).`,
@@ -214,7 +224,13 @@ export function menuItems(view, repo, target) {
   ];
   if (!ref) return items;
   const merge = mergeMenuState(ref, { head: repo.head, blocked: busy, inProgress: inProgress(repo) });
-  return [...items, { id: "merge", label: merge.label, disabled: merge.disabled, reason: merge.disabled ? mergeReason(merge, ref, repo, busy) : null }];
+  const withMerge = [...items, { id: "merge", label: merge.label, disabled: merge.disabled, reason: merge.disabled ? mergeReason(merge, ref, repo, busy) : null }];
+  if (ref.kind === "tag") return withMerge;
+  const sync = syncMenuState(ref, { head: repo.head, blocked: busy, inProgress: inProgress(repo), remotes: repo.remotes });
+  if (ref.kind === "local") {
+    return [...withMerge, { id: "update", label: "Update", ...sync.update }, { id: "push", label: "Push…", ...sync.push }];
+  }
+  return [...withMerge, { id: "pullMerge", ...sync.pullMerge }, { id: "pullRebase", ...sync.pullRebase }];
 }
 
 export function renderGitMenu(view, t) {
@@ -222,7 +238,7 @@ export function renderGitMenu(view, t) {
   const repo = view.repo;
   if (!menu || !repo || repo.root !== menu.root) return null;
   const items = menuItems(view, repo, menu.target);
-  const size = { width: MENU_WIDTH + 2, height: MENU_PADDING + items.length * ITEM_HEIGHT + 2 };
+  const size = { width: menuWidth(items.map((i) => i.label)) + 2, height: MENU_PADDING + items.length * ITEM_HEIGHT + 2 };
   const pos = menuPosition({ x: menu.x, y: menu.y }, size, view.rootSize ?? size);
   const stop = (_e, cx) => cx.stop_propagation();
   return div().id("aidea-git-menu").absolute().left(pos.x).top(pos.y).w(size.width).h(pos.height)
@@ -265,6 +281,15 @@ function act(view, repo, id, target, cx) {
   }
   const ref = currentRef(repo, target.ref);
   if (!ref) return;
+  if (id === "update") return updateBranch(view, cx, repo, ref);
+  if (id === "pullMerge" || id === "pullRebase") return pullInto(view, cx, repo, ref, id === "pullRebase" ? "rebase" : "merge");
+  if (id === "push") {
+    openOverlay({
+      mod: "aidea", kind: "window", key: "aidea-push", width: 760, height: 0.6, frame: "none",
+      props: { view: "push", root: repo.root, branch: ref.short },
+    });
+    return;
+  }
   if (id === "merge") {
     const current = repo.head?.kind === "branch" ? repo.head.branch : null;
     const request = { op: "merge", args: mergeArgs(ref, { refs: repo.refs, current }), label: ref.short };
@@ -518,8 +543,7 @@ export function fetchAll(view, cx) {
   begin(view, repo, commandText(args), cx);
   cx.spawn(async (cx) => guarded(view, repo, cx, async () => {
     // No terminal can answer a credential prompt; without this git would wait until the timeout.
-    const run = gitRunner(repo.root, { env: ["GIT_TERMINAL_PROMPT=0"], timeout: FETCH_TIMEOUT });
-    const r = await run(args);
+    const r = await netRunner(repo.root)(args);
     if (r.code === 0) repo.status = "Fetched all remotes";
     else repo.notice = notice("error", "Fetch failed.", outputLines(args, r));
   }));
@@ -531,6 +555,7 @@ const OPS = {
   "cherry-pick": { noun: "Cherry-pick", gerund: "Cherry-picking" },
   revert: { noun: "Revert", gerund: "Reverting" },
   merge: { noun: "Merge", gerund: "Merging" },
+  rebase: { noun: "Rebase", gerund: "Rebasing" },
 };
 
 const sequenceKinds = Object.keys(OPS);
@@ -540,6 +565,7 @@ const currentName = (repo) => (repo.head?.kind === "branch" ? repo.head.branch :
 const doneTitle = (req, here) => {
   if (req.op === "cherry-pick") return `Cherry-picked ${req.label} onto ${here}.`;
   if (req.op === "revert") return `Reverted ${req.label} on ${here}.`;
+  if (req.op === "rebase") return `Rebased ${here} onto ${req.label}.`;
   return `Merged '${req.label}' into ${here}.`;
 };
 
@@ -547,14 +573,105 @@ const alreadyTitle = (req, here) => (req.op === "revert"
   ? `Nothing to revert: the changes of ${req.label} are already reverted in ${here}.`
   : `Nothing to cherry-pick: the changes of ${req.label} are already in ${here}.`);
 
+// An Update or Pull is asked for one branch; the fetch can take minutes and a retry can come much later, so HEAD may have moved.
+async function runApply(view, repo, run, req, { saved }) {
+  if (req.branch) {
+    const on = await onBranch(run, req.branch);
+    if (on.failed) {
+      repo.notice = notice("error", "Update failed.", failureLines(on.failed));
+      return;
+    }
+    if (!on.ok) {
+      repo.notice = notice("error", `${req.branch} is no longer checked out. Nothing was changed.`);
+      return;
+    }
+  }
+  const dir = isDir(repo.root);
+  const res = saved ? await applyWithChangesSaved(run, { ...req, token: token() }, dir) : await applyChange(run, req, dir);
+  showApplied(view, repo, res, req);
+}
+
 async function applyFlow(view, cx, repo, req, { saved = false } = {}) {
   if (locked(view, repo)) return;
   begin(view, repo, commandText(req.args), cx);
-  await guarded(view, repo, cx, async () => {
+  await guarded(view, repo, cx, () => runApply(view, repo, gitRunner(repo.root), req, { saved }));
+}
+
+// The lock is taken here, before the task is spawned, so no other click can claim it in between.
+function startSync(view, cx, repo, label, body) {
+  if (locked(view, repo)) return;
+  begin(view, repo, label, cx);
+  cx.spawn(async (cx) => guarded(view, repo, cx, () => body(cx)));
+}
+
+function fetchFailure(fetched) {
+  if (fetched.reason === "fetch") return notice("error", "Update failed.", failureLines(fetched.failed));
+  return notice("error", "Update failed.", [
+    `Fetch did not update ${fetched.short}. This repository's fetch settings do not cover it; update it from the terminal.`,
+  ]);
+}
+
+function updateBranch(view, cx, repo, ref) {
+  startSync(view, cx, repo, `Update ${ref.short}`, async (cx) => {
     const run = gitRunner(repo.root);
-    const res = saved ? await applyWithChangesSaved(run, { ...req, token: token() }) : await applyChange(run, req);
-    showApplied(view, repo, res, req);
+    const upstream = await readUpstream(run, ref.short, ref.tracking);
+    if (upstream?.failed) {
+      repo.notice = notice("error", "Update failed.", failureLines(upstream.failed));
+      return;
+    }
+    if (!upstream || upstream.local) {
+      repo.notice = notice("error", "Update failed.", [`${ref.short} has no remote tracking branch.`]);
+      return;
+    }
+    const net = netRunner(repo.root);
+    if (!ref.current) {
+      const res = await updateOther(net, run, { remote: upstream.remote, name: upstream.name, local: ref.short });
+      if (res.outcome === "updated") repo.status = `Updated ${ref.short}`;
+      else if (res.outcome === "up-to-date") repo.status = `${ref.short} is up to date`;
+      else if (res.outcome === "not-fast-forward") repo.notice = notice("error", `${ref.short} cannot be fast-forwarded. Check it out and update it there.`);
+      else repo.notice = notice("error", "Update failed.", failureLines(res.failed));
+      return;
+    }
+    const fetched = await fetchBranch(net, run, upstream);
+    if (!fetched.ok) {
+      repo.notice = fetchFailure(fetched);
+      return;
+    }
+    const req = { op: "merge", args: mergeOidArgs(fetched.oid, fetched.short, ref.short), label: fetched.short, branch: ref.short };
+    view.busy.label = commandText(req.args);
+    cx.notify();
+    await runApply(view, repo, run, req, { saved: false });
   });
+}
+
+function pullInto(view, cx, repo, ref, op) {
+  const split = splitRemote(ref.short, repo.remotes);
+  const current = repo.head?.kind === "branch" ? repo.head.branch : null;
+  if (!current || locked(view, repo)) return;
+  if (!split) {
+    repo.notice = notice("error", "Update failed.", [`Could not tell which remote ${ref.short} belongs to.`]);
+    return;
+  }
+  startSync(view, cx, repo, `Pull ${ref.short}`, async (cx) => {
+    const fetched = await fetchBranch(netRunner(repo.root), gitRunner(repo.root), { remote: split.remote, name: split.branch, tracking: ref.name });
+    if (!fetched.ok) {
+      repo.notice = fetchFailure(fetched);
+      return;
+    }
+    const args = op === "rebase" ? rebaseArgs(fetched.oid) : mergeOidArgs(fetched.oid, fetched.short, current);
+    view.busy.label = commandText(args);
+    cx.notify();
+    await runApply(view, repo, gitRunner(repo.root), { op, args, label: fetched.short, branch: current }, { saved: false });
+  });
+}
+
+// An operation that changed nothing has no sentence to say, only the status line.
+function appliedIntro(repo, res, req, here) {
+  if (res.upToDate) {
+    repo.status = `${here} is up to date`;
+    return "";
+  }
+  return res.alreadyApplied ? alreadyTitle(req, here) : doneTitle(req, here);
 }
 
 function showApplied(view, repo, res, req) {
@@ -562,7 +679,8 @@ function showApplied(view, repo, res, req) {
   const op = OPS[req.op];
   switch (res.outcome) {
     case "done":
-      repo.notice = notice("info", doneTitle(req, here));
+      if (res.upToDate) repo.status = `${here} is up to date`;
+      else repo.notice = notice("info", doneTitle(req, here));
       break;
     case "already-applied":
       repo.notice = notice("info", alreadyTitle(req, here));
@@ -571,7 +689,12 @@ function showApplied(view, repo, res, req) {
       repo.status = `${op.noun} stopped on conflicts`;
       break;
     case "waiting":
-      repo.status = `${op.noun} stopped on conflicts; your changes are put back when it ends`;
+      repo.status = `${op.noun} stopped${res.conflicts?.length ? " on conflicts" : ""}; your changes are put back when it ends`;
+      if (!res.conflicts?.length && res.failed) repo.notice = notice("error", `${op.noun} stopped.`, failureLines(res.failed));
+      break;
+    case "stopped":
+      repo.status = "Rebase stopped";
+      repo.notice = notice("error", "Rebase stopped.", failureLines(res.failed));
       break;
     case "blocked":
       repo.notice = blockedNotice(view, repo, res, req);
@@ -580,11 +703,11 @@ function showApplied(view, repo, res, req) {
     case "restore-conflicts":
     case "saved":
     case "uncertain":
-      showRestored(repo, res, res.alreadyApplied ? alreadyTitle(req, here) : doneTitle(req, here));
+      showRestored(repo, res, appliedIntro(repo, res, req, here));
       break;
     case "not-clean":
       if (res.applied) {
-        showRestored(repo, res, res.alreadyApplied ? alreadyTitle(req, here) : doneTitle(req, here));
+        showRestored(repo, res, appliedIntro(repo, res, req, here));
       } else {
         repo.notice = notice("error", `${op.noun} did not start: another operation is in progress or files are still in conflict. On ${here}.`,
           cleanupLines({ ...res, backup: res.backup && { ...res.backup, kept: true } }));
@@ -613,7 +736,8 @@ function blockedNotice(view, repo, res, req) {
   const showFiles = () => {
     repo.notice = { ...repo.notice, lines: files, actions: repo.notice.actions.filter((a) => a.id !== "files") };
   };
-  return notice("error", `${op.noun} failed. Your local changes would be overwritten by ${req.op}.`, [], [
+  const title = req.op === "rebase" ? "Rebase failed. You have uncommitted changes." : `${op.noun} failed. Your local changes would be overwritten by ${req.op}.`;
+  return notice("error", title, [], [
     { id: "files", label: "Show Files", run: showFiles },
     { id: "retry", label: "Stash Changes and Retry", run: retry },
   ]);
@@ -676,24 +800,27 @@ const restoreRefusalText = {
   conflicted: "is still in conflict: choose Keep My Changes or Keep Committed",
 };
 
+// A rebase queued with steps that need an editor must be finished in the terminal: Continue would pass them silently.
+const operable = (progress) => Boolean(progress) && sequenceKinds.includes(progress.kind) && (progress.kind !== "rebase" || progress.controls);
+
 async function continueFlow(view, cx, repo) {
   const op = repo.progress?.kind;
-  if (!sequenceKinds.includes(op) || view.busy) return;
+  if (!operable(repo.progress) || view.busy) return;
   begin(view, repo, `Continue ${op}`, cx);
   await guarded(view, repo, cx, async () => {
     const run = gitRunner(repo.root);
-    const res = await continueOp(run, op, { readFile: (path) => readTextFile(`${repo.root}/${path}`) });
+    const res = await continueOp(run, op, { readFile: (path) => readTextFile(`${repo.root}/${path}`), isDir: isDir(repo.root) });
     await afterSequence(repo, run, op, res, "continue");
   });
 }
 
 async function endFlow(view, cx, repo, action) {
   const op = repo.progress?.kind;
-  if (!sequenceKinds.includes(op) || view.busy) return;
+  if (!operable(repo.progress) || view.busy) return;
   begin(view, repo, `${action === "skip" ? "Skip" : "Abort"} ${op}`, cx);
   await guarded(view, repo, cx, async () => {
     const run = gitRunner(repo.root);
-    await afterSequence(repo, run, op, await endOp(run, op, action), action);
+    await afterSequence(repo, run, op, await endOp(run, op, action, isDir(repo.root)), action);
   });
 }
 
@@ -708,7 +835,11 @@ async function afterSequence(repo, run, op, res, action) {
       repo.notice = notice("info", "Nothing left to commit after resolving.");
       return;
     case "conflicts":
-      repo.notice = notice("info", `${noun} stopped again on the next commit. On ${here}.`);
+      repo.notice = notice("info", op === "rebase" ? "Rebase stopped again on the next commit." : `${noun} stopped again on the next commit. On ${here}.`);
+      return;
+    case "stopped":
+      repo.status = "Rebase stopped";
+      repo.notice = notice("error", "Rebase stopped.", failureLines(res.failed));
       return;
     case "done":
       break;
@@ -722,7 +853,7 @@ async function afterSequence(repo, run, op, res, action) {
     repo.notice = notice("info", `${intro} On ${here}.`);
     return;
   }
-  showRestored(repo, asRestored(await restoreChanges(run, state.backup)), intro);
+  showRestored(repo, asRestored(await restoreChanges(run, state.backup, isDir(repo.root))), intro);
 }
 
 const asRestored = (res) => (res.outcome === "done" ? { ...res, outcome: "done-restored" } : res);
@@ -732,7 +863,7 @@ async function restoreFlow(view, cx, repo) {
   if (backup?.phase !== "saved" || locked(view, repo)) return;
   begin(view, repo, "Restore Changes", cx);
   await guarded(view, repo, cx, async () => {
-    showRestored(repo, asRestored(await restoreChanges(gitRunner(repo.root), backup)));
+    showRestored(repo, asRestored(await restoreChanges(gitRunner(repo.root), backup, isDir(repo.root))));
   });
 }
 
@@ -787,7 +918,7 @@ async function stashFlow(view, cx, repo) {
 }
 
 async function acceptFlow(view, cx, repo, entry, side, mode, label) {
-  if (view.busy) return;
+  if (view.busy || (repo.progress?.kind === "rebase" && !repo.progress.controls)) return;
   begin(view, repo, `${label}: ${entry.path}`, cx);
   await guarded(view, repo, cx, async () => {
     const res = await keepSide(gitRunner(repo.root), entry, side, mode);
@@ -818,10 +949,28 @@ async function mergeMessage(run, root) {
   }
 }
 
+// A file that cannot be read counts as missing, not as empty: an empty git-rebase-todo means nothing is left to do.
+async function readRebase(run) {
+  const readOne = async (name) => {
+    const located = await run(gitPathArgs(`rebase-merge/${name}`), { timeout: READ_TIMEOUT });
+    if (located.code !== 0) return null;
+    try {
+      return (await readTextFile(located.stdout.trim())) ?? null;
+    } catch {
+      return null;
+    }
+  };
+  const [refs, ...texts] = await Promise.all([run(refsArgs(), { timeout: READ_TIMEOUT }), ...REBASE_FILES.map(readOne)]);
+  const files = Object.fromEntries(REBASE_FILES.map((name, i) => [name, texts[i]]));
+  return rebaseProgress(files, refs.code === 0 ? parseRefs(refs.stdout) : []);
+}
+
 const withText = (state) => ({
   ...state,
   text: JSON.stringify([
     state.progress?.kind ?? null, state.progress?.target ?? null,
+    state.progress?.branch ?? null, state.progress?.onto ?? null, state.progress?.step ?? null, state.progress?.total ?? null,
+    state.progress?.commit ?? null, state.progress?.controls ?? null,
     state.unmerged.map((e) => [e.path, e.stages, e.oids, e.modes]), state.backups.map((b) => [b.ref, b.hash]),
   ]),
 });
@@ -837,7 +986,10 @@ export async function loadState(root) {
   // rev-parse --git-path prints a path whether or not the directory exists, so only `test -d` says a rebase is running.
   const [rebaseMerge, rebaseApply] = await Promise.all([dirExists(root, rebaseMergePath), dirExists(root, rebaseApplyPath)]);
   const mergeMsg = mergeHead.code === 0 ? await mergeMessage(run, root) : null;
-  const progress = progressState({ mergeHead, cherryPickHead, revertHead, rebaseMerge, rebaseApply, mergeMsg, unmerged });
+  let rebase = null;
+  if (rebaseMerge.code === 0) rebase = await readRebase(run);
+  else if (rebaseApply.code === 0) rebase = rebaseProgress({}, [], { apply: true });
+  const progress = progressState({ mergeHead, cherryPickHead, revertHead, rebaseMerge, rebaseApply, mergeMsg, unmerged, rebase });
   return withText({
     progress: progress.kind ? progress : null,
     unmerged: unmerged.code === 0 ? parseUnmerged(unmerged.stdout) : [],
@@ -875,14 +1027,23 @@ export async function settleLoaded(view, repo, state, cx) {
 
 function progressTitle(repo) {
   const { kind, target, conflicts } = repo.progress;
-  if (kind === "rebase") return "Rebase in progress · finish it in the terminal";
-  const base = kind === "merge" ? `Merging ${target} into ${currentName(repo)}` : `${OPS[kind].gerund} ${target}`;
+  if (kind === "rebase" && !repo.progress.controls) return "Rebase in progress · finish it in the terminal";
+  const base = kind === "rebase" ? rebaseTitle(repo.progress)
+    : kind === "merge" ? `Merging ${target} into ${currentName(repo)}` : `${OPS[kind].gerund} ${target}`;
   return `${base} · ${conflicts.length ? plural(conflicts.length, "conflicted file") : "no conflicts left"}`;
 }
 
 const spawned = (flow) => (cx) => cx.spawn(async (cx) => flow(cx));
 
 function openMergeWindow(repo, entry, mode) {
+  if (mode === "rebase") {
+    const { commit, branch, onto } = repo.progress;
+    openOverlay({
+      mod: "aidea", kind: "window", key: "aidea-merge", width: 0.9, height: 0.9, frame: "none",
+      props: { view: "merge", root: repo.root, path: entry.path, mode, commit, branch, onto },
+    });
+    return;
+  }
   const left = mode === "accept" ? `Yours (${currentName(repo)})` : "Your Changes";
   const right = mode === "accept" ? `Theirs (${repo.progress.target})` : "Committed";
   openOverlay({
@@ -913,6 +1074,12 @@ function conflictRows(view, repo, entries, choices, mode) {
 const ACCEPT = [
   { id: "yours", label: "Accept Yours", side: "ours", mode: "accept" },
   { id: "theirs", label: "Accept Theirs", side: "theirs", mode: "accept" },
+];
+
+// Mid-rebase "ours" is the commits already moved and "theirs" the commit being moved, the reverse of what the words say elsewhere.
+const REBASE_ACCEPT = [
+  { id: "yours", label: "Accept Yours", side: "theirs", mode: "accept" },
+  { id: "theirs", label: "Accept Theirs", side: "ours", mode: "accept" },
 ];
 
 // The stash's own conflict has the committed result as stage 2 and the saved change as stage 3.
@@ -948,7 +1115,8 @@ export function progressPanel(view, repo) {
     };
   }
   if (progress) {
-    const sequence = sequenceKinds.includes(progress.kind);
+    const sequence = operable(progress);
+    const rebasing = progress.kind === "rebase";
     const saved = backup?.phase === "saved"
       ? [`Your changes are still in the backup ${backup.ref}; they are put back once this is finished or abandoned.`]
       : [];
@@ -959,8 +1127,9 @@ export function progressPanel(view, repo) {
     ];
     return {
       ...base, kind: progress.kind, tone: progress.conflicts.length ? "conflict" : "info", title: progressTitle(repo),
-      lines: [...saved, ...extra], files: sequence ? conflictRows(view, repo, progress.conflicts, ACCEPT, "accept") : [],
+      lines: [...saved, ...extra], files: sequence ? conflictRows(view, repo, progress.conflicts, rebasing ? REBASE_ACCEPT : ACCEPT, rebasing ? "rebase" : "accept") : [],
       conflicts: progress.conflicts, target: progress.target, buttons,
+      ...(rebasing ? { step: progress.step, total: progress.total, controls: progress.controls } : {}),
     };
   }
   if (backup?.phase === "saved") {
