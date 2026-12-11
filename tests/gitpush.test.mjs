@@ -500,3 +500,14 @@ test("the commit list is capped and more says there are others", async (t) => {
   assert.equal(snap.commits.length, PUSH_LIST_MAX);
   assert.equal(snap.more, true);
 });
+
+test("syncBranch still reports updated when a tag has the branch's name", async (t) => {
+  const r = setup(t);
+  r.published("topic", 1);
+  remoteAhead(r, "topic");
+  commitFile(r.dir, "mine.txt", "m\n");
+  git(r.dir, "tag", "topic", "main");
+  const snap = await r.snapshot("topic");
+  const res = await syncBranch(r.run, r.run, snap, "merge", isDir);
+  assert.equal(res.outcome, "updated");
+});

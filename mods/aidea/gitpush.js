@@ -1,7 +1,6 @@
 import {
   PUSH_LIST_MAX,
   aheadBehindArgs,
-  headArgs,
   mergeOidArgs,
   parseAheadBehind,
   parseLog,
@@ -175,8 +174,8 @@ export async function syncBranch(net, run, snapshot, how, isDir) {
     : { op: "merge", args: mergeOidArgs(fetched.oid, fetched.short, branch), label: fetched.short };
   const applied = await applyChange(run, change, isDir);
   if (applied.outcome === "done") {
-    const head = await run(headArgs()[0]);
-    if (failed(head) || head.stdout.trim() !== branch) return { outcome: "moved" };
+    const head = await run(["symbolic-ref", "-q", "HEAD"]);
+    if (failed(head) || head.stdout.trim() !== branchRef(branch)) return { outcome: "moved" };
     return { outcome: "updated", snapshot: await readPushSnapshot(run, { branch }) };
   }
   if (["conflicts", "stopped", "blocked"].includes(applied.outcome)) return applied;
