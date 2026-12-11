@@ -100,6 +100,15 @@ export class MergeView {
     });
   }
 
+  titles() {
+    if (this.p.mode !== "rebase") return { left: this.p.left ?? "", right: this.p.right ?? "" };
+    const { commit, branch, onto } = this.p;
+    return {
+      left: commit ? `Rebasing ${commit.slice(0, 7)} from ${branch}` : `Rebasing from ${branch}`,
+      right: `Already rebased commits and commits from ${onto}`,
+    };
+  }
+
   settle(input) {
     let restoring = false;
     try {
@@ -633,11 +642,11 @@ export class MergeView {
       .child(div().w(3 + number + mark).flex_none())
       .child(div().flex_1().min_w(0).truncate().font_semibold().text_color(t.muted).child(label));
     const header = h_flex().w_full().h(26).flex_none().border_b(1).border_color(t.border).bg(t.chrome).text_size(11)
-      .child(head(this.p.left ?? ""))
+      .child(head(this.titles().left))
       .child(div().w(GUTTER).flex_none())
       .child(h_flex().flex_1().min_w(0).h_full().child(head("Result")).child(div().w(RESET).flex_none()))
       .child(div().w(GUTTER).flex_none())
-      .child(head(this.p.right ?? ""));
+      .child(head(this.titles().right));
 
     // The edit key bindings live in this context; the probe showed Escape handled here never reaches the root's on_key_down.
     const list = div().id("aidea-merge-list").key_context(EDIT_CTX).flex_1().min_h(0).relative().font_family(s.font_family).text_size(size)
