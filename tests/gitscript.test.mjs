@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   parseScript, pickLabel, pickCommit, treeRowText, commitLabels, scriptSnapshot, SNAPSHOT_COMMITS,
-  parseRefs, buildTree, flattenTree, refsByCommit, mergeAvailability,
+  parseRefs, buildTree, flattenTree, refsByCommit, mergeAvailability, syncMenuState,
 } from "../mods/aidea/git.js";
 
 const H1 = "1".repeat(40);
@@ -288,4 +288,69 @@ test("scriptSnapshot：一邊刪除的檔案 Merge… 是停用的", () => {
 test("scriptSnapshot：放回衝突的檔案按鈕依序是 Open、Merge…、Keep My Changes、Keep Committed", () => {
   const snap = filesSnapshot("restore", [{ path: "a.txt", stages: [1, 2, 3], oids: {}, modes: regular }], ["Keep My Changes", "Keep Committed"]);
   assert.deepEqual(snap.progress.files[0].buttons.map((b) => b.label), ["Open", "Merge…", "Keep My Changes", "Keep Committed"]);
+});
+
+// Mirrors how gitactions.js turns syncMenuState into menu items for the script's `menu` step.
+const syncItems = (ref, state) => (ref.kind === "local"
+  ? [{ id: "update", label: "Update", ...state.update }, { id: "push", label: "Push…", ...state.push }]
+  : [{ id: "pullMerge", ...state.pullMerge }, { id: "pullRebase", ...state.pullRebase }]);
+
+const localRef = { kind: "local", short: "feature", tracking: "refs/remotes/origin/feature", current: false };
+const remoteRef = { kind: "remote", short: "origin/feature", tracking: "", current: false };
+const onMain = { kind: "branch", branch: "main", hash: H1 };
+
+test("scriptSnapshot 的選單項目：本地分支的 Update 與 Push… 用完整標籤選得到，停用有原因", () => {
+  const free = syncMenuState(localRef, { head: onMain, blocked: false, inProgress: false, remotes: ["origin"] });
+  const items = syncItems(localRef, free);
+  assert.equal(pickLabel(items, "Update").item.id, "update");
+  assert.equal(pickLabel(items, "Push…").item.id, "push");
+  assert.equal(pickLabel(items, "Push").item.id, "push");
+  const busy = syncMenuState(localRef, { head: onMain, blocked: true, inProgress: false, remotes: ["origin"] });
+  assert.deepEqual(syncItems(localRef, busy).map((i) => [i.disabled, i.reason]), [[true, "Another operation is running"], [true, "Another operation is running"]]);
+  const none = syncMenuState({ ...localRef, tracking: "" }, { head: onMain, blocked: false, inProgress: false, remotes: [] });
+  assert.deepEqual(syncItems(localRef, none).map((i) => i.reason), ["No tracking branch", "No remotes"]);
+});
+
+test("scriptSnapshot 的選單項目：遠端分支的兩個 Pull 用 Merge、Rebase 區分", () => {
+  const free = syncMenuState(remoteRef, { head: onMain, blocked: false, inProgress: false, remotes: ["origin"] });
+  const items = syncItems(remoteRef, free);
+  assert.deepEqual(items.map((i) => i.label), ["Pull into 'main' Using Merge", "Pull into 'main' Using Rebase"]);
+  assert.equal(pickLabel(items, "Pull into 'main' Using Rebase").item.id, "pullRebase");
+  assert.match(pickLabel(items, "Pull").error, /more than one/);
+  const detached = syncMenuState(remoteRef, { head: { kind: "detached", hash: H1 }, blocked: false, inProgress: false, remotes: ["origin"] });
+  assert.deepEqual(syncItems(remoteRef, detached).map((i) => i.reason), ["Check out a branch first", "Check out a branch first"]);
+});
+
+const rebaseSnapshot = (extra) => scriptSnapshot({
+  repo: repoState(), rows: [], header: "", status: "", busy: null, bar: null, noticeButtons: [],
+  progress: { kind: "rebase", target: null, conflicts: [], backup: null, branch: "feature", onto: "origin/main", step: 2, total: 5, commit: null, ...extra.progress },
+  progressButtons: extra.buttons ?? [],
+  progressFiles: extra.files ?? [],
+});
+
+test("scriptSnapshot：rebase 進行中帶 step、total、controls 與三個按鈕", () => {
+  const entry = { path: "a.txt", stages: [1, 2, 3], oids: {}, modes: regular };
+  const snap = rebaseSnapshot({
+    progress: { controls: true, conflicts: [entry] },
+    buttons: ["Continue", "Skip", "Abort"],
+    files: [{ path: "a.txt", buttons: fileButtons(entry, ["Accept Yours", "Accept Theirs"]).map((b) => ({ label: b.label, disabled: Boolean(b.disabled) })) }],
+  });
+  assert.equal(snap.progress.kind, "rebase");
+  assert.equal(snap.progress.step, 2);
+  assert.equal(snap.progress.total, 5);
+  assert.equal(snap.progress.controls, true);
+  assert.deepEqual(snap.progress.buttons, ["Continue", "Skip", "Abort"]);
+  assert.deepEqual(snap.progress.files[0].buttons.map((b) => b.label), ["Open", "Merge…", "Accept Yours", "Accept Theirs"]);
+});
+
+test("scriptSnapshot：rebase 的 controls 是 false 時沒有按鈕、files 是空的", () => {
+  const snap = rebaseSnapshot({ progress: { controls: false } });
+  assert.equal(snap.progress.controls, false);
+  assert.deepEqual(snap.progress.buttons, []);
+  assert.deepEqual(snap.progress.files, []);
+});
+
+test("scriptSnapshot：其他種類的進行中提示沒有 step、total、controls", () => {
+  const snap = filesSnapshot("merge", [], []);
+  assert.equal("controls" in snap.progress, false);
 });
