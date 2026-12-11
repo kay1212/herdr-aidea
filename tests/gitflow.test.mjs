@@ -4,7 +4,19 @@ import { execFile, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { applyArgs, backupRef, blockedBy, conflictIdentity, mergeArgs, parseUnmerged } from "../mods/aidea/git.js";
+import {
+  REBASE_FILES,
+  applyArgs,
+  backupRef,
+  blockedBy,
+  conflictIdentity,
+  gitPathArgs,
+  mergeArgs,
+  mergeOidArgs,
+  parseUnmerged,
+  rebaseArgs,
+  rebaseProgress,
+} from "../mods/aidea/git.js";
 import { splitLines, toWorktree, worktreeForm } from "../mods/aidea/merge3.js";
 import {
   runPlan,
@@ -23,7 +35,14 @@ import {
   stashBackup,
   readMergeInput,
   applyMerged,
+  cleanStart,
+  fetchBranch,
+  inRebase,
+  readUpstream,
+  updateOther,
 } from "../mods/aidea/gitflow.js";
+
+const isDir = async (p) => fs.statSync(p, { throwIfNoEntry: false })?.isDirectory() ?? false;
 
 const ENV = {
   ...process.env,
@@ -795,7 +814,7 @@ const saveManually = (dir, op) => {
 test("applyChange cherry-picks a commit", async (t) => {
   const { dir, run } = applyRepo(t);
   const hash = onBranch(dir, "pick", { "a.txt": numbered({ 1: "1-pick" }) });
-  const res = await applyChange(run, pick(hash));
+  const res = await applyChange(run, pick(hash), isDir);
   assert.equal(res.outcome, "done");
   assert.equal(read(dir, "a.txt"), numbered({ 1: "1-pick" }));
   assert.equal(subject(dir), "pick");
@@ -805,7 +824,7 @@ test("applyChange cherry-picks a commit", async (t) => {
 test("applyChange reverts a commit", async (t) => {
   const { dir, run } = applyRepo(t);
   const hash = commitFiles(dir, { "a.txt": numbered({ 1: "1-x" }) }, "x");
-  const res = await applyChange(run, revert(hash));
+  const res = await applyChange(run, revert(hash), isDir);
   assert.equal(res.outcome, "done");
   assert.equal(read(dir, "a.txt"), numbered());
   assert.equal(subject(dir), 'Revert "x"');
@@ -815,7 +834,7 @@ test("applyChange merges a branch", async (t) => {
   const { dir, run } = applyRepo(t);
   onBranch(dir, "feat", { "a.txt": numbered({ 1: "1-feat" }) });
   commitFiles(dir, { "b.txt": numbered({ 10: "10-main" }) }, "main");
-  const res = await applyChange(run, merge("feat"));
+  const res = await applyChange(run, merge("feat"), isDir);
   assert.equal(res.outcome, "done");
   assert.equal(subject(dir), "Merge branch 'feat'");
   assert.equal(read(dir, "a.txt"), numbered({ 1: "1-feat" }));
@@ -825,7 +844,7 @@ test("applyChange cherry-pick with conflicts lists them and leaves the operation
   const { dir, run } = applyRepo(t);
   const hash = onBranch(dir, "pick", { "a.txt": numbered({ 1: "1-pick" }) });
   commitFiles(dir, { "a.txt": numbered({ 1: "1-main" }) }, "main");
-  const res = await applyChange(run, pick(hash));
+  const res = await applyChange(run, pick(hash), isDir);
   assert.equal(res.outcome, "conflicts");
   assert.deepEqual(res.conflicts.map(({ path, stages }) => ({ path, stages })), [{ path: "a.txt", stages: [1, 2, 3] }]);
   assert.equal(has(dir, "CHERRY_PICK_HEAD"), true);
@@ -835,7 +854,7 @@ test("applyChange revert with conflicts lists them and leaves the operation in p
   const { dir, run } = applyRepo(t);
   const hash = commitFiles(dir, { "a.txt": numbered({ 1: "1-x" }) }, "x");
   commitFiles(dir, { "a.txt": numbered({ 1: "1-y" }) }, "y");
-  const res = await applyChange(run, revert(hash));
+  const res = await applyChange(run, revert(hash), isDir);
   assert.equal(res.outcome, "conflicts");
   assert.deepEqual(res.conflicts.map(({ path, stages }) => ({ path, stages })), [{ path: "a.txt", stages: [1, 2, 3] }]);
   assert.equal(has(dir, "REVERT_HEAD"), true);
@@ -845,7 +864,7 @@ test("applyChange merge with conflicts lists them and leaves the operation in pr
   const { dir, run } = applyRepo(t);
   onBranch(dir, "feat", { "a.txt": numbered({ 1: "1-feat" }) });
   commitFiles(dir, { "a.txt": numbered({ 1: "1-main" }) }, "main");
-  const res = await applyChange(run, merge("feat"));
+  const res = await applyChange(run, merge("feat"), isDir);
   assert.equal(res.outcome, "conflicts");
   assert.deepEqual(res.conflicts.map(({ path, stages }) => ({ path, stages })), [{ path: "a.txt", stages: [1, 2, 3] }]);
   assert.equal(has(dir, "MERGE_HEAD"), true);
@@ -855,7 +874,7 @@ test("applyChange skips a cherry-pick whose changes are already in HEAD", async 
   const { dir, run } = applyRepo(t);
   const hash = onBranch(dir, "pick", { "a.txt": numbered({ 5: "5-same" }) });
   const before = commitFiles(dir, { "a.txt": numbered({ 5: "5-same" }) }, "same");
-  const res = await applyChange(run, pick(hash));
+  const res = await applyChange(run, pick(hash), isDir);
   assert.equal(res.outcome, "already-applied");
   assert.equal(has(dir, "CHERRY_PICK_HEAD"), false);
   assert.equal(git(dir, "rev-parse", "HEAD").trim(), before);
@@ -876,15 +895,15 @@ for (const op of ["cherry-pick", "revert"]) {
       spec = revert(hash);
     }
     const head = git(dir, "rev-parse", "HEAD").trim();
-    const started = await applyChange(run, spec);
+    const started = await applyChange(run, spec, isDir);
     assert.equal(started.outcome, "conflicts");
     const kept = await keepSide(run, started.conflicts[0], "ours", "op");
     assert.deepEqual(kept, { ok: true, failed: null });
-    const res = await continueOp(run, op, { readFile: reader(dir) });
+    const res = await continueOp(run, op, { readFile: reader(dir), isDir });
     assert.equal(res.outcome, "empty");
     const opHead = op === "cherry-pick" ? "CHERRY_PICK_HEAD" : "REVERT_HEAD";
     assert.equal(has(dir, opHead), true);
-    const ended = await endOp(run, op, "skip");
+    const ended = await endOp(run, op, "skip", isDir);
     assert.equal(ended.outcome, "done");
     assert.equal(has(dir, opHead), false);
     assert.equal(git(dir, "rev-parse", "HEAD").trim(), head);
@@ -924,9 +943,9 @@ for (const { name, setup } of refusals) {
   test(`Continue refuses ${name}; Accept Theirs lets it finish`, async (t) => {
     const { dir, run } = applyRepo(t);
     const { hash, file, reason } = setup(dir);
-    const started = await applyChange(run, pick(hash));
+    const started = await applyChange(run, pick(hash), isDir);
     assert.equal(started.outcome, "conflicts");
-    const res = await continueOp(run, "cherry-pick", { readFile: reader(dir) });
+    const res = await continueOp(run, "cherry-pick", { readFile: reader(dir), isDir });
     assert.equal(res.outcome, "refused");
     assert.deepEqual(res.refused, [{ path: file, reason }]);
     assert.equal(has(dir, "CHERRY_PICK_HEAD"), true);
@@ -934,7 +953,7 @@ for (const { name, setup } of refusals) {
 
     const kept = await keepSide(run, unmerged(dir)[0], "theirs", "op");
     assert.equal(kept.ok, true);
-    const done = await continueOp(run, "cherry-pick", { readFile: reader(dir) });
+    const done = await continueOp(run, "cherry-pick", { readFile: reader(dir), isDir });
     assert.equal(done.outcome, "done");
     assert.equal(has(dir, "CHERRY_PICK_HEAD"), false);
     assert.equal(subject(dir), "pick");
@@ -945,12 +964,12 @@ test("Continue refuses a text file that still has conflict markers, and adds it 
   const { dir, run } = applyRepo(t);
   onBranch(dir, "feat", { "a.txt": numbered({ 1: "1-feat" }) });
   commitFiles(dir, { "a.txt": numbered({ 1: "1-main" }) }, "main");
-  assert.equal((await applyChange(run, merge("feat"))).outcome, "conflicts");
-  const refused = await continueOp(run, "merge", { readFile: reader(dir) });
+  assert.equal((await applyChange(run, merge("feat"), isDir)).outcome, "conflicts");
+  const refused = await continueOp(run, "merge", { readFile: reader(dir), isDir });
   assert.equal(refused.outcome, "refused");
   assert.deepEqual(refused.refused, [{ path: "a.txt", reason: "markers" }]);
   write(dir, "a.txt", numbered({ 1: "1-both" }));
-  const res = await continueOp(run, "merge", { readFile: reader(dir) });
+  const res = await continueOp(run, "merge", { readFile: reader(dir), isDir });
   assert.equal(res.outcome, "done");
   assert.equal(has(dir, "MERGE_HEAD"), false);
   assert.equal(subject(dir), "Merge branch 'feat'");
@@ -1035,7 +1054,7 @@ for (const c of blockedCases) {
     c.local(dir);
     const head = git(dir, "rev-parse", "HEAD").trim();
     const before = status(dir);
-    const res = await applyChange(run, spec);
+    const res = await applyChange(run, spec, isDir);
     assert.equal(res.outcome, "blocked");
     assert.equal(res.kind, c.kind);
     assert.deepEqual(res.files, c.files);
@@ -1049,8 +1068,8 @@ test("Stash Changes and Retry cherry-picks and puts the changes back, leaving no
   const { dir, run } = applyRepo(t);
   const hash = onBranch(dir, "pick", { "a.txt": numbered({ 1: "1-pick" }) });
   change(dir, { "a.txt": numbered({ 10: "10-local" }) });
-  assert.equal((await applyChange(run, pick(hash))).outcome, "blocked");
-  const res = await applyWithChangesSaved(run, { ...pick(hash), token: OP_TOKEN });
+  assert.equal((await applyChange(run, pick(hash), isDir)).outcome, "blocked");
+  const res = await applyWithChangesSaved(run, { ...pick(hash), token: OP_TOKEN }, isDir);
   assert.equal(res.outcome, "done-restored");
   assert.equal(subject(dir), "pick");
   assert.equal(read(dir, "a.txt"), numbered({ 1: "1-pick", 10: "10-local" }));
@@ -1066,7 +1085,7 @@ test("Smart Merge merges and puts staged changes back as unstaged ones", async (
   commitFiles(dir, { "b.txt": numbered({ 10: "10-main" }) }, "main");
   change(dir, { "a.txt": numbered({ 5: "5-staged" }) });
   git(dir, "add", "a.txt");
-  const res = await applyWithChangesSaved(run, { ...merge("feat"), token: OP_TOKEN });
+  const res = await applyWithChangesSaved(run, { ...merge("feat"), token: OP_TOKEN }, isDir);
   assert.equal(res.outcome, "done-restored");
   assert.equal(subject(dir), "Merge branch 'feat'");
   assert.equal(read(dir, "a.txt"), numbered({ 1: "1-feat", 5: "5-staged" }));
@@ -1086,7 +1105,7 @@ const waitingRepo = (t) => {
 
 test("Stash Changes and Retry that stops on conflicts keeps the changes in saved/ until Continue, then puts them back", async (t) => {
   const { dir, run, hash } = waitingRepo(t);
-  const res = await applyWithChangesSaved(run, { ...pick(hash), token: OP_TOKEN });
+  const res = await applyWithChangesSaved(run, { ...pick(hash), token: OP_TOKEN }, isDir);
   assert.equal(res.outcome, "waiting");
   assert.deepEqual(res.conflicts.map(({ path, stages }) => ({ path, stages })), [{ path: "a.txt", stages: [1, 2, 3] }]);
   assert.equal(res.backup.phase, "saved");
@@ -1095,14 +1114,14 @@ test("Stash Changes and Retry that stops on conflicts keeps the changes in saved
   assert.equal(read(dir, "a.txt").includes("10-local"), false);
 
   await keepSide(run, res.conflicts[0], "theirs", "op");
-  const continued = await continueOp(run, "cherry-pick", { readFile: reader(dir) });
+  const continued = await continueOp(run, "cherry-pick", { readFile: reader(dir), isDir });
   assert.equal(continued.outcome, "done");
   assert.equal(has(dir, "CHERRY_PICK_HEAD"), false);
 
   const backups = await readBackups(run);
   assert.equal(backups.length, 1);
   assert.deepEqual(backups[0], res.backup);
-  const restored = await restoreChanges(run, backups[0]);
+  const restored = await restoreChanges(run, backups[0], isDir);
   assert.equal(restored.outcome, "done");
   assert.equal(read(dir, "a.txt"), numbered({ 1: "1-pick", 10: "10-local" }));
   assert.equal(aideaRefs(dir), "");
@@ -1110,12 +1129,12 @@ test("Stash Changes and Retry that stops on conflicts keeps the changes in saved
 
 test("Stash Changes and Retry that stops on conflicts puts the changes back after Abort", async (t) => {
   const { dir, run, hash } = waitingRepo(t);
-  const res = await applyWithChangesSaved(run, { ...pick(hash), token: OP_TOKEN });
+  const res = await applyWithChangesSaved(run, { ...pick(hash), token: OP_TOKEN }, isDir);
   assert.equal(res.outcome, "waiting");
-  const ended = await endOp(run, "cherry-pick", "abort");
+  const ended = await endOp(run, "cherry-pick", "abort", isDir);
   assert.equal(ended.outcome, "done");
   assert.equal(has(dir, "CHERRY_PICK_HEAD"), false);
-  const restored = await restoreChanges(run, res.backup);
+  const restored = await restoreChanges(run, res.backup, isDir);
   assert.equal(restored.outcome, "done");
   assert.equal(read(dir, "a.txt"), numbered({ 1: "1-main", 10: "10-local" }));
   assert.equal(status(dir), " M a.txt\n");
@@ -1132,7 +1151,7 @@ const restoreConflictRepo = (t, picked, local) => {
 
 test("putting changes back conflicts: Keep My Changes keeps the original change unstaged, Done leaves nothing staged", async (t) => {
   const { dir, run, hash } = restoreConflictRepo(t, { "a.txt": numbered({ 1: "1-pick" }) }, { "a.txt": numbered({ 1: "1-local" }) });
-  const res = await applyWithChangesSaved(run, { ...pick(hash), token: OP_TOKEN });
+  const res = await applyWithChangesSaved(run, { ...pick(hash), token: OP_TOKEN }, isDir);
   assert.equal(res.outcome, "restore-conflicts");
   assert.deepEqual(res.conflicts.map(({ path, stages }) => ({ path, stages })), [{ path: "a.txt", stages: [1, 2, 3] }]);
   assert.equal(res.backup.phase, "restoring");
@@ -1153,7 +1172,7 @@ test("putting changes back conflicts: Keep My Changes keeps the original change 
 
 test("putting changes back conflicts: Keep Committed keeps the result", async (t) => {
   const { dir, run, hash } = restoreConflictRepo(t, { "a.txt": numbered({ 1: "1-pick" }) }, { "a.txt": numbered({ 1: "1-local" }) });
-  const res = await applyWithChangesSaved(run, { ...pick(hash), token: OP_TOKEN });
+  const res = await applyWithChangesSaved(run, { ...pick(hash), token: OP_TOKEN }, isDir);
   assert.equal(res.outcome, "restore-conflicts");
   await keepSide(run, res.conflicts[0], "ours", "restore");
   assert.equal(read(dir, "a.txt"), numbered({ 1: "1-pick" }));
@@ -1168,7 +1187,7 @@ test("Done unstages the files that git stash apply merged cleanly next to a conf
     { "a.txt": numbered({ 1: "1-pick" }) },
     { "a.txt": numbered({ 1: "1-local" }), "b.txt": numbered({ 9: "9-local" }) },
   );
-  const res = await applyWithChangesSaved(run, { ...pick(hash), token: OP_TOKEN });
+  const res = await applyWithChangesSaved(run, { ...pick(hash), token: OP_TOKEN }, isDir);
   assert.equal(res.outcome, "restore-conflicts");
   await keepSide(run, res.conflicts[0], "theirs", "restore");
   assert.equal((await finishRestore(run, res.backup, [])).outcome, "done");
@@ -1179,7 +1198,7 @@ test("Done unstages the files that git stash apply merged cleanly next to a conf
 
 test("putting changes back over a deleted file: Keep My Changes leaves it untracked with the original change", async (t) => {
   const { dir, run, hash } = restoreConflictRepo(t, { "a.txt": null }, { "a.txt": numbered({ 1: "1-local" }) });
-  const res = await applyWithChangesSaved(run, { ...pick(hash), token: OP_TOKEN });
+  const res = await applyWithChangesSaved(run, { ...pick(hash), token: OP_TOKEN }, isDir);
   assert.equal(res.outcome, "restore-conflicts");
   assert.deepEqual(res.conflicts.map(({ path, stages }) => ({ path, stages })), [{ path: "a.txt", stages: [1, 3] }]);
   await keepSide(run, res.conflicts[0], "theirs", "restore");
@@ -1192,7 +1211,7 @@ test("putting changes back over a deleted file: Keep My Changes leaves it untrac
 
 test("putting changes back over a deleted file: Keep Committed deletes it", async (t) => {
   const { dir, run, hash } = restoreConflictRepo(t, { "a.txt": null }, { "a.txt": numbered({ 1: "1-local" }) });
-  const res = await applyWithChangesSaved(run, { ...pick(hash), token: OP_TOKEN });
+  const res = await applyWithChangesSaved(run, { ...pick(hash), token: OP_TOKEN }, isDir);
   assert.equal(res.outcome, "restore-conflicts");
   await keepSide(run, res.conflicts[0], "ours", "restore");
   assert.equal(exists(dir, "a.txt"), false);
@@ -1207,7 +1226,7 @@ test("Done keeps a staged-only version in the stash list before removing the bac
   change(dir, { "a.txt": numbered({ 5: "5-staged" }) });
   git(dir, "add", "a.txt");
   change(dir, { "a.txt": numbered(), "b.txt": numbered({ 1: "1-local" }) });
-  const res = await applyWithChangesSaved(run, { ...pick(hash), token: OP_TOKEN });
+  const res = await applyWithChangesSaved(run, { ...pick(hash), token: OP_TOKEN }, isDir);
   assert.equal(res.outcome, "restore-conflicts");
   assert.deepEqual(res.conflicts.map((c) => c.path), ["b.txt"]);
   await keepSide(run, res.conflicts[0], "theirs", "restore");
@@ -1221,7 +1240,7 @@ test("Done keeps a staged-only version in the stash list before removing the bac
 
 test("Done checks files edited by hand: refuses conflict markers, then unstages the resolved file", async (t) => {
   const { dir, run, hash } = restoreConflictRepo(t, { "a.txt": numbered({ 1: "1-pick" }) }, { "a.txt": numbered({ 1: "1-local" }) });
-  const res = await applyWithChangesSaved(run, { ...pick(hash), token: OP_TOKEN });
+  const res = await applyWithChangesSaved(run, { ...pick(hash), token: OP_TOKEN }, isDir);
   assert.equal(res.outcome, "restore-conflicts");
   const entry = res.conflicts[0];
   const refused = await finishRestore(run, res.backup, [{ ...entry, content: read(dir, "a.txt") }]);
@@ -1241,7 +1260,7 @@ test("a backup in saved/ with no operation in progress: Restore Changes puts it 
   const backup = saveManually(dir, "merge");
   const [found] = await readBackups(run);
   assert.deepEqual(found, backup);
-  const res = await restoreChanges(run, found);
+  const res = await restoreChanges(run, found, isDir);
   assert.equal(res.outcome, "done");
   assert.equal(read(dir, "a.txt"), numbered({ 10: "10-local" }));
   assert.equal(aideaRefs(dir), "");
@@ -1254,7 +1273,7 @@ test("putting changes back after a restart in the middle of the conflicts: back 
     { "a.txt": numbered({ 1: "1-pick" }), "b.txt": numbered({ 1: "1-pick" }) },
     { "a.txt": numbered({ 1: "1-local" }), "b.txt": numbered({ 1: "1-local" }) },
   );
-  const first = await applyWithChangesSaved(run, { ...pick(hash), token: OP_TOKEN });
+  const first = await applyWithChangesSaved(run, { ...pick(hash), token: OP_TOKEN }, isDir);
   assert.equal(first.outcome, "restore-conflicts");
   await keepSide(run, first.conflicts[0], "theirs", "restore");
 
@@ -1262,7 +1281,7 @@ test("putting changes back after a restart in the middle of the conflicts: back 
   assert.equal(found.phase, "restoring");
   assert.equal(found.hash, first.backup.hash);
   const before = status(dir);
-  const again = await restoreChanges(run, found);
+  const again = await restoreChanges(run, found, isDir);
   assert.equal(again.outcome, "wrong-phase");
   assert.equal(status(dir), before);
   assert.equal(git(dir, "rev-parse", found.ref).trim(), found.hash);
@@ -1282,7 +1301,7 @@ test("Restore Changes when git stash apply fails without conflicts (index.lock):
   const backup = saveManually(dir, "revert");
   const lock = path.join(dir, ".git", "index.lock");
   fs.writeFileSync(lock, "");
-  const res = await restoreChanges(run, backup);
+  const res = await restoreChanges(run, backup, isDir);
   assert.equal(res.outcome, "saved");
   assert.equal(res.backup.phase, "saved");
   assert.deepEqual(res.failed.command, ["stash", "apply", backup.hash]);
@@ -1292,7 +1311,7 @@ test("Restore Changes when git stash apply fails without conflicts (index.lock):
   assert.equal(aideaRefs(dir), `${backup.hash} commit\t${backup.ref}`);
 
   fs.rmSync(lock);
-  const retried = await restoreChanges(run, res.backup);
+  const retried = await restoreChanges(run, res.backup, isDir);
   assert.equal(retried.outcome, "done");
   assert.equal(read(dir, "a.txt"), numbered({ 10: "10-local" }));
   assert.equal(aideaRefs(dir), "");
@@ -1310,7 +1329,7 @@ test("a backup left in applying/ with the working tree unchanged goes back to sa
   assert.equal(res.outcome, "saved");
   assert.deepEqual(res.backup, saved);
   assert.equal(aideaRefs(dir), `${saved.hash} commit\t${saved.ref}`);
-  assert.equal((await restoreChanges(run, res.backup)).outcome, "done");
+  assert.equal((await restoreChanges(run, res.backup, isDir)).outcome, "done");
   assert.equal(read(dir, "a.txt"), numbered({ 10: "10-local" }));
 });
 
@@ -1326,7 +1345,7 @@ test("a backup left in applying/ with the working tree changed offers only Move 
   assert.equal(res.outcome, "uncertain");
   assert.equal(res.backup.ref, applyingRef);
   assert.equal(git(dir, "rev-parse", applyingRef).trim(), saved.hash);
-  assert.equal((await restoreChanges(run, res.backup)).outcome, "wrong-phase");
+  assert.equal((await restoreChanges(run, res.backup, isDir)).outcome, "wrong-phase");
 
   const stored = await stashBackup(run, res.backup, "cherry-pick");
   assert.equal(stored.outcome, "stored");
@@ -1359,7 +1378,7 @@ test("Restore Changes interrupted while git stash apply runs leaves the backup i
     }
     return run(args, opts);
   };
-  const res = await restoreChanges(killed, backup);
+  const res = await restoreChanges(killed, backup, isDir);
   assert.equal(res.outcome, "uncertain");
   assert.equal(res.backup.phase, "applying");
   assert.equal(git(dir, "rev-parse", backupRef("applying", "merge", OP_TOKEN)).trim(), backup.hash);
@@ -1373,7 +1392,7 @@ test("Stash Changes and Retry keeps the backup in saved/ when the reset fails", 
   const broken = (args, opts) => (args[0] === "reset"
     ? Promise.resolve({ code: 128, stdout: "", stderr: "nope" })
     : run(args, opts));
-  const res = await applyWithChangesSaved(broken, { ...pick(hash), token: OP_TOKEN });
+  const res = await applyWithChangesSaved(broken, { ...pick(hash), token: OP_TOKEN }, isDir);
   assert.equal(res.outcome, "failed");
   assert.equal(res.backup.phase, "saved");
   assert.equal(git(dir, "rev-parse", res.backup.ref).trim(), res.backup.hash);
@@ -1384,14 +1403,14 @@ test("Continue runs git with GIT_EDITOR=true", async (t) => {
   const { dir, run } = applyRepo(t);
   onBranch(dir, "feat", { "a.txt": numbered({ 1: "1-feat" }) });
   commitFiles(dir, { "a.txt": numbered({ 1: "1-main" }) }, "main");
-  assert.equal((await applyChange(run, merge("feat"))).outcome, "conflicts");
+  assert.equal((await applyChange(run, merge("feat"), isDir)).outcome, "conflicts");
   write(dir, "a.txt", numbered({ 1: "1-both" }));
   const seen = [];
   const watched = (args, opts) => {
     seen.push({ args, env: opts?.env });
     return run(args, opts);
   };
-  assert.equal((await continueOp(watched, "merge", { readFile: reader(dir) })).outcome, "done");
+  assert.equal((await continueOp(watched, "merge", { readFile: reader(dir), isDir })).outcome, "done");
   assert.deepEqual(seen.find((c) => c.args.includes("--continue")).env, ["GIT_EDITOR=true"]);
 });
 
@@ -1427,7 +1446,7 @@ test("moving a backup keeps both refs when checking the old one after a failed d
     if (args[0] === "rev-parse" && args.includes(saved.ref)) return Promise.resolve({ code: -1, stdout: "", stderr: "timed out" });
     return run(args, opts);
   };
-  const res = await restoreChanges(broken, saved);
+  const res = await restoreChanges(broken, saved, isDir);
   assert.equal(res.outcome, "saved");
   assert.equal(git(dir, "rev-parse", saved.ref).trim(), saved.hash);
   assert.equal(git(dir, "rev-parse", applyingRef).trim(), saved.hash);
@@ -1448,7 +1467,7 @@ test("Restore Changes over unmerged entries left by another command: not-clean, 
   const backup = saveManually(dir, "merge");
   popConflict(dir);
   const before = status(dir);
-  const res = await restoreChanges(run, backup);
+  const res = await restoreChanges(run, backup, isDir);
   assert.equal(res.outcome, "not-clean");
   assert.deepEqual(res.backup, backup);
   assert.equal(aideaRefs(dir), `${backup.hash} commit\t${backup.ref}`);
@@ -1463,7 +1482,7 @@ test("Restore Changes while a merge is in progress without conflicts: not-clean,
   git(dir, "merge", "-q", "--no-commit", "--no-ff", "feat");
   assert.equal(has(dir, "MERGE_HEAD"), true);
   const before = status(dir);
-  const res = await restoreChanges(run, backup);
+  const res = await restoreChanges(run, backup, isDir);
   assert.equal(res.outcome, "not-clean");
   assert.equal(aideaRefs(dir), `${backup.hash} commit\t${backup.ref}`);
   assert.equal(status(dir), before);
@@ -1474,7 +1493,7 @@ test("Restore Changes refused by git because a file it changes was edited since:
   const { dir, run } = applyRepo(t);
   const backup = saveManually(dir, "revert");
   change(dir, { "a.txt": numbered({ 3: "3-new" }) });
-  const res = await restoreChanges(run, backup);
+  const res = await restoreChanges(run, backup, isDir);
   assert.equal(res.outcome, "saved");
   assert.equal(res.backup.ref, backup.ref);
   assert.match(res.failed.result.stderr, /would be overwritten/);
@@ -1490,7 +1509,7 @@ test("Stash Changes and Retry during a merge in progress: not-clean, no reset, n
   git(dir, "merge", "-q", "--no-commit", "--no-ff", "feat");
   change(dir, { "a.txt": numbered({ 10: "10-local" }) });
   const before = status(dir);
-  const res = await applyWithChangesSaved(run, { ...pick(hash), token: OP_TOKEN });
+  const res = await applyWithChangesSaved(run, { ...pick(hash), token: OP_TOKEN }, isDir);
   assert.equal(res.outcome, "not-clean");
   assert.equal(res.backup, null);
   assert.equal(has(dir, "MERGE_HEAD"), true);
@@ -1503,11 +1522,11 @@ test("Continue and Done refuse a file in conflict on both sides that cannot be r
   const { dir, run } = applyRepo(t);
   onBranch(dir, "feat", { "a.txt": numbered({ 1: "1-feat" }) });
   commitFiles(dir, { "a.txt": numbered({ 1: "1-main" }) }, "main");
-  assert.equal((await applyChange(run, merge("feat"))).outcome, "conflicts");
+  assert.equal((await applyChange(run, merge("feat"), isDir)).outcome, "conflicts");
   const unreadable = async () => {
     throw new Error("EACCES");
   };
-  const res = await continueOp(run, "merge", { readFile: unreadable });
+  const res = await continueOp(run, "merge", { readFile: unreadable, isDir });
   assert.equal(res.outcome, "refused");
   assert.deepEqual(res.refused, [{ path: "a.txt", reason: "unreadable" }]);
 
@@ -1770,7 +1789,7 @@ test("applyMerged in accept mode writes the result and adds it; Continue then fi
   assert.equal(read(dir, "f.txt"), MERGED);
   assert.equal(git(dir, "ls-files", "-u"), "");
   assert.equal(git(dir, "cat-file", "blob", ":f.txt"), MERGED);
-  const done = await continueOp(run, "merge", { readFile: reader(dir) });
+  const done = await continueOp(run, "merge", { readFile: reader(dir), isDir });
   assert.equal(done.outcome, "done");
   assert.equal(has(dir, "MERGE_HEAD"), false);
   assert.equal(git(dir, "show", "HEAD:f.txt"), MERGED);
@@ -2046,7 +2065,7 @@ test("a1.txt and a[1].txt in conflict: reading, writing, keepSide and Continue t
   const markers = "<<<<<<< ours\nx\n=======\ny\n>>>>>>> theirs\n";
   write(continueTwin, "a1.txt", markers);
   write(continueTwin, "a[1].txt", MERGED);
-  const done = await continueOp(makeRun(continueTwin), "merge", { readFile: reader(continueTwin) });
+  const done = await continueOp(makeRun(continueTwin), "merge", { readFile: reader(continueTwin), isDir });
   assert.equal(done.outcome, "done");
   assert.equal(git(continueTwin, "show", "HEAD:a[1].txt"), MERGED);
   assert.equal(git(continueTwin, "show", "HEAD:a1.txt"), GLOB.ours["a1.txt"]);
@@ -2071,4 +2090,388 @@ test("a1.txt and a[1].txt in conflict after putting changes back: Done resets on
   assert.equal(entryOf(dir, "a[1].txt"), undefined);
   assert.deepEqual(entryOf(dir, "a1.txt"), plainEntry);
   assert.deepEqual(bytes(dir, "a1.txt"), plainBytes);
+});
+
+// ---- remote sync: fetch, update, rebase ----
+
+function remoteRepo(t) {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "aidea-gitflow-"));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const bare = path.join(base, "remote.git");
+  const dir = path.join(base, "work");
+  const other = path.join(base, "other");
+  git(base, "init", "-q", "--bare", "-b", "main", bare);
+  git(base, "init", "-q", "-b", "main", dir);
+  write(dir, "a.txt", numbered());
+  write(dir, "b.txt", numbered());
+  commitAll(dir, "base");
+  git(dir, "remote", "add", "origin", bare);
+  git(dir, "push", "-q", "-u", "origin", "main");
+  git(base, "clone", "-q", bare, other);
+  const run = makeRun(dir);
+  const head = (cwd) => git(cwd, "rev-parse", "HEAD").trim();
+  const target = { remote: "origin", name: "main", tracking: "refs/remotes/origin/main" };
+  const rebaseOnto = (oid) => ({ op: "rebase", args: rebaseArgs(oid), label: "origin/main" });
+  return { dir, other, bare, run, head, target, rebaseOnto };
+}
+
+const rebaseConflict = async (t, { localCommits = [{ "a.txt": numbered({ 1: "1-mine" }) }], remoteCommit = { "a.txt": numbered({ 1: "1-theirs" }) } } = {}) => {
+  const repo = remoteRepo(t);
+  const original = [];
+  for (const [i, files] of localCommits.entries()) original.push(commitFiles(repo.dir, files, `mine${i + 1}`));
+  commitFiles(repo.other, remoteCommit, "theirs");
+  git(repo.other, "push", "-q", "origin", "main");
+  const fetched = await fetchBranch(repo.run, repo.run, repo.target);
+  const started = await applyChange(repo.run, repo.rebaseOnto(fetched.oid), isDir);
+  return { ...repo, fetched, started, original };
+};
+
+const logSubjects = (dir) => git(dir, "log", "--format=%s").split("\n").filter(Boolean);
+
+test("fetchBranch returns the commit the remote branch is at", async (t) => {
+  const { other, run, head, target } = remoteRepo(t);
+  commitFiles(other, { "r.txt": "r\n" }, "remote");
+  git(other, "push", "-q", "origin", "main");
+  const res = await fetchBranch(run, run, target);
+  assert.deepEqual(res, { ok: true, oid: head(other), short: "origin/main" });
+});
+
+test("fetchBranch reports a failing fetch", async (t) => {
+  const { run, target } = remoteRepo(t);
+  const res = await fetchBranch(run, run, { ...target, remote: "nowhere" });
+  assert.equal(res.ok, false);
+  assert.equal(res.reason, "fetch");
+  assert.ok(res.failed);
+});
+
+test("fetchBranch reports unmapped when the fetch refspec does not cover the branch and leaves the tracking ref alone", async (t) => {
+  const { dir, other, run } = remoteRepo(t);
+  git(other, "switch", "-q", "-c", "topic");
+  commitFiles(other, { "t.txt": "t\n" }, "topic");
+  git(other, "push", "-q", "origin", "topic");
+  git(dir, "config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main");
+  const old = git(dir, "rev-parse", "HEAD").trim();
+  git(dir, "update-ref", "refs/remotes/origin/topic", old);
+  const res = await fetchBranch(run, run, { remote: "origin", name: "topic", tracking: "refs/remotes/origin/topic" });
+  assert.equal(res.ok, false);
+  assert.equal(res.reason, "unmapped");
+  assert.equal(git(dir, "rev-parse", "refs/remotes/origin/topic").trim(), old);
+});
+
+test("fetchBranch takes the branch when the remote also has a tag of the same name", async (t) => {
+  const { dir, other, run } = remoteRepo(t);
+  const tagged = git(other, "rev-parse", "HEAD").trim();
+  git(other, "tag", "v1", tagged);
+  git(other, "switch", "-q", "-c", "v1");
+  const onBranch = commitFiles(other, { "v.txt": "v\n" }, "branch v1");
+  git(other, "push", "-q", "origin", "refs/tags/v1", "refs/heads/v1");
+  const res = await fetchBranch(run, run, { remote: "origin", name: "v1", tracking: "refs/remotes/origin/v1" });
+  assert.equal(res.ok, true);
+  assert.equal(res.oid, onBranch);
+  assert.notEqual(res.oid, tagged);
+  assert.equal(git(dir, "rev-parse", "refs/remotes/origin/v1").trim(), onBranch);
+});
+
+test("updateOther fast-forwards another branch without touching HEAD or the working tree", async (t) => {
+  const { dir, other, run, head } = remoteRepo(t);
+  git(other, "switch", "-q", "-c", "dev");
+  git(other, "push", "-q", "origin", "dev");
+  git(dir, "fetch", "-q", "origin");
+  git(dir, "branch", "dev", "origin/dev");
+  commitFiles(other, { "d.txt": "d\n" }, "dev 2");
+  git(other, "push", "-q", "origin", "dev");
+  const before = head(dir);
+  const res = await updateOther(run, run, { remote: "origin", name: "dev", local: "dev" });
+  assert.deepEqual(res, { outcome: "updated" });
+  assert.equal(git(dir, "rev-parse", "dev").trim(), head(other));
+  assert.equal(head(dir), before);
+  assert.equal(status(dir), "");
+  assert.equal(exists(dir, "d.txt"), false);
+
+  const again = await updateOther(run, run, { remote: "origin", name: "dev", local: "dev" });
+  assert.deepEqual(again, { outcome: "up-to-date" });
+});
+
+test("updateOther refuses a branch that diverged and leaves one that is only ahead alone", async (t) => {
+  const { dir, other, run } = remoteRepo(t);
+  git(other, "switch", "-q", "-c", "dev");
+  git(other, "push", "-q", "origin", "dev");
+  git(dir, "fetch", "-q", "origin");
+  git(dir, "branch", "dev", "origin/dev");
+  git(dir, "switch", "-q", "dev");
+  const ahead = commitFiles(dir, { "mine.txt": "m\n" }, "mine");
+  git(dir, "switch", "-q", "main");
+  assert.deepEqual(await updateOther(run, run, { remote: "origin", name: "dev", local: "dev" }), { outcome: "up-to-date" });
+  assert.equal(git(dir, "rev-parse", "dev").trim(), ahead);
+
+  commitFiles(other, { "d.txt": "d\n" }, "dev 2");
+  git(other, "push", "-q", "origin", "dev");
+  assert.deepEqual(await updateOther(run, run, { remote: "origin", name: "dev", local: "dev" }), { outcome: "not-fast-forward" });
+  assert.equal(git(dir, "rev-parse", "dev").trim(), ahead);
+});
+
+test("updateOther reports a failing fetch", async (t) => {
+  const { run } = remoteRepo(t);
+  const res = await updateOther(run, run, { remote: "origin", name: "missing", local: "dev" });
+  assert.equal(res.outcome, "failed");
+  assert.ok(res.failed);
+});
+
+test("rebase onto the fetched commit puts the remote commits first without a merge commit", async (t) => {
+  const { dir, other, run, target, rebaseOnto } = remoteRepo(t);
+  commitFiles(dir, { "l.txt": "l\n" }, "local");
+  commitFiles(other, { "r.txt": "r\n" }, "remote");
+  git(other, "push", "-q", "origin", "main");
+  const fetched = await fetchBranch(run, run, target);
+  const res = await applyChange(run, rebaseOnto(fetched.oid), isDir);
+  assert.equal(res.outcome, "done");
+  assert.equal(res.upToDate, false);
+  assert.deepEqual(logSubjects(dir), ["local", "remote", "base"]);
+  assert.equal(git(dir, "rev-list", "--merges", "HEAD").trim(), "");
+
+  const again = await applyChange(run, rebaseOnto(fetched.oid), isDir);
+  assert.equal(again.outcome, "done");
+  assert.equal(again.upToDate, true);
+});
+
+test("merge of a commit already contained reports up to date", async (t) => {
+  const { dir, run, head } = remoteRepo(t);
+  const res = await applyChange(run, { op: "merge", args: mergeOidArgs(head(dir), "origin/main", "main"), label: "origin/main" }, isDir);
+  assert.equal(res.outcome, "done");
+  assert.equal(res.upToDate, true);
+});
+
+test("a rebase that stops on a conflict keeps the own commit as the Accept Yours side", async (t) => {
+  const { dir, run, started } = await rebaseConflict(t);
+  assert.equal(started.outcome, "conflicts");
+  const [entry] = started.conflicts;
+  const kept = await keepSide(run, entry, "theirs", "accept");
+  assert.equal(kept.ok, true);
+  const done = await continueOp(run, "rebase", { readFile: reader(dir), isDir });
+  assert.equal(done.outcome, "done");
+  assert.equal(read(dir, "a.txt"), numbered({ 1: "1-mine" }));
+  assert.deepEqual((await inRebase(run, isDir)), { active: false });
+});
+
+test("skip drops the conflicting commit and abort restores the branch", async (t) => {
+  const first = await rebaseConflict(t);
+  const skipped = await endOp(first.run, "rebase", "skip", isDir);
+  assert.equal(skipped.outcome, "done");
+  assert.deepEqual(logSubjects(first.dir), ["theirs", "base"]);
+
+  const second = await rebaseConflict(t);
+  const aborted = await endOp(second.run, "rebase", "abort", isDir);
+  assert.equal(aborted.outcome, "done");
+  assert.equal(git(second.dir, "rev-parse", "HEAD").trim(), second.original[0]);
+  assert.deepEqual(await inRebase(second.run, isDir), { active: false });
+});
+
+test("a rebase stops again on the next commit that conflicts", async (t) => {
+  const { dir, run, started } = await rebaseConflict(t, {
+    localCommits: [
+      { "a.txt": numbered({ 1: "1-mine" }) },
+      { "b.txt": numbered({ 5: "5-mine" }) },
+      { "a.txt": numbered({ 1: "1-mine", 10: "10-mine" }) },
+    ],
+    remoteCommit: { "a.txt": numbered({ 1: "1-theirs", 10: "10-theirs" }) },
+  });
+  assert.equal(started.outcome, "conflicts");
+  write(dir, "a.txt", numbered({ 1: "1-mine", 10: "10-theirs" }));
+  const next = await continueOp(run, "rebase", { readFile: reader(dir), isDir });
+  assert.equal(next.outcome, "conflicts");
+  assert.equal(next.conflicts[0].path, "a.txt");
+  assert.equal(read(dir, "b.txt"), numbered({ 5: "5-mine" }));
+});
+
+test("resolving to the upstream content continues the rebase instead of reporting an empty commit", async (t) => {
+  const { dir, run, started } = await rebaseConflict(t);
+  await keepSide(run, started.conflicts[0], "ours", "accept");
+  const done = await continueOp(run, "rebase", { readFile: reader(dir), isDir });
+  assert.equal(done.outcome, "done");
+  assert.deepEqual(logSubjects(dir), ["theirs", "base"]);
+});
+
+test("a rebase is blocked by staged or unstaged changes and by an index that differs only from HEAD", async (t) => {
+  for (const prepare of [
+    (dir) => write(dir, "b.txt", numbered({ 2: "dirty" })),
+    (dir) => {
+      write(dir, "b.txt", numbered({ 2: "dirty" }));
+      git(dir, "add", "b.txt");
+    },
+    (dir) => {
+      write(dir, "b.txt", numbered({ 2: "dirty" }));
+      git(dir, "add", "b.txt");
+      write(dir, "b.txt", numbered());
+    },
+  ]) {
+    const { dir, other, run, target, rebaseOnto } = remoteRepo(t);
+    commitFiles(dir, { "l.txt": "l\n" }, "local");
+    commitFiles(other, { "r.txt": "r\n" }, "remote");
+    git(other, "push", "-q", "origin", "main");
+    const fetched = await fetchBranch(run, run, target);
+    prepare(dir);
+    const before = git(dir, "rev-parse", "HEAD").trim();
+    const res = await applyChange(run, rebaseOnto(fetched.oid), isDir);
+    assert.equal(res.outcome, "blocked");
+    assert.equal(res.kind, "tracked");
+    assert.deepEqual(res.files, ["b.txt"]);
+    assert.equal(git(dir, "rev-parse", "HEAD").trim(), before);
+  }
+});
+
+test("applyWithChangesSaved rebases around uncommitted changes and puts them back", async (t) => {
+  const { dir, other, run, target, rebaseOnto } = remoteRepo(t);
+  commitFiles(dir, { "l.txt": "l\n" }, "local");
+  commitFiles(other, { "r.txt": "r\n" }, "remote");
+  git(other, "push", "-q", "origin", "main");
+  const fetched = await fetchBranch(run, run, target);
+  write(dir, "b.txt", numbered({ 2: "dirty" }));
+  const res = await applyWithChangesSaved(run, { ...rebaseOnto(fetched.oid), token: OP_TOKEN }, isDir);
+  assert.equal(res.outcome, "done-restored");
+  assert.equal(read(dir, "b.txt"), numbered({ 2: "dirty" }));
+  assert.deepEqual(logSubjects(dir), ["local", "remote", "base"]);
+  assert.equal(aideaRefs(dir), "");
+});
+
+test("applyWithChangesSaved keeps the saved changes while a rebase waits on a conflict", async (t) => {
+  const { dir, other, run, target, rebaseOnto } = remoteRepo(t);
+  commitFiles(dir, { "a.txt": numbered({ 1: "1-mine" }) }, "mine");
+  commitFiles(other, { "a.txt": numbered({ 1: "1-theirs" }) }, "theirs");
+  git(other, "push", "-q", "origin", "main");
+  const fetched = await fetchBranch(run, run, target);
+  write(dir, "b.txt", numbered({ 2: "dirty" }));
+  const res = await applyWithChangesSaved(run, { ...rebaseOnto(fetched.oid), token: OP_TOKEN }, isDir);
+  assert.equal(res.outcome, "waiting");
+  assert.equal(res.backup.phase, "saved");
+  assert.equal(read(dir, "b.txt"), numbered());
+  const ended = await endOp(run, "rebase", "abort", isDir);
+  assert.equal(ended.outcome, "done");
+  const restored = await restoreChanges(run, res.backup, isDir);
+  assert.equal(restored.outcome, "done");
+  assert.equal(read(dir, "b.txt"), numbered({ 2: "dirty" }));
+});
+
+test("rebase.autoStash and merge.autoStash do not hide changes from the blocked check", async (t) => {
+  const rebasing = remoteRepo(t);
+  commitFiles(rebasing.dir, { "l.txt": "l\n" }, "local");
+  commitFiles(rebasing.other, { "r.txt": "r\n" }, "remote");
+  git(rebasing.other, "push", "-q", "origin", "main");
+  git(rebasing.dir, "config", "rebase.autoStash", "true");
+  const fetched = await fetchBranch(rebasing.run, rebasing.run, rebasing.target);
+  write(rebasing.dir, "b.txt", numbered({ 2: "dirty" }));
+  const res = await applyChange(rebasing.run, rebasing.rebaseOnto(fetched.oid), isDir);
+  assert.equal(res.outcome, "blocked");
+  assert.equal(stashes(rebasing.dir).length, 0);
+
+  const merging = remoteRepo(t);
+  commitFiles(merging.other, { "b.txt": numbered({ 1: "1-theirs" }) }, "remote");
+  git(merging.other, "push", "-q", "origin", "main");
+  git(merging.dir, "config", "merge.autoStash", "true");
+  const got = await fetchBranch(merging.run, merging.run, merging.target);
+  write(merging.dir, "b.txt", numbered({ 1: "1-dirty" }));
+  const merged = await applyChange(merging.run, { op: "merge", args: mergeOidArgs(got.oid, got.short, "main"), label: "origin/main" }, isDir);
+  assert.equal(merged.outcome, "blocked");
+  assert.equal(stashes(merging.dir).length, 0);
+});
+
+test("cleanStart is not clean during a rebase even when every conflict was staged, and nothing is reset", async (t) => {
+  const { dir, run, started, rebaseOnto, fetched } = await rebaseConflict(t);
+  await keepSide(run, started.conflicts[0], "theirs", "accept");
+  git(dir, "add", "a.txt");
+  assert.deepEqual(await cleanStart(run, isDir), { clean: false });
+  const res = await applyWithChangesSaved(run, { ...rebaseOnto(fetched.oid), token: OP_TOKEN }, isDir);
+  assert.equal(res.outcome, "not-clean");
+  assert.equal((await inRebase(run, isDir)).active, true);
+  assert.equal(aideaRefs(dir), "");
+});
+
+test("a failing isDir is a failure, never a clean start", async (t) => {
+  const { run } = remoteRepo(t);
+  const broken = async () => {
+    throw new Error("stat failed");
+  };
+  const start = await cleanStart(run, broken);
+  assert.ok(start.failed);
+  assert.equal(start.clean, undefined);
+  assert.ok((await inRebase(run, broken)).failed);
+});
+
+test("inRebase finds the rebase from the git directory, whatever the process directory is", async (t) => {
+  const { dir, run } = await rebaseConflict(t);
+  assert.notEqual(path.resolve(process.cwd()), fs.realpathSync(dir));
+  assert.deepEqual(await inRebase(run, isDir), { active: true });
+});
+
+test("a rebase blocked in the middle by an untracked file is stopped, and abort returns to the branch", async (t) => {
+  const { dir, run, started, original } = await rebaseConflict(t, {
+    localCommits: [{ "a.txt": numbered({ 1: "1-mine" }) }, { "x.txt": "x\n" }],
+  });
+  await keepSide(run, started.conflicts[0], "theirs", "accept");
+  write(dir, "x.txt", "untracked\n");
+  const res = await continueOp(run, "rebase", { readFile: reader(dir), isDir });
+  assert.equal(res.outcome, "stopped");
+  assert.ok(res.failed);
+  assert.equal((await inRebase(run, isDir)).active, true);
+  const refused = await endOp(run, "rebase", "abort", isDir);
+  assert.equal(refused.outcome, "stopped");
+  fs.rmSync(path.join(dir, "x.txt"));
+  const ended = await endOp(run, "rebase", "abort", isDir);
+  assert.equal(ended.outcome, "done");
+  assert.equal(git(dir, "rev-parse", "HEAD").trim(), original[1]);
+  assert.equal(git(dir, "symbolic-ref", "--short", "HEAD").trim(), "main");
+});
+
+const rebaseFiles = (dir) => {
+  const files = {};
+  for (const name of REBASE_FILES) {
+    const file = execFileSync("git", gitPathArgs(`rebase-merge/${name}`), { cwd: dir, env: ENV, encoding: "utf8" }).trim();
+    if (fs.existsSync(file)) files[name] = fs.readFileSync(file, "utf8");
+  }
+  return files;
+};
+
+test("controls are off for an interactive rebase with a reword and on for a plain one", async (t) => {
+  const setup = () => ({
+    localCommits: [{ "a.txt": numbered({ 1: "1-mine" }) }, { "b.txt": numbered({ 5: "5-mine" }) }],
+  });
+  const plain = await rebaseConflict(t, setup());
+  assert.equal(rebaseProgress(rebaseFiles(plain.dir), []).controls, true);
+
+  const repo = remoteRepo(t);
+  commitFiles(repo.dir, { "a.txt": numbered({ 1: "1-mine" }) }, "mine1");
+  commitFiles(repo.dir, { "b.txt": numbered({ 5: "5-mine" }) }, "mine2");
+  commitFiles(repo.other, { "a.txt": numbered({ 1: "1-theirs" }) }, "theirs");
+  git(repo.other, "push", "-q", "origin", "main");
+  const fetched = await fetchBranch(repo.run, repo.run, repo.target);
+  const editing = (args, opts = {}) => repo.run(args, { ...opts, env: [...(opts.env ?? []), "GIT_SEQUENCE_EDITOR=sed -i.bak '2s/^pick/reword/'"] });
+  const started = await applyChange(editing, { op: "rebase", args: ["rebase", "-i", "--no-autostash", fetched.oid], label: "x" }, isDir);
+  assert.equal(started.outcome, "conflicts");
+  assert.equal(rebaseProgress(rebaseFiles(repo.dir), []).controls, false);
+});
+
+test("applyMerged in rebase mode takes the user's own commit as the left side and stages the result", async (t) => {
+  const { dir, run, started } = await rebaseConflict(t);
+  const [entry] = started.conflicts;
+  const identity = conflictIdentity(entry, "rebase");
+  assert.equal(identity.oids[1], entry.oids[3]);
+  const res = await applyMerged(run, { path: "a.txt", identity, mode: "rebase" }, () => {
+    write(dir, "a.txt", numbered({ 1: "1-merged" }));
+    return true;
+  });
+  assert.equal(res.outcome, "done");
+  assert.equal(git(dir, "ls-files", "-u").trim(), "");
+});
+
+test("readUpstream reads a remote branch, a local upstream and no upstream", async (t) => {
+  const { dir, run } = remoteRepo(t);
+  assert.deepEqual(await readUpstream(run, "main", "refs/remotes/origin/main"), {
+    remote: "origin",
+    name: "main",
+    tracking: "refs/remotes/origin/main",
+  });
+  git(dir, "branch", "feature", "main");
+  git(dir, "branch", "-q", "--set-upstream-to=main", "feature");
+  assert.deepEqual(await readUpstream(run, "feature", ""), { local: true });
+  git(dir, "branch", "lone", "main");
+  assert.equal(await readUpstream(run, "lone", ""), null);
 });
