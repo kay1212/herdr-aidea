@@ -10,10 +10,10 @@
 
 ## 3. 面板（`mods/aidea/gitactions.js`、`mods/aidea/gitview.js`、`mods/aidea/gitscript.js`、`tests/gitscript.test.mjs`）
 
-- [ ] 3.1 抽出 `runApply`，`applyFlow` 改用它；四個選單項目與停用原因；`Update`（目前與非目前分支）、兩種 `Pull into Current` 的流程與訊息；rebase 被擋住時的 `Show Files`／`Stash Changes and Retry`（design D1–D5）
-- [ ] 3.2 rebase 進行中：讀取細節（含 `done` 與 `git-rebase-todo`）、`withText` 納入進度欄位、按鈕與流程改看 `controls`、`controls` 為假時只顯示狀態、提示列、`Continue`／`Skip`／`Abort`、衝突檔案對調的按鈕組、以 `rebase` 模式打開合併視窗（design D6）
-- [ ] 3.3 `Push…` 打開推送視窗的呼叫（design D7）
-- [ ] 3.4 git-script：新選單項目、rebase 進行中的快照，`tests/gitscript.test.mjs` 補上（design D10）
+- [x] 3.1 抽出 `runApply`，`applyFlow` 改用它；四個選單項目與停用原因；`Update`（目前與非目前分支）、兩種 `Pull into Current` 的流程與訊息；rebase 被擋住時的 `Show Files`／`Stash Changes and Retry`（design D1–D5）
+- [x] 3.2 rebase 進行中：讀取細節（含 `done` 與 `git-rebase-todo`）、`withText` 納入進度欄位、按鈕與流程改看 `controls`、`controls` 為假時只顯示狀態、提示列、`Continue`／`Skip`／`Abort`、衝突檔案對調的按鈕組、以 `rebase` 模式打開合併視窗（design D6）
+- [x] 3.3 `Push…` 打開推送視窗的呼叫（design D7）
+- [x] 3.4 git-script：新選單項目、rebase 進行中的快照，`tests/gitscript.test.mjs` 補上（design D10）
 
 ## 4. 合併視窗的 rebase 模式（`mods/aidea/mergeview.js`）
 
