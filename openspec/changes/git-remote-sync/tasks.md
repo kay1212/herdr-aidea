@@ -27,7 +27,7 @@
 
 ## 6. 文件
 
-- [ ] 6.1 `docs/spec.md` GP 章新增條目（〔未驗證〕）、GP-81／GP-82 與 KI-39 改寫（rebase 不再只顯示狀態）、已知限制（要輸入的認證與 SSH passphrase 的逾時、沒有進度、`rebase-apply` 與停在 `pick` 以外的 rebase、多個 push URL、fetch 設定沒有涵蓋的分支、D9 留下的空檔）；`docs/internals.md` 第 12 節補上遠端指令的執行方式、rebase 兩邊的對應、推送視窗與 `syncBranch`；`RECIPE.md` 的按鈕、模組、props、git 子指令
+- [x] 6.1 `docs/spec.md` GP 章新增條目（〔未驗證〕）、GP-81／GP-82 與 KI-39 改寫（rebase 不再只顯示狀態）、已知限制（要輸入的認證與 SSH passphrase 的逾時、沒有進度、`rebase-apply` 與停在 `pick` 以外的 rebase、多個 push URL、fetch 設定沒有涵蓋的分支、D9 留下的空檔）；`docs/internals.md` 第 12 節補上遠端指令的執行方式、rebase 兩邊的對應、推送視窗與 `syncBranch`；`RECIPE.md` 的按鈕、模組、props、git 子指令
 
 ## 7. 安裝與實機確認（開始前停下來問 Kay）
 
