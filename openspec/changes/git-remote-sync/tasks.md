@@ -5,8 +5,8 @@
 
 ## 2. 流程（`mods/aidea/gitflow.js`、`tests/gitflow.test.mjs`）
 
-- [ ] 2.1 先寫測試（真實暫存 repo 加 bare 遠端）：`cleanStart` 認得 rebase（`isDir` 參數）、`attempt` 的 `upToDate` 與 rebase 的 `stopped`、`fetchBranch`（含 fetch 設定沒有涵蓋的分支、同名標籤）、非目前分支只領先、上游已刪的推送、新的目標被拒絕、`resolveTracking`（有上游、沒有上游而追蹤分支存在、自訂 fetch 對應、沒有對應）、取回期間切走分支、有修改的檔案清單（只在索引裡的修改）、autoStash 設定下仍回報被擋住、來源移動時不推、多個 push URL、`syncReady` 的兩次檢查、`syncBranch` 更新後不推送、`isDir` 的契約、設上游的兩個設定、更新非目前分支、rebase 的各種結果與 `Continue`／`Skip`／`Abort`、被修改擋住與 `applyWithChangesSaved`、rebase 衝突的選邊與 `applyMerged` 的 `rebase` 模式、推送的各種結果、`syncBranch`（design D3、D5、D6、D7、D8、D11）
-- [ ] 2.2 實作，測試全過
+- [x] 2.1 先寫測試（真實暫存 repo 加 bare 遠端）：`cleanStart` 認得 rebase（`isDir` 參數）、`attempt` 的 `upToDate` 與 rebase 的 `stopped`、`fetchBranch`（含 fetch 設定沒有涵蓋的分支、同名標籤）、非目前分支只領先、上游已刪的推送、新的目標被拒絕、`resolveTracking`（有上游、沒有上游而追蹤分支存在、自訂 fetch 對應、沒有對應）、取回期間切走分支、有修改的檔案清單（只在索引裡的修改）、autoStash 設定下仍回報被擋住、來源移動時不推、多個 push URL、`syncReady` 的兩次檢查、`syncBranch` 更新後不推送、`isDir` 的契約、設上游的兩個設定、更新非目前分支、rebase 的各種結果與 `Continue`／`Skip`／`Abort`、被修改擋住與 `applyWithChangesSaved`、rebase 衝突的選邊與 `applyMerged` 的 `rebase` 模式、推送的各種結果、`syncBranch`（design D3、D5、D6、D7、D8、D11）
+- [x] 2.2 實作，測試全過
 
 ## 3. 面板（`mods/aidea/gitactions.js`、`mods/aidea/gitview.js`、`mods/aidea/gitscript.js`、`tests/gitscript.test.mjs`）
 
