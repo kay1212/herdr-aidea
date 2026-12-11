@@ -2402,7 +2402,7 @@ test("inRebase finds the rebase from the git directory, whatever the process dir
   assert.deepEqual(await inRebase(run, isDir), { active: true });
 });
 
-test("a rebase blocked in the middle by an untracked file is stopped, and abort returns to the branch", async (t) => {
+test("a rebase blocked mid-way by an untracked file after a conflict is stopped, and abort needs the file removed", async (t) => {
   const { dir, run, started, original } = await rebaseConflict(t, {
     localCommits: [{ "a.txt": numbered({ 1: "1-mine" }) }, { "x.txt": "x\n" }],
   });
@@ -2429,6 +2429,28 @@ const rebaseFiles = (dir) => {
   }
   return files;
 };
+
+test("attempt: a rebase blocked at its start by an untracked file is stopped, not blocked, and abort keeps the file", async (t) => {
+  const { dir, other, run, target } = remoteRepo(t);
+  git(dir, "switch", "-q", "-c", "mine");
+  commitFiles(dir, { "x.txt": "x\n" }, "add x");
+  commitFiles(dir, { "g.txt": "g\n" }, "add g");
+  const original = commitFiles(dir, { "x.txt": null }, "delete x");
+  commitFiles(other, { "r.txt": "r\n" }, "remote");
+  git(other, "push", "-q", "origin", "main");
+  const fetched = await fetchBranch(run, run, target);
+  write(dir, "x.txt", "untracked\n");
+  const res = await applyChange(run, { op: "rebase", args: rebaseArgs(fetched.oid), label: "origin/main" }, isDir);
+  assert.match(res.failed.result.stderr, /untracked working tree files would be overwritten/);
+  assert.equal(res.outcome, "stopped");
+  assert.equal((await inRebase(run, isDir)).active, true);
+  assert.equal(rebaseProgress(rebaseFiles(dir), []).controls, true);
+  const ended = await endOp(run, "rebase", "abort", isDir);
+  assert.equal(ended.outcome, "done");
+  assert.equal(git(dir, "rev-parse", "HEAD").trim(), original);
+  assert.equal(git(dir, "symbolic-ref", "--short", "HEAD").trim(), "mine");
+  assert.equal(read(dir, "x.txt"), "untracked\n");
+});
 
 test("controls are off for an interactive rebase with a reword and on for a plain one", async (t) => {
   const setup = () => ({
