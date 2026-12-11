@@ -1,7 +1,7 @@
 ## 1. 參數、解析與判斷（`mods/aidea/git.js`、`tests/git.test.mjs`）
 
-- [ ] 1.1 先寫測試：`REFS_FORMAT` 加 `%(upstream)` 與 `parseRefs` 的欄位、上游與遠端分支的拆解（含上游是本地分支）、推送目標、`pushState` 的五種狀態、推送與強制推送的參數（來源是雜湊）、`parsePush` 的旗標、拒絕原因與結束碼、受保護分支、`rebaseArgs` 與 merge 參數（含 checkout 計畫的 `--ff-only`）的 `--no-autostash`、rebase 的 `sequenceArgs`、`rebaseProgress` 與 `controls`（含還沒做的步驟）、`pullLabel` 與選單寬度、`blockedBy` 的 rebase 訊息、四個新選單項目的停用與原因、`conflictIdentity`／`resolveArgs` 的 `rebase` 模式、備份 ref 的 `rebase`（design D1、D2、D5、D6、D7、D11）
-- [ ] 1.2 實作，測試全過
+- [x] 1.1 先寫測試：`REFS_FORMAT` 加 `%(upstream)` 與 `parseRefs` 的欄位、上游與遠端分支的拆解（含上游是本地分支）、推送目標、`pushState` 的五種狀態、推送與強制推送的參數（來源是雜湊）、`parsePush` 的旗標、拒絕原因與結束碼、受保護分支、`rebaseArgs` 與 merge 參數（含 checkout 計畫的 `--ff-only`）的 `--no-autostash`、rebase 的 `sequenceArgs`、`rebaseProgress` 與 `controls`（含還沒做的步驟）、`pullLabel` 與選單寬度、`blockedBy` 的 rebase 訊息、四個新選單項目的停用與原因、`conflictIdentity`／`resolveArgs` 的 `rebase` 模式、備份 ref 的 `rebase`（design D1、D2、D5、D6、D7、D11）
+- [x] 1.2 實作，測試全過
 
 ## 2. 流程（`mods/aidea/gitflow.js`、`tests/gitflow.test.mjs`）
 
