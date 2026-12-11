@@ -600,7 +600,7 @@ function fetchFailure(fetched) {
 }
 
 function updateBranch(view, cx, repo, ref) {
-  startSync(view, cx, repo, `Update ${ref.short}`, async () => {
+  startSync(view, cx, repo, `Update ${ref.short}`, async (cx) => {
     const run = gitRunner(repo.root);
     const upstream = await readUpstream(run, ref.short, ref.tracking);
     if (!upstream || upstream.local) {
@@ -636,7 +636,7 @@ function pullInto(view, cx, repo, ref, op) {
     repo.notice = notice("error", "Update failed.", [`Could not tell which remote ${ref.short} belongs to.`]);
     return;
   }
-  startSync(view, cx, repo, `Pull ${ref.short}`, async () => {
+  startSync(view, cx, repo, `Pull ${ref.short}`, async (cx) => {
     const fetched = await fetchBranch(netRunner(repo.root), gitRunner(repo.root), { remote: split.remote, name: split.branch, tracking: ref.name });
     if (!fetched.ok) {
       repo.notice = fetchFailure(fetched);
