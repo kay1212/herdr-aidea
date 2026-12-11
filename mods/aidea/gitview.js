@@ -411,8 +411,9 @@ export class GitView {
     const track = ref?.kind === "local" && ref.upstream
       ? [ref.ahead ? `↑${ref.ahead}` : "", ref.behind ? `↓${ref.behind}` : ""].filter(Boolean).join(" ")
       : "";
-    return h_flex().h(ROW).flex_none().pl(6 + row.depth * 12).pr(6).gap(4).items_center().cursor_pointer()
+    return h_flex().id(`aidea-git-tree-${row.key}`).h(ROW).flex_none().pl(6 + row.depth * 12).pr(6).gap(4).items_center().cursor_pointer()
       .when(selected, (el) => el.bg(t.selected))
+      .when(!selected, (el) => el.hover((s) => s.bg(t.hover)))
       .child(div().w(10).flex_none().text_size(9).text_color(t.dim).child(container ? (row.collapsed ? "▸" : "▾") : ""))
       .child(div().w(10).flex_none().text_size(9).text_color(t.accent).child(text.current ? "●" : ""))
       .child(div().flex_1().min_w(0).truncate()
@@ -444,8 +445,9 @@ export class GitView {
   commitRow(commit, t, repo) {
     const labels = G.commitLabels(commit, repo.byCommit, repo.head);
     const color = { head: t.ansi3 ?? t.accent, local: t.accent, remote: t.ansi4 ?? t.muted, tag: t.ansi3 ?? t.muted };
-    return h_flex().h(ROW).flex_none().px(8).gap(8).items_center().cursor_pointer()
+    return h_flex().id(`aidea-git-log-${commit.hash}`).h(ROW).flex_none().px(8).gap(8).items_center().cursor_pointer()
       .when(repo.commit === commit.hash, (el) => el.bg(t.selected))
+      .when(repo.commit !== commit.hash, (el) => el.hover((s) => s.bg(t.hover)))
       .child(h_flex().flex_1().min_w(0).gap(6).items_center().overflow_hidden()
         .child(div().min_w(0).truncate().text_color(commit.parents.length > 1 ? t.dim : t.foreground).child(commit.subject || " "))
         .when(labels.length > 0, (el) => el.child(h_flex().flex_1().min_w(0).gap(4).overflow_hidden()
@@ -490,8 +492,9 @@ export class GitView {
       .when(Boolean(detail.error), (el) => el.child(div().flex_none().px(10).py(4).text_size(11).text_color(t.blocked).child(detail.error)))
       .child(div().flex_1().min_h(0).relative()
         .child(v_virtual_list("aidea-git-files", files.length, ROW, (i) => files[i].path,
-          (range) => files.slice(range.start, range.end).map((file) => h_flex().h(ROW).flex_none().px(10).gap(8).items_center().cursor_pointer()
+          (range) => files.slice(range.start, range.end).map((file) => h_flex().id(`aidea-git-file-${file.path}`).h(ROW).flex_none().px(10).gap(8).items_center().cursor_pointer()
             .when(repo.file === file.path, (r) => r.bg(t.selected))
+            .when(repo.file !== file.path, (r) => r.hover((s) => s.bg(t.hover)))
             .child(div().flex_1().min_w(0).truncate().child(file.path))
             .when(file.binary, (r) => r.child(div().flex_none().text_size(11).text_color(t.dim).child("binary")))
             .when(!file.binary && file.add > 0, (r) => r.child(div().flex_none().text_size(11).text_color(t.ansi2).child(`+${file.add}`)))
