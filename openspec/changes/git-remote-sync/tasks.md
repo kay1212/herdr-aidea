@@ -17,7 +17,7 @@
 
 ## 4. 合併視窗的 rebase 模式（`mods/aidea/mergeview.js`）
 
-- [ ] 4.1 `mode: "rebase"`：左右對應、標成已解決的方式、「不能在這裡合併」的指引文字（design D6）
+- [x] 4.1 `mode: "rebase"`：左右對應、標成已解決的方式、「不能在這裡合併」的指引文字（design D6）
 
 ## 5. 推送視窗（`mods/aidea/pushview.js`、`mods/aidea/main.js`）
 
