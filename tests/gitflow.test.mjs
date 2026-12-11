@@ -38,6 +38,7 @@ import {
   cleanStart,
   fetchBranch,
   inRebase,
+  onBranch as onBranchFlow,
   readUpstream,
   updateOther,
 } from "../mods/aidea/gitflow.js";
@@ -2343,6 +2344,7 @@ test("applyWithChangesSaved keeps the saved changes while a rebase waits on a co
   const res = await applyWithChangesSaved(run, { ...rebaseOnto(fetched.oid), token: OP_TOKEN }, isDir);
   assert.equal(res.outcome, "waiting");
   assert.equal(res.backup.phase, "saved");
+  assert.match(git(dir, "for-each-ref", "--format=%(refname)", "refs/aidea/apply/saved/"), /refs\/aidea\/apply\/saved\//);
   assert.equal(read(dir, "b.txt"), numbered());
   const ended = await endOp(run, "rebase", "abort", isDir);
   assert.equal(ended.outcome, "done");
@@ -2496,4 +2498,98 @@ test("readUpstream reads a remote branch, a local upstream and no upstream", asy
   assert.deepEqual(await readUpstream(run, "feature", ""), { local: true });
   git(dir, "branch", "lone", "main");
   assert.equal(await readUpstream(run, "lone", ""), null);
+});
+
+// ---- final review fixes ----
+
+const brokenRun = (run, match, result = { code: 2, stdout: "", stderr: "boom" }) => async (args, opts) => (match(args) ? result : run(args, opts));
+
+test("onBranch: on the branch, on another branch, detached, and with a tag of the same name", async (t) => {
+  const { dir, run } = remoteRepo(t);
+  assert.deepEqual(await onBranchFlow(run, "main"), { ok: true });
+  git(dir, "switch", "-q", "-c", "feature");
+  assert.deepEqual(await onBranchFlow(run, "main"), { ok: false });
+  assert.deepEqual(await onBranchFlow(run, "feature"), { ok: true });
+  git(dir, "tag", "main");
+  git(dir, "switch", "-q", "--detach", "HEAD");
+  assert.deepEqual(await onBranchFlow(run, "main"), { ok: false });
+  assert.deepEqual(await onBranchFlow(run, "feature"), { ok: false });
+});
+
+test("onBranch when git fails: failed", async (t) => {
+  const { run } = remoteRepo(t);
+  const res = await onBranchFlow(brokenRun(run, (args) => args[0] === "symbolic-ref"), "main");
+  assert.equal(res.ok, undefined);
+  assert.equal(res.failed.result.stderr, "boom");
+});
+
+test("readUpstream when the config read fails for another reason than unset: failed", async (t) => {
+  const { run } = remoteRepo(t);
+  const broken = brokenRun(run, (args) => args.includes("config"), { code: -1, stdout: "", stderr: "timed out" });
+  const res = await readUpstream(broken, "main", "refs/remotes/origin/main");
+  assert.equal(res.failed.result.stderr, "timed out");
+  const other = brokenRun(run, (args) => args.includes("config") && args.at(-1).endsWith(".merge"), { code: 128, stdout: "", stderr: "bad config" });
+  assert.equal((await readUpstream(other, "main", "refs/remotes/origin/main")).failed.result.code, 128);
+});
+
+async function divergedDev(t) {
+  const repo = remoteRepo(t);
+  const { dir, other } = repo;
+  git(other, "switch", "-q", "-c", "dev");
+  git(other, "push", "-q", "origin", "dev");
+  git(dir, "fetch", "-q", "origin");
+  git(dir, "branch", "dev", "origin/dev");
+  git(dir, "switch", "-q", "dev");
+  commitFiles(dir, { "mine.txt": "m\n" }, "mine");
+  git(dir, "switch", "-q", "main");
+  commitFiles(other, { "d.txt": "d\n" }, "dev 2");
+  git(other, "push", "-q", "origin", "dev");
+  return repo;
+}
+
+test("updateOther when the ancestor check fails for another reason than not-an-ancestor: failed", async (t) => {
+  const { run } = await divergedDev(t);
+  const broken = brokenRun(run, (args) => args[0] === "merge-base", { code: 128, stdout: "", stderr: "bad object" });
+  const res = await updateOther(broken, broken, { remote: "origin", name: "dev", local: "dev" });
+  assert.equal(res.outcome, "failed");
+  assert.equal(res.failed.result.stderr, "bad object");
+});
+
+test("updateOther when reading the local ref after a successful fetch fails: failed", async (t) => {
+  const { dir, other, run } = remoteRepo(t);
+  git(other, "switch", "-q", "-c", "dev");
+  git(other, "push", "-q", "origin", "dev");
+  git(dir, "fetch", "-q", "origin");
+  git(dir, "branch", "dev", "origin/dev");
+  commitFiles(other, { "d.txt": "d\n" }, "dev 2");
+  git(other, "push", "-q", "origin", "dev");
+  let reads = 0;
+  const flaky = async (args, opts) => {
+    if (args[0] === "rev-parse" && args.at(-1) === "refs/heads/dev" && ++reads === 2) return { code: 128, stdout: "", stderr: "gone" };
+    return run(args, opts);
+  };
+  const res = await updateOther(flaky, flaky, { remote: "origin", name: "dev", local: "dev" });
+  assert.equal(res.outcome, "failed");
+});
+
+test("a rebase that stops and then cannot be inspected keeps git's own message and is never clean", async (t) => {
+  const repo = remoteRepo(t);
+  commitFiles(repo.dir, { "a.txt": numbered({ 1: "1-mine" }) }, "mine");
+  commitFiles(repo.other, { "a.txt": numbered({ 1: "1-theirs" }) }, "theirs");
+  git(repo.other, "push", "-q", "origin", "main");
+  const fetched = await fetchBranch(repo.run, repo.run, repo.target);
+  const broken = brokenRun(repo.run, (args) => args.includes("--git-path"), { code: 128, stdout: "", stderr: "no git path" });
+  const res = await applyChange(broken, repo.rebaseOnto(fetched.oid), isDir);
+  assert.equal(res.outcome, "failed");
+  assert.match(res.failed.result.stderr, /CONFLICT|could not apply/);
+  assert.equal(res.stateFailed.result.stderr, "no git path");
+});
+
+test("fetchBranch still returns the commit with fetch.writeFetchHEAD=false", async (t) => {
+  const { dir, other, run, head, target } = remoteRepo(t);
+  git(dir, "config", "fetch.writeFetchHEAD", "false");
+  commitFiles(other, { "r.txt": "r\n" }, "remote");
+  git(other, "push", "-q", "origin", "main");
+  const res = await fetchBranch(run, run, target);
+  assert.deepEqual(res, { ok: true, oid: head(other), short: "origin/main" });
 });

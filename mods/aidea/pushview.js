@@ -3,7 +3,7 @@ import { v_flex, h_flex, Scrollbar, v_virtual_list } from "gpui-base";
 import { openOverlay, closeOverlay, notify, shared, settings, theme } from "herdr";
 import { readPushSnapshot, push, syncBranch } from "./gitpush.js";
 import { formatDate, PUSH_LIST_MAX } from "./git.js";
-import { button, gitRunner, netRunner, isDir } from "./gitactions.js";
+import { button, failureLines, gitRunner, netRunner, isDir } from "./gitactions.js";
 import { answersDelete } from "./tree.js";
 
 const LIST_ID = "aidea-push-rows";
@@ -12,17 +12,6 @@ const MORE_KEY = "more";
 const token = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const thrown = (error) => ({ command: null, result: { code: -1, stdout: "", stderr: String(error?.message ?? error) } });
-
-function failureLines(failure) {
-  const lines = failure.command ? [`$ git ${failure.command.join(" ")}`] : [];
-  const result = failure.result ?? {};
-  for (const stream of [result.stderr, result.stdout]) {
-    const text = (stream ?? "").replace(/\s+$/, "");
-    if (text) lines.push(...text.split("\n"));
-  }
-  if (lines.length <= (failure.command ? 1 : 0)) lines.push(`(exit code ${result.code}, no output)`);
-  return lines;
-}
 
 // Exit code -1 from git push itself means it timed out or could not be waited on, so the remote may already hold the commits.
 const pushFailureLines = (failure) => (failure.command?.[0] === "push" && failure.result?.code === -1
@@ -43,6 +32,7 @@ export class PushView {
     this.failure = null;
     this.lines = [];
     this.mono = false;
+    this.plain = 0;
     this.rejection = null;
     this.pending = null;
     this.from = null;
@@ -80,10 +70,12 @@ export class PushView {
     return more ? `${PUSH_LIST_MAX}+ commits` : plural(commits.length, "commit");
   }
 
-  show(lines, mono = false) {
+  // With `mono`, every line after the first `plain` ones is git's own output and is drawn in the editor font.
+  show(lines, mono = false, plain = 0) {
     this.phase = "message";
     this.lines = lines;
     this.mono = mono;
+    this.plain = plain;
   }
 
   settle(snapshot, note) {
@@ -124,7 +116,11 @@ export class PushView {
       } catch (error) {
         res = { outcome: "failed", failed: thrown(error) };
       }
-      this.pushed(res, snapshot, force);
+      try {
+        this.pushed(res, snapshot, force);
+      } catch (error) {
+        this.show(failureLines(thrown(error)), true);
+      }
       cx.notify();
     });
   }
@@ -134,7 +130,7 @@ export class PushView {
     const { remote, name } = snapshot.target;
     if (res.outcome === "pushed") {
       if (res.upstreamFailed) {
-        this.show(["Pushed, but the upstream was not set.", ...failureLines(res.upstreamFailed)], true);
+        this.show(["Pushed, but the upstream was not set.", ...failureLines(res.upstreamFailed)], true, 1);
         return;
       }
       const title = res.flag === "=" ? "Everything is up to date"
@@ -189,6 +185,7 @@ export class PushView {
     this.pending = null;
     // The answer was given for the commits on screen then; if the window has moved on since, it no longer applies.
     if (this.snapshot !== pending.snapshot || (this.phase !== "ready" && this.phase !== "rejected")) return;
+    if (this.forceState().disabled) return;
     this.startPush(cx, true);
     cx.spawn(async (cx) => {
       await cx.sleep(1);
@@ -229,7 +226,9 @@ export class PushView {
     } else if (outcome === "conflicts" || outcome === "stopped") {
       this.show(["The update stopped. Finish it in agita, then push again."]);
     } else if (outcome === "blocked") {
-      this.show(["You have uncommitted changes. Update the branch in agita (it can stash them), then push again."]);
+      this.show([res.kind === "untracked"
+        ? "Untracked files are in the way. Move them, update the branch in agita, then push again."
+        : "You have uncommitted changes. Update the branch in agita (it can stash them), then push again."]);
     } else if (outcome === "moved") {
       this.show(["The repository changed during the update. Check agita, then push again."]);
     } else if (outcome === "unmapped") {
@@ -298,13 +297,20 @@ export class PushView {
       : this.phase === "unsupported" ? [this.reason]
         : this.phase === "failed" ? failureLines(this.failure)
           : this.lines;
-    const mono = this.phase === "failed" || (this.phase === "message" && this.mono);
+    const monoFrom = this.phase === "failed" ? 0 : this.phase === "message" && this.mono ? this.plain : lines.length;
     const closable = this.phase !== "loading";
+    const unsupported = this.phase === "unsupported";
     return body
       .child(v_flex().id("aidea-push-notice").flex_1().min_h(0).p(16).gap(6).overflow_y_scroll()
-        .when(mono, (el) => el.font_family(s.font_family))
-        .children(lines.map((line, i) => div().text_color(i === 0 ? t.foreground : t.muted).child(line))))
-      .child(this.footer(t, null, closable ? [this.tool(t, "close", "Close", () => this.close())] : []));
+        .children(lines.map((line, i) => div().text_color(i === 0 ? t.foreground : t.muted)
+          .when(i >= monoFrom, (el) => el.font_family(s.font_family)).child(line))))
+      .child(this.footer(t, null, [
+        ...(closable ? [this.tool(t, "close", "Close", () => this.close())] : []),
+        ...(unsupported ? [
+          this.tool(t, "force", "Force Push", () => {}, { disabled: true }),
+          this.tool(t, "push", "Push", () => {}, { disabled: true }),
+        ] : []),
+      ]));
   }
 
   renderRejected(body, t) {

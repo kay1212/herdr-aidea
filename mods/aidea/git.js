@@ -557,8 +557,9 @@ export function parseUpstream({ remote, merge, tracking }) {
   return { remote: remoteName, name: mergeRef.slice("refs/heads/".length), tracking };
 }
 
-export const fetchBranchArgs = (remote, name) => ["fetch", remote, `refs/heads/${name}`];
-export const fetchIntoArgs = (remote, name, local) => ["fetch", remote, `refs/heads/${name}:refs/heads/${local}`];
+// FETCH_HEAD is read after the fetch, and fetch.writeFetchHEAD=false in a user's config would leave it stale.
+export const fetchBranchArgs = (remote, name) => ["fetch", "--write-fetch-head", remote, `refs/heads/${name}`];
+export const fetchIntoArgs = (remote, name, local) => ["fetch", "--write-fetch-head", remote, `refs/heads/${name}:refs/heads/${local}`];
 
 // The default message for merging a bare hash is "Merge commit '<hash>'", so the one git writes for a branch is spelled out.
 export const mergeOidArgs = (oid, short, current) => [
@@ -580,7 +581,8 @@ export const REBASE_FILES = ["head-name", "onto", "msgnum", "end", "stopped-sha"
 
 const stepWords = (text) => text.split("\n").map((line) => line.trim()).filter((line) => line && !line.startsWith("#")).map((line) => line.split(/\s+/)[0]);
 
-// Buttons are offered only when Continue with GIT_EDITOR=true cannot skip past a step that needs the user: every step done or waiting is a plain pick.
+// Buttons are offered only when Continue with GIT_EDITOR=true cannot skip past a step that needs the user: the stopped step
+// is a pick and every waiting step is a pick or an update-ref (written when rebase.updateRefs is on, and needs no editor).
 export function rebaseProgress(files, refs, { apply = false } = {}) {
   const text = (name) => (typeof files[name] === "string" ? files[name].trim() : null);
   const headName = text("head-name");
@@ -602,7 +604,7 @@ export function rebaseProgress(files, refs, { apply = false } = {}) {
     step: number("msgnum"),
     total: number("end"),
     commit: stopped || null,
-    controls: !apply && readable && done !== null && done.at(-1) === "pick" && todo !== null && todo.every((word) => word === "pick"),
+    controls: !apply && readable && done !== null && done.at(-1) === "pick" && todo !== null && todo.every((word) => word === "pick" || word === "update-ref"),
   };
 }
 

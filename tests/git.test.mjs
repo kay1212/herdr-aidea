@@ -728,8 +728,8 @@ test("upstreamConfigArgs、fetchBranchArgs、fetchIntoArgs、gitPathArgs、chang
     ["--no-optional-locks", "config", "--get", "branch.feat/x.remote"],
     ["--no-optional-locks", "config", "--get", "branch.feat/x.merge"],
   ]);
-  assert.deepEqual(fetchBranchArgs("origin", "main"), ["fetch", "origin", "refs/heads/main"]);
-  assert.deepEqual(fetchIntoArgs("origin", "main", "dev"), ["fetch", "origin", "refs/heads/main:refs/heads/dev"]);
+  assert.deepEqual(fetchBranchArgs("origin", "main"), ["fetch", "--write-fetch-head", "origin", "refs/heads/main"]);
+  assert.deepEqual(fetchIntoArgs("origin", "main", "dev"), ["fetch", "--write-fetch-head", "origin", "refs/heads/main:refs/heads/dev"]);
   assert.deepEqual(gitPathArgs("rebase-merge"), ["--no-optional-locks", "rev-parse", "--path-format=absolute", "--git-path", "rebase-merge"]);
   assert.deepEqual(changedFilesArgs(), [["diff", "--cached", "--name-only", "--no-renames", "-z"], ["diff", "--name-only", "--no-renames", "-z"]]);
 });
@@ -778,6 +778,9 @@ test("rebaseProgress：controls 的條件", () => {
   assert.equal(controls({ "git-rebase-todo": null }), false);
   assert.equal(controls({ "git-rebase-todo": "pick b\nreword c # x\n" }), false);
   assert.equal(controls({ "git-rebase-todo": "# Rebase abc\n\n# comment\n" }), true);
+  assert.equal(controls({ "git-rebase-todo": "pick b\nupdate-ref refs/heads/mid\n" }), true);
+  assert.equal(controls({ "git-rebase-todo": "update-ref refs/heads/mid\nreword c\n" }), false);
+  assert.equal(controls({ done: "pick a\nupdate-ref refs/heads/mid\n" }), false);
   assert.equal(controls({ done: "pick a\nedit b\n" }), false);
   assert.equal(controls({ done: "pick a\nexec false\n" }), false);
   assert.equal(controls({ done: "pick a\nreword b\n" }), false);

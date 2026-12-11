@@ -1,6 +1,7 @@
 import {
   PUSH_LIST_MAX,
   aheadBehindArgs,
+  backupInfo,
   mergeOidArgs,
   parseAheadBehind,
   parseLog,
@@ -15,7 +16,7 @@ import {
   setUpstreamSteps,
   trackingQueryArgs,
 } from "./git.js";
-import { applyChange, cleanStart, fetchBranch, readBackups, readUpstream } from "./gitflow.js";
+import { applyChange, cleanStart, fetchBranch, onBranch, readUpstream } from "./gitflow.js";
 
 const failure = (command, result) => ({ command, result });
 const failed = (result) => result.code !== 0;
@@ -47,6 +48,7 @@ export async function readPushSnapshot(run, { branch }) {
   const [source, upstreamRef] = row.split("\0");
 
   const upstream = await readUpstream(run, branch, upstreamRef);
+  if (upstream?.failed) return { kind: "failed", failed: upstream.failed };
   if (upstream?.local) return { kind: "unsupported", reason: "Tracks a local branch" };
 
   const remotesCall = remotesArgs();
@@ -134,17 +136,18 @@ export async function push(net, run, snapshot, { force = false } = {}) {
 }
 
 export async function syncReady(run, { branch, source }, isDir) {
-  const headCall = ["symbolic-ref", "-q", "HEAD"];
-  const head = await run(headCall);
-  if (head.code === 1) return { ok: false, why: "not-current" };
-  if (failed(head)) return { ok: false, why: "failed", failed: failure(headCall, head) };
-  if (head.stdout.trim() !== branchRef(branch)) return { ok: false, why: "not-current" };
+  const head = await onBranch(run, branch);
+  if (head.failed) return { ok: false, why: "failed", failed: head.failed };
+  if (!head.ok) return { ok: false, why: "not-current" };
 
   const start = await cleanStart(run, isDir);
   if (start.failed) return { ok: false, why: "failed", failed: start.failed };
   if (!start.clean) return { ok: false, why: "in-progress" };
-  const backups = await readBackups(run);
-  if (backups.some((backup) => backup.phase === "applying" || backup.phase === "restoring")) return { ok: false, why: "in-progress" };
+  // Listed here rather than through readBackups, which reads a failed listing as "no backups".
+  const backupsCall = ["for-each-ref", "--format=%(refname)", "refs/aidea/apply/"];
+  const backups = await run(backupsCall);
+  if (failed(backups)) return { ok: false, why: "failed", failed: failure(backupsCall, backups) };
+  if (lines(backups.stdout).some((ref) => ["applying", "restoring"].includes(backupInfo(ref)?.phase))) return { ok: false, why: "in-progress" };
 
   const revCall = ["rev-parse", branchRef(branch)];
   const current = await run(revCall);

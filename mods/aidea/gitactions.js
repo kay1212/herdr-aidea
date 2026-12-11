@@ -8,7 +8,7 @@ import {
 } from "./git.js";
 import {
   runPlan, smartCheckout, keepChanges, rollBack, applyChange, applyWithChangesSaved, restoreChanges, finishRestore, keepSide,
-  continueOp, endOp, readBackups, settleApplying, stashBackup, readUpstream, fetchBranch, updateOther,
+  continueOp, endOp, readBackups, settleApplying, stashBackup, onBranch, readUpstream, fetchBranch, updateOther,
 } from "./gitflow.js";
 import { menuPosition } from "./tree.js";
 import { openFile } from "./lib.js";
@@ -69,16 +69,16 @@ export function button(t, id, label, onClick, { disabled = false, active = false
 }
 
 function outputLines(command, result) {
-  const lines = [`$ ${commandText(command)}`];
+  const lines = command ? [`$ ${commandText(command)}`] : [];
   for (const stream of [result.stderr, result.stdout]) {
     const text = (stream ?? "").replace(/\s+$/, "");
     if (text) lines.push(...text.split("\n"));
   }
-  if (lines.length === 1) lines.push(`(exit code ${result.code}, no output)`);
+  if (lines.length === (command ? 1 : 0)) lines.push(`(exit code ${result.code}, no output)`);
   return lines;
 }
 
-const failureLines = (failure) => outputLines(failure.command, failure.result);
+export const failureLines = (failure) => outputLines(failure.command, failure.result ?? {});
 
 const backupLines = (backup) => [
   `Your changes are backed up in ${backup.ref} (${backup.hash}).`,
@@ -573,7 +573,19 @@ const alreadyTitle = (req, here) => (req.op === "revert"
   ? `Nothing to revert: the changes of ${req.label} are already reverted in ${here}.`
   : `Nothing to cherry-pick: the changes of ${req.label} are already in ${here}.`);
 
+// An Update or Pull is asked for one branch; the fetch can take minutes and a retry can come much later, so HEAD may have moved.
 async function runApply(view, repo, run, req, { saved }) {
+  if (req.branch) {
+    const on = await onBranch(run, req.branch);
+    if (on.failed) {
+      repo.notice = notice("error", "Update failed.", failureLines(on.failed));
+      return;
+    }
+    if (!on.ok) {
+      repo.notice = notice("error", `${req.branch} is no longer checked out. Nothing was changed.`);
+      return;
+    }
+  }
   const dir = isDir(repo.root);
   const res = saved ? await applyWithChangesSaved(run, { ...req, token: token() }, dir) : await applyChange(run, req, dir);
   showApplied(view, repo, res, req);
@@ -603,6 +615,10 @@ function updateBranch(view, cx, repo, ref) {
   startSync(view, cx, repo, `Update ${ref.short}`, async (cx) => {
     const run = gitRunner(repo.root);
     const upstream = await readUpstream(run, ref.short, ref.tracking);
+    if (upstream?.failed) {
+      repo.notice = notice("error", "Update failed.", failureLines(upstream.failed));
+      return;
+    }
     if (!upstream || upstream.local) {
       repo.notice = notice("error", "Update failed.", [`${ref.short} has no remote tracking branch.`]);
       return;
@@ -621,7 +637,7 @@ function updateBranch(view, cx, repo, ref) {
       repo.notice = fetchFailure(fetched);
       return;
     }
-    const req = { op: "merge", args: mergeOidArgs(fetched.oid, fetched.short, ref.short), label: fetched.short };
+    const req = { op: "merge", args: mergeOidArgs(fetched.oid, fetched.short, ref.short), label: fetched.short, branch: ref.short };
     view.busy.label = commandText(req.args);
     cx.notify();
     await runApply(view, repo, run, req, { saved: false });
@@ -645,7 +661,7 @@ function pullInto(view, cx, repo, ref, op) {
     const args = op === "rebase" ? rebaseArgs(fetched.oid) : mergeOidArgs(fetched.oid, fetched.short, current);
     view.busy.label = commandText(args);
     cx.notify();
-    await runApply(view, repo, gitRunner(repo.root), { op, args, label: fetched.short }, { saved: false });
+    await runApply(view, repo, gitRunner(repo.root), { op, args, label: fetched.short, branch: current }, { saved: false });
   });
 }
 

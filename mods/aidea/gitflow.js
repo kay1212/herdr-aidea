@@ -343,7 +343,8 @@ async function attempt(run, op, args, isDir) {
   let midRebase = false;
   if (op === "rebase") {
     const state = await inRebase(run, isDir);
-    if (state.failed) return { outcome: "failed", failed: state.failed };
+    // The rebase's own message is what the user needs; the failed inspection is kept beside it.
+    if (state.failed) return { outcome: "failed", failed: cause, stateFailed: state.failed };
     midRebase = state.active;
   }
   const kind = midRebase ? "other" : blockedBy(result.stderr);
@@ -793,13 +794,23 @@ export async function applyMerged(run, { path, identity, mode }, write, chmod = 
 
 export async function readUpstream(run, branch, tracking) {
   const [remoteArgs, mergeArgs] = upstreamConfigArgs(branch);
-  const remote = await run(remoteArgs);
-  const merge = await run(mergeArgs);
-  return parseUpstream({
-    remote: failed(remote) ? "" : remote.stdout,
-    merge: failed(merge) ? "" : merge.stdout,
-    tracking,
-  });
+  const values = {};
+  for (const [key, args] of [["remote", remoteArgs], ["merge", mergeArgs]]) {
+    const result = await run(args);
+    // git config --get exits 1 only for a key that is not set; any other code means the read itself did not work.
+    if (result.code === 1) values[key] = "";
+    else if (failed(result)) return { failed: failure(args, result) };
+    else values[key] = result.stdout;
+  }
+  return parseUpstream({ ...values, tracking });
+}
+
+export async function onBranch(run, branch) {
+  const args = ["symbolic-ref", "-q", "HEAD"];
+  const head = await run(args);
+  if (head.code === 1) return { ok: false };
+  if (failed(head)) return { failed: failure(args, head) };
+  return { ok: head.stdout.trim() === `refs/heads/${branch}` };
 }
 
 const revision = async (run, args) => {
@@ -827,11 +838,15 @@ export async function updateOther(net, run, { remote, name, local }) {
   const fetched = await net(args);
   if (failed(fetched)) {
     if (fetched.code !== -1 && fetched.stderr.includes("(non-fast-forward)")) {
-      const ancestor = await run(["merge-base", "--is-ancestor", "FETCH_HEAD", localRef]);
-      return { outcome: ancestor.code === 0 ? "up-to-date" : "not-fast-forward" };
+      const ancestorArgs = ["merge-base", "--is-ancestor", "FETCH_HEAD", localRef];
+      const ancestor = await run(ancestorArgs);
+      if (ancestor.code === 0) return { outcome: "up-to-date" };
+      if (ancestor.code === 1) return { outcome: "not-fast-forward" };
+      return { outcome: "failed", failed: failure(ancestorArgs, ancestor) };
     }
     return { outcome: "failed", failed: failure(args, fetched) };
   }
   const after = await revision(run, ["rev-parse", localRef]);
+  if (after === null) return { outcome: "failed", failed: failure(["rev-parse", localRef], { code: -1, stdout: "", stderr: `Could not read ${localRef} after the fetch.` }) };
   return { outcome: after === before ? "up-to-date" : "updated" };
 }

@@ -298,6 +298,8 @@ test("the tracking branch comes from git when the fetch refspec maps elsewhere",
   assert.equal(git(r.dir, "rev-parse", "HEAD^2").trim(), theirs);
   assert.equal((await push(r.run, r.run, synced.snapshot)).outcome, "pushed");
   assert.equal(r.remote("topic"), r.local());
+  assert.equal(r.config("branch.topic.remote"), "origin");
+  assert.equal(r.config("branch.topic.merge"), "refs/heads/topic");
 });
 
 test("a new target the remote already has is rejected with isNew", async (t) => {
@@ -397,8 +399,12 @@ test("syncBranch refuses a branch that is not checked out", async (t) => {
   r.published("topic", 1);
   const snap = await r.snapshot("topic");
   git(r.dir, "switch", "-q", "main");
+  const mainBefore = r.local("main");
+  const topicBefore = r.local("topic");
   const res = await syncBranch(r.run, r.run, snap, "merge", isDir);
   assert.equal(res.outcome, "not-current");
+  assert.equal(r.local("main"), mainBefore);
+  assert.equal(r.local("topic"), topicBefore);
 });
 
 test("syncBranch refuses while a merge is in progress and leaves the repo alone", async (t) => {
@@ -478,6 +484,34 @@ test("resolveTracking uses the upstream, asks git without one, and gives nulls w
 
   git(r.dir, "config", "remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main");
   assert.deepEqual(await resolveTracking(r.run, { branch: "topic", target, upstream: null }), { tracking: null, oid: null });
+});
+
+test("a config read that fails for another reason than unset is a failed snapshot", async (t) => {
+  const r = setup(t);
+  const broken = (args) => (args.includes("config") ? Promise.resolve({ code: -1, stdout: "", stderr: "timed out" }) : r.run(args));
+  const snap = await readPushSnapshot(broken, { branch: "main" });
+  assert.equal(snap.kind, "failed");
+  assert.equal(snap.failed.result.stderr, "timed out");
+});
+
+test("syncReady when listing the backup refs fails: failed, not ready", async (t) => {
+  const r = setup(t);
+  const snap = await r.snapshot("main");
+  const broken = (args) => (args[0] === "for-each-ref" && args.includes("refs/aidea/apply/")
+    ? Promise.resolve({ code: 128, stdout: "", stderr: "cannot list" })
+    : r.run(args));
+  const res = await syncReady(broken, { branch: "main", source: snap.source }, isDir);
+  assert.equal(res.ok, false);
+  assert.equal(res.why, "failed");
+  assert.equal(res.failed.result.stderr, "cannot list");
+});
+
+test("syncReady with a backup in applying/ is in-progress", async (t) => {
+  const r = setup(t);
+  const snap = await r.snapshot("main");
+  git(r.dir, "update-ref", "refs/aidea/apply/applying/merge-tok1", snap.source);
+  const res = await syncReady(r.run, { branch: "main", source: snap.source }, isDir);
+  assert.deepEqual(res, { ok: false, why: "in-progress" });
 });
 
 test("a missing branch reads as gone, a local upstream and no remotes as unsupported", async (t) => {
