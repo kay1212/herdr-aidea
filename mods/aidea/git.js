@@ -9,7 +9,7 @@ export const FILE_MAX_LINES = 20000;
 
 // Read commands must not take the index lock: the user may be running git in a terminal at the same time.
 const READ = ["--no-optional-locks"];
-const REFS_FORMAT = "%(refname)%00%(objectname)%00%(*objectname)%00%(upstream:short)%00%(upstream:track)%00%(HEAD)";
+const REFS_FORMAT = "%(refname)%00%(objectname)%00%(*objectname)%00%(upstream:short)%00%(upstream:track)%00%(HEAD)%00%(upstream)";
 const LOG_FORMAT = "%H%x00%P%x00%an%x00%at%x00%s%x1e";
 const SHOW_FORMAT = "%H%x00%P%x00%an%x00%ae%x00%at%x00%B";
 const FIRST_PARENT = "--diff-merges=first-parent";
@@ -41,7 +41,7 @@ export function parseRefs(stdout) {
   const refs = [];
   for (const line of stdout.split("\n")) {
     if (!line) continue;
-    const [name, object, deref, upstream, track, head] = line.split("\0");
+    const [name, object, deref, upstream, track, head, tracking] = line.split("\0");
     const kind = Object.keys(PREFIX).find((k) => name.startsWith(PREFIX[k]));
     if (!kind) continue;
     if (kind === "remote" && name.endsWith("/HEAD")) continue;
@@ -52,6 +52,7 @@ export function parseRefs(stdout) {
       // An annotated tag's own object id is the tag object, not the commit it points at.
       hash: deref || object,
       upstream: upstream ?? "",
+      tracking: tracking ?? "",
       ...trackCounts(track ?? ""),
       current: head === "*",
     });
@@ -330,7 +331,7 @@ function remoteCheckoutPlan(target, { refs, remotes, ahead }) {
   if (ahead === undefined || ahead === null) return { needsAhead: { remoteRef: target.name, localRef: local.name } };
   if (ahead === 0) {
     return {
-      steps: [["switch", branch], ["merge", "--ff-only", target.name]],
+      steps: [["switch", branch], ["merge", "--no-autostash", "--ff-only", target.name]],
       note: `Switched to ${branch} and updated it to ${target.short}`,
     };
   }
@@ -354,6 +355,7 @@ export function checkoutPlan(target, { refs = [], remotes = [], ahead = null } =
 export function blockedBy(stderr) {
   if (/untracked working tree files would be overwritten by/.test(stderr)) return "untracked";
   if (/local changes (to the following files )?would be overwritten by/i.test(stderr)) return "tracked";
+  if (/cannot rebase: (You have unstaged changes|Your index contains uncommitted changes)/.test(stderr)) return "tracked";
   return "other";
 }
 
@@ -387,10 +389,10 @@ export const applyArgs = (op, hash) => (op === "revert" ? ["revert", "--no-edit"
 // A short name that is also a tag is ambiguous to git, so the full ref goes in and the message git would have written is spelled out.
 export function mergeArgs(ref, { refs = [], current = null } = {}) {
   const clashes = refs.some((r) => r.kind === "tag" && r.short === ref.short);
-  if (!clashes) return ["merge", "--no-edit", ref.short];
+  if (!clashes) return ["merge", "--no-autostash", "--no-edit", ref.short];
   const what = ref.kind === "remote" ? "remote-tracking branch" : "branch";
   const into = current && current !== "main" && current !== "master" ? ` into ${current}` : "";
-  return ["merge", "--no-edit", "-m", `Merge ${what} '${ref.short}'${into}`, ref.name];
+  return ["merge", "--no-autostash", "--no-edit", "-m", `Merge ${what} '${ref.short}'${into}`, ref.name];
 }
 
 export const sequenceArgs = (op, action) => [op, `--${action}`];
@@ -428,9 +430,10 @@ export function parseUnmerged(stdout) {
 }
 
 // Screen order is [base, left, right]; restore mode shows the committed side on the right.
+// A rebase stops with the commit being replayed in stage 3 and the target in stage 2, so it reads like restore.
 export function conflictIdentity(entry, mode) {
   if (![1, 2, 3].every((stage) => entry.stages.includes(stage))) return null;
-  const order = mode === "restore" ? [1, 3, 2] : [1, 2, 3];
+  const order = mode === "restore" || mode === "rebase" ? [1, 3, 2] : [1, 2, 3];
   return { oids: order.map((stage) => entry.oids[stage]), modes: order.map((stage) => entry.modes[stage]) };
 }
 
@@ -472,12 +475,17 @@ export const progressArgs = () => ({
   unmerged: [...READ, "ls-files", "-u", "-z"],
 });
 
+const NO_REBASE_PROGRESS = { branch: null, onto: null, step: null, total: null, commit: null, controls: false };
+
 const found = (r) => Boolean(r) && r.code === 0;
 
 // A rebase that stops on a conflict also leaves CHERRY_PICK_HEAD behind, so it is checked first.
-export function progressState({ mergeHead, cherryPickHead, revertHead, rebaseMerge, rebaseApply, mergeMsg, unmerged }) {
+export function progressState({ mergeHead, cherryPickHead, revertHead, rebaseMerge, rebaseApply, mergeMsg, unmerged, rebase = null }) {
   const conflicts = found(unmerged) ? parseUnmerged(unmerged.stdout) : [];
-  if (found(rebaseMerge) || found(rebaseApply)) return { kind: "rebase", target: null, conflicts };
+  if (found(rebaseMerge) || found(rebaseApply)) {
+    const { branch, onto, step, total, commit, controls } = rebase ?? NO_REBASE_PROGRESS;
+    return { kind: "rebase", target: null, conflicts, branch, onto, step, total, commit, controls };
+  }
   if (found(mergeHead)) {
     const quoted = found(mergeMsg) ? /'([^']+)'/.exec(mergeMsg.stdout.split("\n")[0]) : null;
     return { kind: "merge", target: quoted ? quoted[1] : shortHash(mergeHead.stdout.trim()), conflicts };
@@ -500,7 +508,7 @@ export function resolvable(entry, content) {
 }
 
 const BACKUP_PREFIX = "refs/aidea/apply/";
-const BACKUP_REF = /^refs\/aidea\/apply\/(saved|applying|restoring)\/(merge|cherry-pick|revert)-(.+)$/;
+const BACKUP_REF = /^refs\/aidea\/apply\/(saved|applying|restoring)\/(merge|cherry-pick|revert|rebase)-(.+)$/;
 
 export const backupRef = (phase, op, token) => `${BACKUP_PREFIX}${phase}/${op}-${token}`;
 
@@ -533,6 +541,178 @@ export function mergeMenuState(ref, { head, blocked, inProgress }) {
   const disabled = Boolean(blocked) || Boolean(inProgress) || head?.kind !== "branch" || Boolean(ref.current);
   return { label, disabled };
 }
+
+// ---- remote sync: upstream, fetch, rebase, push ----
+
+export const upstreamConfigArgs = (branch) => [
+  [...READ, "config", "--get", `branch.${branch}.remote`],
+  [...READ, "config", "--get", `branch.${branch}.merge`],
+];
+
+export function parseUpstream({ remote, merge, tracking }) {
+  const remoteName = (remote ?? "").trim();
+  const mergeRef = (merge ?? "").trim();
+  if (remoteName === ".") return { local: true };
+  if (!remoteName || !(tracking ?? "") || !mergeRef.startsWith("refs/heads/")) return null;
+  return { remote: remoteName, name: mergeRef.slice("refs/heads/".length), tracking };
+}
+
+export const fetchBranchArgs = (remote, name) => ["fetch", remote, `refs/heads/${name}`];
+export const fetchIntoArgs = (remote, name, local) => ["fetch", remote, `refs/heads/${name}:refs/heads/${local}`];
+
+// The default message for merging a bare hash is "Merge commit '<hash>'", so the one git writes for a branch is spelled out.
+export const mergeOidArgs = (oid, short, current) => [
+  "merge", "--no-autostash", "--no-edit", "-m", `Merge remote-tracking branch '${short}' into ${current}`, oid,
+];
+
+// --no-autostash: with rebase.autoStash git hides the changes itself and a failed re-apply still exits 0 with no rebase directory left.
+export const rebaseArgs = (oid) => ["rebase", "--merge", "--no-autostash", oid];
+
+// The union of both lists is the set of files with changes; `git diff HEAD` misses a file staged and then deleted from the work tree.
+export const changedFilesArgs = () => [
+  ["diff", "--cached", "--name-only", "--no-renames", "-z"],
+  ["diff", "--name-only", "--no-renames", "-z"],
+];
+
+export const gitPathArgs = (name) => [...READ, "rev-parse", "--path-format=absolute", "--git-path", name];
+
+export const REBASE_FILES = ["head-name", "onto", "msgnum", "end", "stopped-sha", "done", "git-rebase-todo"];
+
+const stepWords = (text) => text.split("\n").map((line) => line.trim()).filter((line) => line && !line.startsWith("#")).map((line) => line.split(/\s+/)[0]);
+
+// Buttons are offered only when Continue with GIT_EDITOR=true cannot skip past a step that needs the user: every step done or waiting is a plain pick.
+export function rebaseProgress(files, refs, { apply = false } = {}) {
+  const text = (name) => (typeof files[name] === "string" ? files[name].trim() : null);
+  const headName = text("head-name");
+  const ontoHash = text("onto");
+  const stopped = text("stopped-sha");
+  const number = (name) => {
+    const value = text(name);
+    return value !== null && /^\d+$/.test(value) ? Number(value) : null;
+  };
+  const named = ontoHash
+    ? refs.find((r) => r.kind === "remote" && r.hash === ontoHash) ?? refs.find((r) => r.kind === "local" && r.hash === ontoHash)
+    : null;
+  const done = typeof files.done === "string" ? stepWords(files.done) : null;
+  const todo = typeof files["git-rebase-todo"] === "string" ? stepWords(files["git-rebase-todo"]) : null;
+  const readable = headName !== null && ontoHash !== null && text("msgnum") !== null && text("end") !== null;
+  return {
+    branch: headName === null ? null : headName.replace(/^refs\/heads\//, ""),
+    onto: ontoHash === null ? null : named ? named.short : ontoHash.slice(0, 7),
+    step: number("msgnum"),
+    total: number("end"),
+    commit: stopped || null,
+    controls: !apply && readable && done !== null && done.at(-1) === "pick" && todo !== null && todo.every((word) => word === "pick"),
+  };
+}
+
+export const rebaseTitle = (p) => `Rebasing ${p.branch} onto ${p.onto} · ${p.step}/${p.total}`;
+
+const BUSY_REASON = "Another operation is running";
+const IN_PROGRESS_REASON = "Finish the operation in progress first";
+
+export function pullLabel(branch, how, max = 62) {
+  const head = "Pull into '";
+  const tail = `' Using ${how}`;
+  if (head.length + branch.length + tail.length <= max) return `${head}${branch}${tail}`;
+  const keep = Math.max(2, max - head.length - tail.length - 1);
+  const front = Math.ceil(keep / 2);
+  const back = keep - front;
+  return `${head}${branch.slice(0, front)}…${branch.slice(branch.length - back)}${tail}`;
+}
+
+export const menuWidth = (labels) => Math.min(480, Math.max(260, Math.max(0, ...labels.map((l) => l.length)) * 7 + 40));
+
+export function syncMenuState(ref, { head, blocked, inProgress, remotes }) {
+  const verdict = (reason) => (reason ? { disabled: true, reason } : { disabled: false, reason: null });
+  const common = blocked ? BUSY_REASON : inProgress ? IN_PROGRESS_REASON : null;
+  if (ref.kind === "local") {
+    const tracksLocal = ref.tracking.startsWith("refs/heads/");
+    return {
+      update: verdict(common ?? (!ref.tracking ? "No tracking branch" : tracksLocal ? "Tracks a local branch" : null)),
+      push: verdict(common ?? (remotes.length === 0 ? "No remotes" : tracksLocal ? "Tracks a local branch" : null)),
+    };
+  }
+  const name = head?.kind === "branch" ? head.branch : "HEAD";
+  const pullReason = common ?? (head?.kind === "detached" ? "Check out a branch first" : head?.kind === "unborn" ? "The current branch has no commits yet" : null);
+  return {
+    pullMerge: { label: pullLabel(name, "Merge"), ...verdict(pullReason) },
+    pullRebase: { label: pullLabel(name, "Rebase"), ...verdict(pullReason) },
+  };
+}
+
+export const PROTECTED_BRANCHES = ["main", "master"];
+
+export function pushTarget({ branch, upstream, remotes }) {
+  if (upstream && !upstream.local) return { remote: upstream.remote, name: upstream.name, setUpstream: false };
+  if (remotes.length === 0) return null;
+  return { remote: remotes.includes("origin") ? "origin" : remotes[0], name: branch, setUpstream: true };
+}
+
+// -c applies to this one command only, so asking git where a fetch would land never touches the repo's config.
+export const trackingQueryArgs = (branch, target) => [
+  "-c", `branch.${branch}.remote=${target.remote}`,
+  "-c", `branch.${branch}.merge=refs/heads/${target.name}`,
+  "for-each-ref", "--format=%(upstream)", `refs/heads/${branch}`,
+];
+
+export const pushUrlArgs = (remote) => [
+  [...READ, "remote", "get-url", "--push", "--all", remote],
+  [...READ, "remote", "get-url", remote],
+];
+
+export const aheadBehindArgs = (trackingOid, source) => [...READ, "rev-list", "--left-right", "--count", `${trackingOid}...${source}`];
+
+export function parseAheadBehind(stdout) {
+  const [behind, ahead] = stdout.trim().split(/\s+/).map(Number);
+  return { behind, ahead };
+}
+
+export const PUSH_LIST_MAX = 500;
+
+export function pushLogArgs(source, { trackingOid = null, remote }) {
+  const range = trackingOid ? [`${trackingOid}..${source}`] : [source, "--not", `--remotes=${remote}/*`];
+  return [...READ, "log", `--format=${LOG_FORMAT}`, "-n", String(PUSH_LIST_MAX + 1), ...range, "--"];
+}
+
+export function pushArgs({ remote, name, source, lease = null }) {
+  return ["push", "--porcelain", ...(lease ? [`--force-with-lease=refs/heads/${name}:${lease}`] : []), remote, `${source}:refs/heads/${name}`];
+}
+
+const PUSH_REJECTIONS = ["fetch first", "non-fast-forward", "stale info", "failed to lock"];
+
+// Only the line for the pushed ref counts: with several push URLs git prints one block per URL, and a success next to a rejection must not read as success.
+export function parsePush(stdout, code, name) {
+  const lines = stdout.split("\n").map((line) => line.split("\t")).filter((cols) => cols.length >= 3 && cols[1].endsWith(`:refs/heads/${name}`));
+  if (lines.length !== 1) return { ok: false, reason: "other" };
+  const [flag, , summary] = lines[0];
+  if (flag === "!") {
+    const reason = /\(([^()]*)\)\s*$/.exec(summary)?.[1];
+    return { ok: false, reason: PUSH_REJECTIONS.includes(reason) ? reason : "other" };
+  }
+  if ([" ", "*", "=", "+"].includes(flag) && code === 0) return { ok: true, flag };
+  return { ok: false, reason: "other" };
+}
+
+export function pushState({ branch, remote, name, source, trackingOid, ahead, behind, isNew, separatePush }) {
+  const free = { disabled: false, reason: null };
+  const idle = { disabled: !separatePush, reason: null };
+  const force = PROTECTED_BRANCHES.includes(name) ? { disabled: true, reason: `Force push to "${name}" is prohibited.` } : free;
+  const remoteBranch = `${remote}/${name}`;
+  const notIn = `${remoteBranch} has ${plural(behind, "commit")} that are not in ${branch}.`;
+  if (isNew) return { kind: "new", line: null, push: free, force: { disabled: true, reason: null } };
+  if (source === trackingOid || (ahead === 0 && behind === 0)) {
+    return { kind: "same", line: "Everything is up to date", push: idle, force: { disabled: true, reason: force.reason } };
+  }
+  if (ahead > 0 && behind === 0) return { kind: "ahead", line: null, push: free, force };
+  if (ahead > 0) return { kind: "diverged", line: notIn, push: free, force };
+  return { kind: "behind", line: `Nothing to push. ${notIn}`, push: idle, force };
+}
+
+export const setUpstreamSteps = (branch, target) => [
+  ["config", `branch.${branch}.remote`, target.remote],
+  ["config", `branch.${branch}.merge`, `refs/heads/${target.name}`],
+];
 
 // ---- git-script: steps that replay clicks, and what the panel shows after each ----
 
@@ -612,6 +792,7 @@ export function scriptSnapshot({ repo, rows, header, status, busy, bar, noticeBu
       ? {
         kind: progress.kind,
         target: progress.target,
+        ...(progress.kind === "rebase" ? { step: progress.step, total: progress.total, controls: progress.controls } : {}),
         conflicts: progress.conflicts.map((c) => ({ path: c.path, stages: [...c.stages] })),
         buttons: [...progressButtons],
         files: progressFiles.map((f) => ({ path: f.path, buttons: f.buttons.map((b) => ({ label: b.label, disabled: b.disabled })) })),
