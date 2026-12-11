@@ -1,0 +1,131 @@
+# herdr-aidea
+
+給 [Herdr](https://herdr.dev) 桌面版用的 mod：一個 JetBrains 風格的程式編輯器（aidea），加上一個底部的 git 面板（agita）。它們住在 Herdr 的視窗裡，就在終端機與 agent 旁邊，用來讀程式、做小修改、處理分支與提交，不是要取代完整的 IDE。
+
+行為、用詞與預設值盡量對齊 JetBrains 的 IDE。
+
+## 有什麼
+
+**aidea（編輯器）**
+
+- 檔案以分頁開啟，Darcula 配色的語法上色，麵包屑顯示目前所在的類別與方法。
+- 專案樹：建立、改名、搬移、複製、丟進垃圾桶；終端機或別的程式改了檔案會自動跟上。
+- 搜尋彈窗：找檔案、找符號、全文搜尋、最近開過的檔案，附預覽。
+- 跳到定義、找引用（鍵盤，或按住 cmd 用滑鼠點）、檔案結構、補全。
+- 檔案內尋找與取代、跳到行、註解、複製行、上下移動行。
+- 可以開成分頁、分割窗格，或固定在右側的停靠面板。
+- 在終端機點檔案路徑會在編輯器打開。
+
+**agita（git 面板）**
+
+- 分支樹、提交清單、提交詳情與每個檔案的 diff。
+- 切換分支、從分支或提交建立新分支、`Fetch`；有未提交的修改時提供 Smart Checkout。
+- cherry-pick、revert、merge，以及進行到一半時的 `Continue`、`Skip`、`Abort`。
+- 衝突檔案可以整個選一邊，或打開三欄的合併視窗逐塊處理。
+- `Update`、`Pull into Current`（merge 或 rebase）、rebase 進行中的處理。
+- 推送視窗：先看要推的提交再推；`Force Push` 用 `--force-with-lease`，`main` 與 `master` 上停用；被遠端拒絕時可以先合併或 rebase。
+
+完整的行為逐條列在 [`docs/spec.md`](docs/spec.md)，每條標明有沒有在實機上驗證過；已知的問題與限制在同一份文件的 KI 章。
+
+## 需要什麼
+
+- macOS 15 以上（刪除用的是系統內建的 `/usr/bin/trash`）。
+- Herdr 桌面版。
+- `git` 2.31 以上。
+- `jq`（安裝腳本要用）。
+- 建議安裝 [`ripgrep`](https://github.com/BurntSushi/ripgrep)（`rg`）：檔案清單與全文搜尋靠它，沒有的話全文搜尋沒有結果。
+- 選用：`codegraph` 與專案裡的 `.codegraph/` 索引。有的話符號搜尋、跳到定義、找引用比較準；沒有時改用 `rg` 猜宣告的位置。
+
+## 安裝
+
+```sh
+git clone https://github.com/kay1212/herdr-aidea.git
+cd herdr-aidea
+scripts/install.sh --dry-run   # 先看會寫入哪些檔案
+scripts/install.sh             # 安裝並檢查
+```
+
+安裝腳本把 `mods/` 底下的 mod 與 `keys.json` 裡的快捷鍵寫進 Herdr 的設定資料夾（`~/.config/herdr-app`，可以用環境變數 `HERDR_APP_HOME` 指到別處），再跑 `herdr-app check` 確認載入得了。Herdr 開著的時候會自動套用，不需要重新啟動。
+
+Herdr 那邊的檔案或快捷鍵如果被手動改過，腳本會停下來（結束碼 2），什麼都不寫。先看改了什麼，要蓋掉再加 `--force`。
+
+注意：安裝會讓開著的 aidea 編輯器重新載入，還沒存檔的內容會消失。
+
+### 把按鈕與面板加進 layout
+
+安裝之後，搜尋彈窗與「在旁邊開編輯器」馬上可以用。分頁列上的 `aidea`、`agita` 按鈕，以及右側的停靠面板與底部的 git 面板，要加進你用的 layout 才會出現：
+
+1. 在 Herdr 打開命令面板。
+2. 執行 `aidea: Add to This Layout`。
+
+它只新增節點，不動 layout 原有的東西。Herdr 內建的 layout（`main`、`terminals`、`win98`）不能直接改，所以會先複製一份再加。想自己動手改 layout 檔的話，節點的內容在 [`RECIPE.md`](RECIPE.md)。
+
+### 更新與移除
+
+更新：`git pull` 之後再跑一次 `scripts/install.sh`。
+
+移除：刪掉 `~/.config/herdr-app/mods/` 底下 `aidea` 開頭的資料夾，拿掉 `keys.json` 裡這個 mod 的按鍵（`mod:aidea` 區段與 `global` 裡 `aidea` 開頭的那幾條），再把 layout 裡 id 是 `aidea` 開頭的節點刪掉。
+
+## 怎麼用
+
+### 全域快捷鍵
+
+| 按鍵 | 作用 |
+| --- | --- |
+| `cmd-shift-o` | 找檔案 |
+| `cmd-o` | 找符號 |
+| `cmd-shift-f` | 全文搜尋 |
+| `cmd-e` | 最近開過的檔案 |
+| `cmd-shift-e` | 在右邊分割出一個編輯窗格 |
+| `cmd-alt-e` | 開關右側的編輯器面板 |
+| `cmd-alt-g` | 開關底部的 git 面板 |
+
+專案是「目前焦點所在的終端機」的 git 根目錄，所以在哪個專案的終端機按，開的就是哪個專案。
+
+### 編輯器裡
+
+| 按鍵 | 作用 |
+| --- | --- |
+| `cmd-s` / `cmd-w` | 存檔 / 關閉分頁 |
+| `cmd-f` / `cmd-r` | 尋找 / 取代 |
+| `cmd-g` / `cmd-shift-g` | 下一個 / 上一個符合處 |
+| `cmd-l` | 跳到行 |
+| `cmd-f12` | 檔案結構 |
+| `cmd-b` | 跳到定義（也可以按住 cmd 點名稱） |
+| `cmd-shift-b`、`alt-f7`、`shift-f12` | 找引用（也可以按住 shift-cmd 點名稱） |
+| `cmd-[` / `cmd-]` | 回上一個位置 / 往前 |
+| `cmd-/` | 註解 |
+| `cmd-d` / `cmd-backspace` | 複製這一行 / 刪除這一行 |
+| `alt-shift-up` / `alt-shift-down` | 這一行往上 / 往下移 |
+| `cmd-shift-[` / `cmd-shift-]` | 上一個 / 下一個分頁 |
+| `cmd-1` | 開關專案樹 |
+| `ctrl-space` | 補全 |
+| `cmd-shift-c` | 複製檔案路徑 |
+
+快捷鍵都在根目錄的 [`keys.json`](keys.json)，改了之後重新安裝即可。
+
+### git 面板
+
+用 `cmd-alt-g` 或分頁列的 `agita` 按鈕打開。左邊是分支樹，中間是提交清單，右邊是選到的提交的詳情。
+
+- 點分支：提交清單換成那個分支的。
+- 在分支上按右鍵：切換、建立新分支、合併、`Update`、`Push…`；遠端分支另有 `Pull into Current`。
+- 在提交上按右鍵：切到那個提交、從它建立分支、cherry-pick、revert。
+- 點提交詳情裡的檔案：在編輯器打開那個檔案的 diff。
+- 操作停在衝突時，面板頂端會出現提示列，列出衝突的檔案與 `Continue`、`Abort` 等按鈕。
+
+會連到遠端的只有 `Fetch`、`Update`、`Pull into Current`、`Push` 與 `Force Push`，而且只在你按下去的時候。面板沒有終端機可以回答問題，所以需要輸入密碼或 passphrase 的遠端要先用 SSH agent 或系統鑰匙圈處理好。
+
+## 開發
+
+```sh
+node --test tests/*.test.mjs   # 邏輯與 git 流程的測試，約 4 分鐘
+bash tests/install.test.sh     # 安裝腳本的測試
+```
+
+測試都在暫存目錄進行，不碰這個 repo，也不碰真正的 Herdr。
+
+- [`AGENTS.md`](AGENTS.md)：維護規則，改動前先讀。
+- [`docs/spec.md`](docs/spec.md)：行為規格。
+- [`docs/internals.md`](docs/internals.md)：內部結構與踩過的坑。
+- [`openspec/`](openspec/)：每一批功能變更的提案、設計與規格。
