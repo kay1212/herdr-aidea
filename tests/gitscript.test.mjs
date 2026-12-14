@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   parseScript, pickLabel, pickCommit, treeRowText, commitLabels, scriptSnapshot, SNAPSHOT_COMMITS,
   parseRefs, buildTree, flattenTree, refsByCommit, mergeAvailability, syncMenuState,
+  noticeDisabled, discardedPanel, discardedRef,
 } from "../mods/aidea/git.js";
 
 const H1 = "1".repeat(40);
@@ -353,4 +354,63 @@ test("scriptSnapshot：rebase 的 controls 是 false 時沒有按鈕、files 是
 test("scriptSnapshot：其他種類的進行中提示沒有 step、total、controls", () => {
   const snap = filesSnapshot("merge", [], []);
   assert.equal("controls" in snap.progress, false);
+});
+
+const NOTICE_BUTTONS = {
+  "Smart Checkout": {},
+  "Don't Checkout": { safe: true },
+  "Keep Changes": { safe: true, writes: true },
+  "Roll Back": { safe: true, writes: true },
+  "Show Files": { safe: true },
+  "Stash Changes and Retry": {},
+  "Force Checkout": {},
+  "Hard Reset": {},
+  "Undo": {},
+  "Rebase onto Remote": {},
+  "Drop Local Commits": {},
+  "Don't Reset": { safe: true },
+  "Cancel": { safe: true },
+};
+
+test("訊息區的按鈕：有操作進行中時只有標 safe 的可用", () => {
+  const state = { busy: false, inProgress: true, backupsBlocked: false };
+  for (const [label, flags] of Object.entries(NOTICE_BUTTONS)) {
+    assert.equal(noticeDisabled(flags, state), !flags.safe, label);
+  }
+});
+
+test("訊息區的按鈕：備份讀取有問題時，會動 repo 的停用，只讀的不受影響", () => {
+  const state = { busy: false, inProgress: false, backupsBlocked: true };
+  for (const [label, flags] of Object.entries(NOTICE_BUTTONS)) {
+    assert.equal(noticeDisabled(flags, state), !flags.safe || Boolean(flags.writes), label);
+  }
+  assert.equal(noticeDisabled(NOTICE_BUTTONS["Keep Changes"], state), true);
+  assert.equal(noticeDisabled(NOTICE_BUTTONS["Show Files"], state), false);
+});
+
+test("訊息區的按鈕：沒有任何阻擋時全部可用，執行中全部停用", () => {
+  const free = { busy: false, inProgress: false, backupsBlocked: false };
+  for (const [label, flags] of Object.entries(NOTICE_BUTTONS)) {
+    assert.equal(noticeDisabled(flags, free), false, label);
+    assert.equal(noticeDisabled(flags, { ...free, busy: true }), true, label);
+  }
+});
+
+test("scriptSnapshot：新按鈕照 noticeDisabled 的結果出現在訊息區", () => {
+  const state = { busy: false, inProgress: true, backupsBlocked: false };
+  const labels = ["Force Checkout", "Hard Reset", "Don't Reset", "Undo", "Rebase onto Remote", "Drop Local Commits", "Cancel"];
+  const shown = labels.filter((l) => !noticeDisabled(NOTICE_BUTTONS[l], state));
+  const notice = { tone: "info", title: "t", lines: [], actions: [], closable: true };
+  const snap = scriptSnapshot({ repo: repoState({ notice }), rows: [], header: "", status: "", busy: null, bar: null, noticeButtons: shown });
+  assert.deepEqual(snap.notice.buttons, ["Don't Reset", "Cancel"]);
+});
+
+test("兩份 discarded 備份時只有最新的一份拿到 Restore Changes 與 Delete Backup", () => {
+  const items = [
+    { ref: discardedRef("reset", "new"), hash: H1, op: "reset", token: "new" },
+    { ref: discardedRef("checkout", "old"), hash: H2, op: "checkout", token: "old" },
+  ];
+  const { current, older } = discardedPanel(items);
+  assert.equal(current.ref, items[0].ref);
+  assert.deepEqual(older.map((d) => d.ref), [items[1].ref]);
 });
