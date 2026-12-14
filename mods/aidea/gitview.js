@@ -2,15 +2,16 @@ import { div } from "gpui-kit";
 import {
   v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list, VirtualListScrollHandle, h_resizable, resizable_panel,
 } from "gpui-base";
-import { exec, layout, focused, spaces, theme, settings, window, checking, nextCommand } from "herdr";
+import { exec, layout, focused, spaces, theme, settings, window, checking, nextCommand, shared } from "herdr";
 import * as L from "./lib.js";
 import * as G from "./git.js";
 import { panelState, nextContext, touch, pickEviction } from "./dock.js";
 import {
   button, where, blocked, openGitMenu, closeGitMenu, renderGitMenu, renderBranchBar, closeBranchBar, submitBranchName,
-  renderNotice, renderProgress, fetchAll, loadState, applyState, settleLoaded,
+  renderNotice, renderProgress, fetchAll, loadState, applyState, settleLoaded, answerPending,
 } from "./gitactions.js";
 import { runGitScript } from "./gitscript.js";
+import { answersDelete } from "./tree.js";
 
 const PANEL = "aidea-git-panel";
 const COLS_KEY = "aidea.git.cols";
@@ -54,7 +55,8 @@ function newRepo(root) {
     commit: null, detail: null, file: null,
     notice: null, status: null, smart: null,
     progress: null, unmerged: [], backup: null, otherBackups: [],
-    ancestry: {}, ancestryPending: new Set(),
+    discarded: [], duplicates: [], backupConflicts: [], backupsUnknown: false, backupsError: null,
+    ancestry: {}, ancestryMiss: {}, ancestryPending: new Set(), ancestryGen: 0, refsText: null,
     // A virtual list handle cannot be moved to a position, so each repo keeps its own to come back where it was.
     treeScroll: VirtualListScrollHandle.new(),
     logScroll: VirtualListScrollHandle.new(),
@@ -83,6 +85,10 @@ export class GitView {
     this.menuTarget = null;
     this.bar = null;
     this.scripting = false;
+    // The question whose answer the Reset window or the confirmation dialog will send back.
+    this.pending = null;
+    // Kept for this run of Herdr only; shared state would outlive a restart.
+    this.resetMode = undefined;
     this.rootSize = null;
     this.cols = readCols();
     this.wasVisible = false;
@@ -181,8 +187,9 @@ export class GitView {
     }
     this.repo = repo;
     this.order = touch(this.order, root);
-    // A repo waiting for Keep Changes or Roll Back, or one with an operation running, must keep its state.
-    const keep = new Set([...this.repos.values()].filter((r) => r.smart || this.busy?.root === r.root).map((r) => r.root));
+    // A repo waiting for Keep Changes or Roll Back, one with an operation running, or one a window will answer for, must keep its state.
+    const keep = new Set([...this.repos.values()]
+      .filter((r) => r.smart || this.busy?.root === r.root || this.pending?.root === r.root).map((r) => r.root));
     for (let victim = pickEviction(this.order, keep); victim; victim = pickEviction(this.order, keep)) {
       const gone = this.repos.get(victim);
       gone.released = true;
@@ -212,6 +219,13 @@ export class GitView {
         repo.error = readError(G.refsArgs(), refs);
         cx.notify();
         return;
+      }
+      // A push or fetch moves no HEAD but can put the commit on a protected branch, so the menu's answers go stale.
+      if (refs.stdout !== repo.refsText) {
+        repo.refsText = refs.stdout;
+        repo.ancestry = {};
+        repo.ancestryMiss = {};
+        repo.ancestryGen += 1;
       }
       repo.error = null;
       repo.loaded = true;
@@ -374,6 +388,17 @@ export class GitView {
     cx.notify();
   }
 
+  // The answer goes to the repo the question was asked in, which need not be the one on screen now.
+  takeAnswers(cx) {
+    const pending = this.pending;
+    if (!pending) return;
+    const answer = shared(pending.kind === "reset" ? "aidea.reset" : "aidea.confirm");
+    if (!answersDelete(pending, answer, Date.now())) return;
+    this.pending = null;
+    const repo = this.repos.get(pending.root);
+    if (repo) answerPending(this, repo, pending, answer, cx);
+  }
+
   // ---- rendering ------------------------------------------------------
 
   headerText() {
@@ -534,9 +559,10 @@ export class GitView {
       .child(div().flex_1().min_w(0).truncate().child(this.statusText()));
   }
 
-  render() {
+  render(cx) {
     const t = theme();
     if (!this.handle) return v_flex().size_full().bg(t.background);
+    this.takeAnswers(cx);
     const mono = settings().font_family;
     const repo = this.repo;
     const root = v_flex().id("aidea-git-root").relative().track_focus(this.handle).size_full().min_h(0).overflow_hidden()
