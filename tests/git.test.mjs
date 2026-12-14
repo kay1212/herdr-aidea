@@ -1209,3 +1209,28 @@ test("parseScript：reset 與 confirm 步驟", () => {
   assert.match(parseScript(JSON.stringify({ steps: [{ reset: "bogus" }] })).error, /reset/);
   assert.match(parseScript(JSON.stringify({ steps: [{ confirm: "yes" }] })).error, /confirm/);
 });
+
+test("outputMayBeCut：沒有 TextEncoder 的引擎也算得對，各寬度的字元在邊界上", (t) => {
+  const saved = globalThis.TextEncoder;
+  t.after(() => { globalThis.TextEncoder = saved; });
+  delete globalThis.TextEncoder;
+  assert.equal(typeof globalThis.TextEncoder, "undefined");
+
+  assert.equal(outputMayBeCut("a".repeat(OUTPUT_LIMIT)), true);
+  assert.equal(outputMayBeCut("a".repeat(OUTPUT_LIMIT - 1)), false);
+
+  const cases = [["é", 2], ["檔", 3], ["😀", 4]];
+  for (const [char, width] of cases) {
+    const count = Math.floor(OUTPUT_LIMIT / width);
+    const rest = OUTPUT_LIMIT - count * width;
+    const exact = char.repeat(count) + "a".repeat(rest);
+    assert.equal(Buffer.byteLength(exact), OUTPUT_LIMIT);
+    assert.equal(outputMayBeCut(exact), true, `${char} 剛好達到上限`);
+    const under = exact.length > 0 && rest > 0
+      ? char.repeat(count) + "a".repeat(rest - 1)
+      : char.repeat(count - 1) + "a".repeat(width - 1);
+    assert.equal(Buffer.byteLength(under), OUTPUT_LIMIT - 1);
+    assert.equal(outputMayBeCut(under), false, `${char} 少一個位元組`);
+  }
+  assert.equal(outputMayBeCut("\ud800" + "a".repeat(10)), false);
+});

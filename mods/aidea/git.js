@@ -622,7 +622,28 @@ export function mergeMenuState(ref, { head, blocked, inProgress }) {
 export const OUTPUT_LIMIT = 7 * 1024 * 1024;
 
 // Herdr's exec gives no truncation marker, so a listing this large is treated as possibly incomplete.
-export const outputMayBeCut = (stdout) => new TextEncoder().encode(stdout).length >= OUTPUT_LIMIT;
+// The engine Herdr runs mods in has no TextEncoder, so the UTF-8 size is counted by hand.
+export const outputMayBeCut = (stdout) => {
+  if (stdout.length >= OUTPUT_LIMIT) return true;
+  if (stdout.length * 3 < OUTPUT_LIMIT) return false;
+  let bytes = 0;
+  for (let i = 0; i < stdout.length; i++) {
+    const unit = stdout.charCodeAt(i);
+    if (unit < 0x80) {
+      bytes += 1;
+    } else if (unit < 0x800) {
+      bytes += 2;
+    } else if (unit >= 0xd800 && unit <= 0xdbff && i + 1 < stdout.length
+      && stdout.charCodeAt(i + 1) >= 0xdc00 && stdout.charCodeAt(i + 1) <= 0xdfff) {
+      bytes += 4;
+      i++;
+    } else {
+      bytes += 3;
+    }
+    if (bytes >= OUTPUT_LIMIT) return true;
+  }
+  return false;
+};
 
 // Approximates the filesystem's case folding: lowercasing alone keeps "s" and "ſ", "ß" and "ss" apart. Wrong guesses must err towards matching.
 export const foldPath = (text) => text.normalize("NFD").toLowerCase().toUpperCase().toLowerCase().replace(/ς/g, "σ").normalize("NFC");

@@ -112,7 +112,10 @@ function finish(view, repo, cx) {
   const refused = view.busy?.root === repo.root ? view.busy.refused ?? [] : [];
   view.busy = null;
   // Said again after the operation, whose own status line would otherwise replace the refusal.
-  if (refused.length) repo.status = [repo.status, ...refused].filter(Boolean).join(" · ");
+  if (refused.length) {
+    const own = refused.includes(repo.status) ? null : repo.status;
+    repo.status = [own, ...refused].filter(Boolean).join(" · ");
+  }
   if (view.visible()) view.refresh(cx, repo);
   cx.notify();
 }
