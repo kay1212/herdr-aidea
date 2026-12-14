@@ -40,8 +40,9 @@ export class ResetView {
     const option = (m, i) => v_flex().id(`aidea-reset-${m.mode}`).px(10).py(6).gap(2).rounded(8).cursor_pointer()
       .when(i === this.at, (el) => el.bg(t.selected))
       .when(i !== this.at, (el) => el.hover((s) => s.bg(t.hover)))
-      .on_click(() => {
+      .on_click((_e, cx) => {
         this.at = i;
+        this.handle.focus();
         cx.notify();
       })
       .child(div().font_semibold().text_color(t.foreground).child(m.name))
@@ -65,8 +66,8 @@ export class ResetView {
         .child(div().flex_none().text_size(11).text_color(t.dim).child("Esc")))
       .child(div().min_w(0).truncate().whitespace_nowrap().text_color(t.foreground).child(line))
       .child(div().text_color(t.muted).child("This will reset the current branch head to the selected commit, and update the working tree and the index according to the selected mode:"))
-      .child(v_flex().flex_1().min_h(0).gap(2).children(MODES.map(option)))
-      .child(h_flex().justify_end().gap(8).text_size(12)
+      .child(v_flex().flex_1().min_h(0).overflow_hidden().gap(4).children(MODES.map(option)))
+      .child(h_flex().flex_none().justify_end().gap(8).text_size(12)
         .child(button("aidea-reset-no", "Cancel", t.raised, t.foreground, () => this.cancel()))
         .child(button("aidea-reset-yes", "Reset", t.solid, t.solid_foreground, () => this.confirm())));
   }
