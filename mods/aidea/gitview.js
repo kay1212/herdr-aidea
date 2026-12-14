@@ -140,6 +140,9 @@ export class GitView {
   }
 
   tick(cx) {
+    // Closing the window need not redraw this panel, and an answer older than CONFIRM_TTL is dropped. It goes before the
+    // shown check: the question was confirmed by the user, and a panel hidden meanwhile must not lose it.
+    if (this.takeAnswers(cx)) cx.notify();
     const shown = this.shown();
     const visible = this.visible();
     const resumed = visible && !this.wasVisible;
@@ -389,14 +392,16 @@ export class GitView {
   }
 
   // The answer goes to the repo the question was asked in, which need not be the one on screen now.
+  // Clearing `pending` before dispatching is what keeps render and tick from handling one answer twice.
   takeAnswers(cx) {
     const pending = this.pending;
-    if (!pending) return;
+    if (!pending) return false;
     const answer = shared(pending.kind === "reset" ? "aidea.reset" : "aidea.confirm");
-    if (!answersDelete(pending, answer, Date.now())) return;
+    if (!answersDelete(pending, answer, Date.now())) return false;
     this.pending = null;
     const repo = this.repos.get(pending.root);
     if (repo) answerPending(this, repo, pending, answer, cx);
+    return true;
   }
 
   // ---- rendering ------------------------------------------------------
