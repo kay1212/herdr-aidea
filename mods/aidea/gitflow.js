@@ -671,21 +671,6 @@ async function sequence(run, op, action, isDir) {
 
 export const endOp = (run, op, action, isDir) => sequence(run, op, action, isDir);
 
-export async function readBackups(run) {
-  const args = ["for-each-ref", "--sort=-committerdate", "--format=%(refname)%00%(objectname)", "refs/aidea/apply/"];
-  const listed = await run(args);
-  if (failed(listed)) return [];
-  return listed.stdout
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => {
-      const [ref, hash] = line.split("\0");
-      const info = backupInfo(ref);
-      return info ? { ref, hash, ...info } : null;
-    })
-    .filter(Boolean);
-}
-
 // ---- discarding: reset, Force Checkout, drop commit and the backups of discarded changes ----
 
 async function readRefs(run, prefix, parse) {
@@ -724,6 +709,12 @@ export async function reconcileDuplicates(run, duplicates) {
   const settled = [];
   const conflicts = [];
   for (const pair of duplicates) {
+    // The pair may have been read before an operation that moved the apply/ ref on; then discarded/ is the only copy left.
+    const kept = await run(["rev-parse", "-q", "--verify", pair.apply.ref]);
+    if (failed(kept) || kept.stdout.trim() !== pair.apply.hash) {
+      conflicts.push(pair);
+      continue;
+    }
     const dropped = await run(dropBackupArgs(pair.discarded));
     (failed(dropped) ? conflicts : settled).push(pair);
   }

@@ -143,7 +143,7 @@ export async function syncReady(run, { branch, source }, isDir) {
   const start = await cleanStart(run, isDir);
   if (start.failed) return { ok: false, why: "failed", failed: start.failed };
   if (!start.clean) return { ok: false, why: "in-progress" };
-  // Listed here rather than through readBackups, which reads a failed listing as "no backups".
+  // Listed here so that a failed listing stops the push instead of reading as "no backups".
   const backupsCall = ["for-each-ref", "--format=%(refname)", "refs/aidea/apply/"];
   const backups = await run(backupsCall);
   if (failed(backups)) return { ok: false, why: "failed", failed: failure(backupsCall, backups) };

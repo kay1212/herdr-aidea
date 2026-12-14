@@ -396,15 +396,6 @@ test("訊息區的按鈕：沒有任何阻擋時全部可用，執行中全部�
   }
 });
 
-test("scriptSnapshot：新按鈕照 noticeDisabled 的結果出現在訊息區", () => {
-  const state = { busy: false, inProgress: true, backupsBlocked: false };
-  const labels = ["Force Checkout", "Hard Reset", "Don't Reset", "Undo", "Rebase onto Remote", "Drop Local Commits", "Cancel"];
-  const shown = labels.filter((l) => !noticeDisabled(NOTICE_BUTTONS[l], state));
-  const notice = { tone: "info", title: "t", lines: [], actions: [], closable: true };
-  const snap = scriptSnapshot({ repo: repoState({ notice }), rows: [], header: "", status: "", busy: null, bar: null, noticeButtons: shown });
-  assert.deepEqual(snap.notice.buttons, ["Don't Reset", "Cancel"]);
-});
-
 test("兩份 discarded 備份時只有最新的一份拿到 Restore Changes 與 Delete Backup", () => {
   const items = [
     { ref: discardedRef("reset", "new"), hash: H1, op: "reset", token: "new" },

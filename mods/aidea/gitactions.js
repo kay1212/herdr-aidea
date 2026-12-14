@@ -109,7 +109,10 @@ function begin(view, repo, label, cx) {
 // Hidden, the panel must not run git; showing it again refreshes on its own.
 // Not forced: the log reloads only if a tip moved, so a Fetch or a refused checkout keeps the scroll position.
 function finish(view, repo, cx) {
+  const refused = view.busy?.root === repo.root ? view.busy.refused ?? [] : [];
   view.busy = null;
+  // Said again after the operation, whose own status line would otherwise replace the refusal.
+  if (refused.length) repo.status = [repo.status, ...refused].filter(Boolean).join(" · ");
   if (view.visible()) view.refresh(cx, repo);
   cx.notify();
 }
@@ -137,6 +140,7 @@ function crashNotice(view, repo, e) {
   if (!pending) {
     lines.push("If Smart Checkout made a backup, git for-each-ref refs/aidea/smart-checkout lists it.");
     lines.push("Backups of cherry-pick, revert and merge are listed by git for-each-ref refs/aidea/apply.");
+    lines.push("Changes discarded by Hard Reset or Force Checkout are listed by git for-each-ref refs/aidea/discarded.");
     return notice("error", "The operation stopped unexpectedly. Check the repository before trying again.", lines);
   }
   // The conflict choice is still open: its buttons and the backup's ref and hash must stay on screen.
@@ -420,8 +424,11 @@ export function answerPending(view, repo, pending, answer, cx) {
 // An answer can arrive long after its window opened; whatever started since must not be run over without a word.
 function refusedWhileLocked(view, repo, title, lines = []) {
   if (!locked(view, repo)) return false;
-  // A pending conflict choice keeps its message, or Keep Changes and Roll Back would be gone with it.
-  if (repo.smart) repo.status = [title, ...lines].join(" ");
+  // A pending conflict choice keeps its message, or Keep Changes and Roll Back would be gone with it. A running
+  // operation writes its own notice when it ends, which would hide that the confirmed action never ran.
+  const text = [title, ...lines].join(" ");
+  if (view.busy?.root === repo.root) view.busy.refused = [...(view.busy.refused ?? []), text];
+  if (repo.smart || view.busy) repo.status = text;
   else repo.notice = notice("error", title, lines);
   return true;
 }
@@ -1070,6 +1077,13 @@ function showRestored(repo, res, intro = "") {
       repo.notice = notice("error", `${lead}Putting your changes back failed. They are still saved in ${res.backup.ref}.`,
         res.failed ? failureLines(res.failed) : []);
       break;
+    case "discarded":
+      // The strip offers Restore Changes again, so a git stash apply hint would only compete with it.
+      repo.notice = notice("error", `${lead}Putting your changes back failed.`, [
+        `They are still kept in ${res.backup.ref}.`,
+        ...(res.failed ? failureLines(res.failed) : []),
+      ]);
+      break;
     case "not-clean":
       repo.notice = notice("error", `${lead}Resolve the conflicts in the working tree first, then restore your changes.`);
       break;
@@ -1524,14 +1538,10 @@ export function progressPanel(view, repo) {
 
   // Read before the backup's phase: what was cached from an earlier read may no longer be what is on disk.
   if (backupsBlocked(repo)) {
-    if (repo.backupsUnknown) {
-      return {
-        ...base, kind: "backups", tone: "error", title: "Could not read the backups.",
-        lines: repo.backupsError ? failureLines(repo.backupsError) : [], buttons: [],
-      };
-    }
-    const [first, ...rest] = [...(repo.backupConflicts ?? []), ...(repo.duplicates ?? [])].map(clashLines);
-    return { ...base, kind: "backups", tone: "error", title: first[0], lines: [...first.slice(1), ...rest.flat()], buttons: [] };
+    const warning = blockedWarning(repo);
+    // Only git's own state says an operation is under way; a cached backup's phase may be stale, so none of its text or buttons show.
+    if (progress) return { ...sequencePanel(view, repo, progress, []), backup: null, warning };
+    return { ...base, kind: "backups", tone: "error", ...warning, buttons: [] };
   }
 
   if (backup?.phase === "restoring") {
@@ -1551,22 +1561,10 @@ export function progressPanel(view, repo) {
     };
   }
   if (progress) {
-    const sequence = operable(progress);
-    const rebasing = progress.kind === "rebase";
     const saved = backup?.phase === "saved"
       ? [`Your changes are still in the backup ${backup.ref}; they are put back once this is finished or abandoned.`]
       : [];
-    const buttons = !sequence ? [] : [
-      global("continue", "Continue", (cx) => continueFlow(view, cx, repo)),
-      ...(progress.kind === "merge" ? [] : [global("skip", "Skip", (cx) => endFlow(view, cx, repo, "skip"))]),
-      global("abort", "Abort", (cx) => endFlow(view, cx, repo, "abort")),
-    ];
-    return {
-      ...base, kind: progress.kind, tone: progress.conflicts.length ? "conflict" : "info", title: progressTitle(repo),
-      lines: [...saved, ...extra], files: sequence ? conflictRows(view, repo, progress.conflicts, rebasing ? REBASE_ACCEPT : ACCEPT, rebasing ? "rebase" : "accept") : [],
-      conflicts: progress.conflicts, target: progress.target, buttons,
-      ...(rebasing ? { step: progress.step, total: progress.total, controls: progress.controls } : {}),
-    };
+    return { ...sequencePanel(view, repo, progress, [...saved, ...extra]), backup };
   }
   if (backup?.phase === "saved") {
     return {
@@ -1581,12 +1579,37 @@ export function progressPanel(view, repo) {
       title: `Changes discarded by ${DISCARDED_BY[current.op]} are kept in ${current.ref}.`,
       lines: older.length ? [`Older discarded changes: ${older.map((d) => d.ref).join(", ")}`] : [],
       buttons: [
-        global("restore", "Restore Changes", (cx) => restoreDiscardedFlow(view, cx, repo, current)),
-        { id: "delete", label: "Delete Backup", disabled: Boolean(view.busy), run: () => askDeleteBackup(view, repo, current) },
+        { id: "restore", label: "Restore Changes", disabled: locked(view, repo), run: spawned((cx) => restoreDiscardedFlow(view, cx, repo, current)) },
+        { id: "delete", label: "Delete Backup", disabled: locked(view, repo), run: () => askDeleteBackup(view, repo, current) },
       ],
     };
   }
   return null;
+}
+
+function sequencePanel(view, repo, progress, lines) {
+  const global = (id, label, flow) => ({ id, label, disabled: Boolean(view.busy), run: spawned(flow) });
+  const sequence = operable(progress);
+  const rebasing = progress.kind === "rebase";
+  const buttons = !sequence ? [] : [
+    global("continue", "Continue", (cx) => continueFlow(view, cx, repo)),
+    ...(progress.kind === "merge" ? [] : [global("skip", "Skip", (cx) => endFlow(view, cx, repo, "skip"))]),
+    global("abort", "Abort", (cx) => endFlow(view, cx, repo, "abort")),
+  ];
+  return {
+    kind: progress.kind, tone: progress.conflicts.length ? "conflict" : "info", title: progressTitle(repo), lines,
+    files: sequence ? conflictRows(view, repo, progress.conflicts, rebasing ? REBASE_ACCEPT : ACCEPT, rebasing ? "rebase" : "accept") : [],
+    conflicts: progress.conflicts, target: progress.target, buttons,
+    ...(rebasing ? { step: progress.step, total: progress.total, controls: progress.controls } : {}),
+  };
+}
+
+function blockedWarning(repo) {
+  if (repo.backupsUnknown) {
+    return { title: "Could not read the backups.", lines: repo.backupsError ? failureLines(repo.backupsError) : [] };
+  }
+  const [first, ...rest] = [...(repo.backupConflicts ?? []), ...(repo.duplicates ?? [])].map(clashLines);
+  return { title: first[0], lines: [...first.slice(1), ...rest.flat()] };
 }
 
 const DISCARDED_BY = { reset: "Hard Reset", checkout: "Force Checkout" };
@@ -1608,6 +1631,10 @@ export function renderProgress(view, t, mono) {
   const panel = progressPanel(view, view.repo);
   if (!panel) return null;
   return v_flex().id("aidea-git-progress").flex_none().px(10).py(6).gap(4).border_b(1).border_color(t.border).bg(t.surface).text_size(11)
+    .when(Boolean(panel.warning), (el) => el.child(v_flex().gap(2)
+      .child(div().text_color(t.blocked).child(panel.warning.title))
+      .when(panel.warning.lines.length > 0, (w) => w.child(v_flex().font_family(mono).text_color(t.muted)
+        .children(panel.warning.lines.map((line) => div().child(line || " ")))))))
     .child(h_flex().gap(6).items_center()
       .child(div().flex_1().min_w(0).text_color(panel.tone === "info" ? t.foreground : t.blocked).child(panel.title))
       .children(panel.buttons.map((b) => button(t, `aidea-git-p-${b.id}`, b.label, b.run, { disabled: b.disabled, active: true }))))
