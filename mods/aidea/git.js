@@ -665,12 +665,12 @@ export function forcePlan(plan) {
 }
 
 // --no-track keeps the branch's upstream setting untouched; `switch -C <local> <remote ref>` would repoint it.
-export function dropLocalPlan({ local, remote, localHash, remoteHash }) {
+export function dropLocalPlan({ local, remote, remoteRef, localHash, remoteHash }) {
   return {
     steps: [["switch", "--no-track", "-C", local, remoteHash]],
     targets: [remoteHash],
     moves: local,
-    expect: { local: localHash, remote: remoteHash },
+    expect: { local: localHash, remote: remoteHash, remoteRef },
     note: `Switched to ${local} and reset it to ${remote}. It was at ${shortHash(localHash)}`,
   };
 }

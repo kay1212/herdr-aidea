@@ -2720,12 +2720,22 @@ test("freshStart: when the backups cannot be read it fails instead of letting th
   assert.equal(res.failed.result.code, -1);
 });
 
-test("runPlan turns the recursion into submodules off for switch steps only", async (t) => {
+test("runPlan leaves an ordinary switch step as it is", async (t) => {
   const { run } = fixture(t);
   const spy = record(run);
   const res = await runPlan(spy, { steps: [["switch", "top"], ["merge", "--ff-only", "topnext"]], note: "" });
   assert.equal(res.ok, true);
-  assert.deepEqual(spy.calls.slice(0, 2), [["-c", "submodule.recurse=false", "switch", "top"], ["merge", "--ff-only", "topnext"]]);
+  assert.deepEqual(spy.calls.slice(0, 2), [["switch", "top"], ["merge", "--ff-only", "topnext"]]);
+});
+
+test("runPlan turns the recursion off for the switch steps that overwrite the working tree", async (t) => {
+  const { run } = fixture(t);
+  const spy = record(run);
+  await runPlan(spy, { steps: [["switch", "--discard-changes", "top"], ["switch", "--no-track", "-C", "again", "top"]], note: "" });
+  assert.deepEqual(spy.calls.slice(0, 2), [
+    ["-c", "submodule.recurse=false", "switch", "--discard-changes", "top"],
+    ["-c", "submodule.recurse=false", "switch", "--no-track", "-C", "again", "top"],
+  ]);
 });
 
 test("runPlan still reports the step as the plan spelled it", async (t) => {
@@ -3368,8 +3378,8 @@ test("Force Checkout with a plan that moves a branch checks the refs it was buil
   const stale = async (change) => {
     const repo = divergedRepo(t);
     const { dir, other, mine, remoteHash } = repo;
-    const plan = dropLocalPlan({ local: "main", remote: "origin/main", localHash: mine, remoteHash });
-    const withRemote = { ...plan, expect: { ...plan.expect, remoteRef: "refs/remotes/origin/main" } };
+    const plan = dropLocalPlan({ local: "main", remote: "origin/main", remoteRef: "refs/remotes/origin/main", localHash: mine, remoteHash });
+    const withRemote = plan;
     change(dir, other);
     const intact = watch(dir);
     return { repo, withRemote, intact };
@@ -3399,6 +3409,25 @@ test("Force Checkout with a plan that moves a branch checks the refs it was buil
   assert.equal(done.outcome, "done");
   assert.equal(git(fresh.repo.dir, "rev-parse", "refs/heads/main").trim(), fresh.withRemote.targets[0]);
   assert.equal(branchOf(fresh.repo.dir), "main");
+});
+
+test("Force Checkout with an expect that cannot be verified fails without touching anything", async (t) => {
+  const repo = divergedRepo(t);
+  const { dir, run, mine, remoteHash } = repo;
+  const plan = dropLocalPlan({ local: "main", remote: "origin/main", remoteRef: "refs/remotes/origin/main", localHash: mine, remoteHash });
+  const { remoteRef, ...partial } = plan.expect;
+  const { moves, ...unmoved } = plan;
+  for (const broken of [{ ...plan, expect: partial }, unmoved]) {
+    const spy = record(run);
+    const intact = watch(dir);
+    const res = await forceCheckout(spy, broken, { head: identityOf(dir), token: DTOKEN }, isDir);
+    assert.equal(res.outcome, "failed");
+    assert.equal(hasCall(spy, "switch"), false);
+    assert.equal(hasCall(spy, "create"), false);
+    intact();
+  }
+  assert.equal(remoteRef, "refs/remotes/origin/main");
+  assert.equal(moves, "main");
 });
 
 test("refsUnchanged is true while both refs are where they were and false when either moved or cannot be read", async (t) => {
@@ -3892,7 +3921,7 @@ test("Drop Local Commits run as a plan: the local branch is at the remote commit
     prepare(dir, other);
     const keys = ["branch.main.remote", "branch.main.merge"];
     const was = keys.map((key) => configOf(dir, key));
-    const plan = dropLocalPlan({ local: "main", remote: "origin/main", localHash: mine, remoteHash });
+    const plan = dropLocalPlan({ local: "main", remote: "origin/main", remoteRef: "refs/remotes/origin/main", localHash: mine, remoteHash });
     const res = await runPlan(run, plan);
     assert.equal(res.ok, true, name);
     assert.equal(git(dir, "rev-parse", "refs/heads/main").trim(), remoteHash, name);
@@ -3905,7 +3934,7 @@ test("Drop Local Commits when the local branch is the current one", async (t) =>
   const repo = divergedRepo(t);
   const { dir, run, mine, remoteHash } = repo;
   git(dir, "switch", "-q", "main");
-  const res = await runPlan(run, dropLocalPlan({ local: "main", remote: "origin/main", localHash: mine, remoteHash }));
+  const res = await runPlan(run, dropLocalPlan({ local: "main", remote: "origin/main", remoteRef: "refs/remotes/origin/main", localHash: mine, remoteHash }));
   assert.equal(res.ok, true);
   assert.equal(headOf(dir), remoteHash);
   assert.equal(branchOf(dir), "main");

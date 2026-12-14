@@ -1098,11 +1098,11 @@ test("forcePlan：--discard-changes 緊接在第一步的 switch 後面，不改
 });
 
 test("dropLocalPlan：用確認過的雜湊、--no-track，並帶 moves 與 expect", () => {
-  const plan = dropLocalPlan({ local: "feat", remote: "origin/feat", localHash: H1, remoteHash: H2 });
+  const plan = dropLocalPlan({ local: "feat", remote: "origin/feat", remoteRef: "refs/remotes/origin/feat", localHash: H1, remoteHash: H2 });
   assert.deepEqual(plan.steps, [["switch", "--no-track", "-C", "feat", H2]]);
   assert.deepEqual(plan.targets, [H2]);
   assert.equal(plan.moves, "feat");
-  assert.deepEqual(plan.expect, { local: H1, remote: H2 });
+  assert.deepEqual(plan.expect, { local: H1, remote: H2, remoteRef: "refs/remotes/origin/feat" });
   assert.match(plan.note, /1111111/);
   assert.match(plan.note, /origin\/feat/);
 });

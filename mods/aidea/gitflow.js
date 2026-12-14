@@ -62,6 +62,7 @@ const dropBackupArgs = (backup) => ["update-ref", "-d", backup.ref, backup.hash]
 
 // With submodule.recurse=true git also rewrites the submodules' working trees, and the snapshot of the superproject
 // does not contain what is changed inside them.
+const rewritesTree = (step) => step[0] === "switch" && (step.includes("-C") || step.includes("--discard-changes"));
 const noRecurse = (args) => ["-c", "submodule.recurse=false", ...args];
 
 async function findStash(run, hash) {
@@ -74,7 +75,7 @@ async function findStash(run, hash) {
 export async function runPlan(run, plan) {
   let result = null;
   for (let i = 0; i < plan.steps.length; i++) {
-    result = await run(plan.steps[i][0] === "switch" ? noRecurse(plan.steps[i]) : plan.steps[i]);
+    result = await run(rewritesTree(plan.steps[i]) ? noRecurse(plan.steps[i]) : plan.steps[i]);
     if (failed(result)) {
       return { ok: false, failedAt: i, command: plan.steps[i], result, switched: i > 0, head: await readHead(run) };
     }
@@ -487,29 +488,31 @@ export async function restoreChanges(run, backup, isDir) {
   const applying = await moveBackup(run, backup, "applying");
   if (applying.failed) return outcomeOf(run, "saved", { backup, failed: applying.failed });
 
-  const stashApplyArgs = ["stash", "apply", backup.hash];
+  return applyStashed(run, applying.backup, (from) => moveBackup(run, from, "saved"), "saved");
+}
+
+// Shared by both Restore Changes flows; they differ only in where a snapshot that git refused to apply waits.
+async function applyStashed(run, applying, moveBack, backOutcome) {
+  const stashApplyArgs = ["stash", "apply", applying.hash];
   const applied = await run(stashApplyArgs);
-  if (applied.code === 0) {
-    const settled = await settleBackup(run, applying.backup);
-    return outcomeOf(run, "done", settled);
-  }
+  if (applied.code === 0) return outcomeOf(run, "done", await settleBackup(run, applying));
   const cause = failure(stashApplyArgs, applied);
   // git checks for files in the way before it writes anything, so the snapshot can go back to waiting.
   if (applied.code !== -1 && blockedBy(applied.stderr) !== "other") {
-    const back = await moveBackup(run, applying.backup, "saved");
-    if (!back.failed) return outcomeOf(run, "saved", { backup: back.backup, failed: cause });
+    const back = await moveBack(applying);
+    if (!back.failed) return outcomeOf(run, backOutcome, { backup: back.backup, failed: cause });
   }
   if (applied.code !== -1) {
     const unmerged = await readUnmerged(run);
     if (!unmerged.failed && unmerged.entries.length > 0) {
-      const restoring = await moveBackup(run, applying.backup, "restoring");
+      const restoring = await moveBackup(run, applying, "restoring");
       if (restoring.failed) {
-        return outcomeOf(run, "uncertain", { conflicts: unmerged.entries, backup: applying.backup, failed: restoring.failed });
+        return outcomeOf(run, "uncertain", { conflicts: unmerged.entries, backup: applying, failed: restoring.failed });
       }
       return outcomeOf(run, "restore-conflicts", { conflicts: unmerged.entries, backup: restoring.backup });
     }
   }
-  const settled = await settleApplying(run, applying.backup);
+  const settled = await settleApplying(run, applying);
   return outcomeOf(run, settled.outcome, { backup: settled.backup, failed: cause });
 }
 
@@ -866,7 +869,7 @@ export async function refsUnchanged(run, { local, remote, localHash, remoteHash 
     return result.code === 0 ? result.stdout.trim() : null;
   };
   if ((await read(refName(local, "refs/heads/"))) !== localHash) return false;
-  if (remote === null || remote === undefined) return true;
+  if (!remote) return false;
   return (await read(refName(remote, "refs/remotes/"))) === remoteHash;
 }
 
@@ -887,9 +890,13 @@ export async function forceCheckout(run, plan, { head, token }, isDir) {
   const start = await freshStart(run, head, isDir);
   if (!start.ok) return refuse(start.outcome, { failed: start.failed ?? null });
   if (plan.expect) {
+    // Both refs are checked or nothing is: a half check would let a moved remote branch through unnoticed.
+    if (!plan.expect.remoteRef || !plan.moves) {
+      return refuse("failed", { failed: failure(null, thrown(new Error("The checkout plan lacks the refs to verify"))) });
+    }
     const same = await refsUnchanged(run, {
       local: plan.moves,
-      remote: plan.expect.remoteRef ?? null,
+      remote: plan.expect.remoteRef,
       localHash: plan.expect.local,
       remoteHash: plan.expect.remote,
     });
@@ -928,27 +935,7 @@ export async function restoreDiscarded(run, backup, isDir) {
   const applying = await moveToApplying(run, backup);
   if (applying.failed) return outcomeOf(run, "discarded", { backup, failed: applying.failed });
 
-  const stashApplyArgs = ["stash", "apply", backup.hash];
-  const applied = await run(stashApplyArgs);
-  if (applied.code === 0) return outcomeOf(run, "done", await settleBackup(run, applying.backup));
-  const cause = failure(stashApplyArgs, applied);
-  // git checks for files in the way before it writes anything, so the snapshot can go back to waiting.
-  if (applied.code !== -1 && blockedBy(applied.stderr) !== "other") {
-    const back = await moveToDiscarded(run, applying.backup);
-    if (!back.failed) return outcomeOf(run, "discarded", { backup: back.backup, failed: cause });
-  }
-  if (applied.code !== -1) {
-    const unmerged = await readUnmerged(run);
-    if (!unmerged.failed && unmerged.entries.length > 0) {
-      const restoring = await moveBackup(run, applying.backup, "restoring");
-      if (restoring.failed) {
-        return outcomeOf(run, "uncertain", { conflicts: unmerged.entries, backup: applying.backup, failed: restoring.failed });
-      }
-      return outcomeOf(run, "restore-conflicts", { conflicts: unmerged.entries, backup: restoring.backup });
-    }
-  }
-  const settled = await settleApplying(run, applying.backup);
-  return outcomeOf(run, settled.outcome, { backup: settled.backup, failed: cause });
+  return applyStashed(run, applying.backup, (from) => moveToDiscarded(run, from), "discarded");
 }
 
 const dropRefusal = (reason, fields = {}) => ({ ok: false, reason, ...fields });
