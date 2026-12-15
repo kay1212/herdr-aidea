@@ -309,12 +309,12 @@ export function commitLabels(commit, byCommit, head) {
 const shortHash = (hash) => hash.slice(0, 7);
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-export const detachPlan = (hash) => ({ steps: [["switch", "--detach", hash]], note: `Checked out ${shortHash(hash)}` });
+export const detachPlan = (hash) => ({ steps: [["switch", "--detach", hash]], targets: [hash], note: `Checked out ${shortHash(hash)}` });
 
 export function newBranchPlan(name, start) {
   const branch = name.trim();
   if (!branch) return { disabled: true };
-  return { steps: [["switch", "-c", branch, start]], note: `Created and switched to ${branch}` };
+  return { steps: [["switch", "-c", branch, start]], targets: [start], note: `Created and switched to ${branch}` };
 }
 
 function remoteCheckoutPlan(target, { refs, remotes, ahead }) {
@@ -323,28 +323,28 @@ function remoteCheckoutPlan(target, { refs, remotes, ahead }) {
   const { branch } = split;
   const local = refs.find((r) => r.kind === "local" && r.short === branch);
   if (!local) {
-    return { steps: [["switch", "-c", branch, "--track", target.name]], note: `Switched to new branch ${branch} tracking ${target.short}` };
+    return { steps: [["switch", "-c", branch, "--track", target.name]], targets: [target.name], note: `Switched to new branch ${branch} tracking ${target.short}` };
   }
   if (local.hash === target.hash) {
-    return local.current ? { disabled: true } : { steps: [["switch", branch]], note: `Switched to ${branch}` };
+    return local.current ? { disabled: true } : { steps: [["switch", branch]], targets: [local.name], note: `Switched to ${branch}` };
   }
   if (ahead === undefined || ahead === null) return { needsAhead: { remoteRef: target.name, localRef: local.name } };
   if (ahead === 0) {
     return {
       steps: [["switch", branch], ["merge", "--no-autostash", "--ff-only", target.name]],
+      targets: [local.name, target.name],
       note: `Switched to ${branch} and updated it to ${target.short}`,
     };
   }
-  return {
-    steps: [["switch", branch]],
-    note: `Switched to ${branch}. It has ${plural(ahead, "commit")} not on ${target.short} and was left where it is`,
-  };
+  return { choose: { local: branch, remote: target.short, ahead, localHash: local.hash, remoteHash: target.hash } };
 }
 
 export function checkoutPlan(target, { refs = [], remotes = [], ahead = null } = {}) {
   if (target.kind === "commit") return detachPlan(target.hash);
   if (target.kind === "local") {
-    return target.current ? { disabled: true } : { steps: [["switch", target.short]], note: `Switched to ${target.short}` };
+    return target.current
+      ? { disabled: true }
+      : { steps: [["switch", target.short]], targets: [target.name], note: `Switched to ${target.short}` };
   }
   if (target.kind === "remote") return remoteCheckoutPlan(target, { refs, remotes, ahead });
   return { disabled: true };
@@ -508,7 +508,9 @@ export function resolvable(entry, content) {
 }
 
 const BACKUP_PREFIX = "refs/aidea/apply/";
-const BACKUP_REF = /^refs\/aidea\/apply\/(saved|applying|restoring)\/(merge|cherry-pick|revert|rebase)-(.+)$/;
+const BACKUP_REF = /^refs\/aidea\/apply\/(saved|applying|restoring)\/(merge|cherry-pick|revert|rebase|reset|checkout)-(.+)$/;
+
+const DISCARDED_REF = /^refs\/aidea\/discarded\/(reset|checkout)-(.+)$/;
 
 export const backupRef = (phase, op, token) => `${BACKUP_PREFIX}${phase}/${op}-${token}`;
 
@@ -517,11 +519,82 @@ export function backupInfo(refname) {
   return m ? { phase: m[1], op: m[2], token: m[3] } : null;
 }
 
-export function commitMenuState(commit, { ancestor, blocked, inProgress }) {
+export const discardedRef = (op, token) => `refs/aidea/discarded/${op}-${token}`;
+
+export function discardedInfo(refname) {
+  const m = DISCARDED_REF.exec(refname);
+  return m ? { op: m[1], token: m[2] } : null;
+}
+
+// A name shared by apply/ and discarded/ means a move was interrupted; same hash is that, different hash is a real clash.
+export function classifyBackups(apply, discarded) {
+  const same = (a, d) => a.op === d.op && a.token === d.token;
+  const paired = new Set();
+  const duplicates = [];
+  const backupConflicts = [];
+  const backups = [];
+  for (const a of apply) {
+    const d = discarded.find((x) => same(a, x));
+    if (!d) {
+      backups.push(a);
+      continue;
+    }
+    paired.add(d);
+    (a.hash === d.hash ? duplicates : backupConflicts).push({ apply: a, discarded: d });
+  }
+  return { backups, discarded: discarded.filter((d) => !paired.has(d)), duplicates, backupConflicts };
+}
+
+export const backupsBlocked = (state) => Boolean(state.backupsUnknown || state.duplicates?.length || state.backupConflicts?.length);
+
+// Pairs are keyed only by their two refs and hashes so a pair flipping between duplicates and backupConflicts keeps the same value.
+export function backupsFingerprint(state) {
+  const pairs = [...(state.duplicates ?? []), ...(state.backupConflicts ?? [])]
+    .map((p) => [p.apply.ref, p.apply.hash, p.discarded.ref, p.discarded.hash])
+    .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+  return JSON.stringify({
+    unknown: Boolean(state.backupsUnknown),
+    backups: (state.backups ?? []).map((b) => [b.ref, b.hash]),
+    discarded: (state.discarded ?? []).map((d) => [d.ref, d.hash]),
+    pairs,
+  });
+}
+
+// Backups of discarded changes are never put back automatically: the user chose to throw those away.
+export function pickAutoRestore(state) {
+  if (state.progress || backupsBlocked(state)) return null;
+  const first = state.backups?.[0];
+  if (!first || first.phase !== "saved" || first.op === "reset" || first.op === "checkout") return null;
+  return first;
+}
+
+// Only one backup gets buttons so a script can pick a button by its label.
+export const discardedPanel = (discarded) => ({ current: discarded[0] ?? null, older: discarded.slice(1) });
+
+export function noticeDisabled(button, { busy, inProgress, backupsBlocked: blockedBackups }) {
+  if (busy) return true;
+  if (blockedBackups && button.writes) return true;
+  return Boolean(!button.safe && (inProgress || blockedBackups));
+}
+
+export function commitMenuState(commit, { ancestor, blocked, inProgress, head, drop }) {
   const enabled = { disabled: false, reason: null };
   const common = blocked ? "Another operation is running" : inProgress ? "Finish the operation in progress first" : null;
   const isMerge = commit.parents.length > 1;
   const stop = (reason) => ({ disabled: true, reason });
+  const dropReason = () => {
+    if (isMerge) return `Selected commit has ${commit.parents.length} parents`;
+    if (commit.parents.length === 0) return "The initial commit cannot be dropped here";
+    if (common) return common;
+    if (head?.kind !== "branch") return "Dropping needs a checked-out branch";
+    if (drop === undefined) return "Checking whether the commit can be dropped";
+    if (drop.failed) return "Could not check the commit";
+    if (!drop.ancestor) return "The commit is not in the current branch";
+    if (drop.protectedBy) return `The commit is already pushed to protected branch '${drop.protectedBy}'`;
+    if (drop.mergesAfter > 0) return "There are merge commits after this commit";
+    return null;
+  };
+  const dropStop = dropReason();
   return {
     cherryPick: isMerge
       ? stop("Merge commits cannot be cherry-picked here")
@@ -533,6 +606,8 @@ export function commitMenuState(commit, { ancestor, blocked, inProgress }) {
             ? stop("Already in the current history")
             : enabled,
     revert: isMerge ? stop("Merge commits cannot be reverted here") : common ? stop(common) : enabled,
+    reset: common ? stop(common) : enabled,
+    drop: dropStop ? stop(dropStop) : enabled,
   };
 }
 
@@ -540,6 +615,94 @@ export function mergeMenuState(ref, { head, blocked, inProgress }) {
   const label = `Merge '${ref.short}' into '${head?.kind === "branch" ? head.branch : "HEAD"}'`;
   const disabled = Boolean(blocked) || Boolean(inProgress) || head?.kind !== "branch" || Boolean(ref.current);
   return { label, disabled };
+}
+
+// ---- discarding operations: reset, force checkout, drop ----
+
+export const OUTPUT_LIMIT = 7 * 1024 * 1024;
+
+// Herdr's exec gives no truncation marker, so a listing this large is treated as possibly incomplete.
+// The engine Herdr runs mods in has no TextEncoder, so the UTF-8 size is counted by hand.
+export const outputMayBeCut = (stdout) => {
+  if (stdout.length >= OUTPUT_LIMIT) return true;
+  if (stdout.length * 3 < OUTPUT_LIMIT) return false;
+  let bytes = 0;
+  for (let i = 0; i < stdout.length; i++) {
+    const unit = stdout.charCodeAt(i);
+    if (unit < 0x80) {
+      bytes += 1;
+    } else if (unit < 0x800) {
+      bytes += 2;
+    } else if (unit >= 0xd800 && unit <= 0xdbff && i + 1 < stdout.length
+      && stdout.charCodeAt(i + 1) >= 0xdc00 && stdout.charCodeAt(i + 1) <= 0xdfff) {
+      bytes += 4;
+      i++;
+    } else {
+      bytes += 3;
+    }
+    if (bytes >= OUTPUT_LIMIT) return true;
+  }
+  return false;
+};
+
+// Approximates the filesystem's case folding: lowercasing alone keeps "s" and "ſ", "ß" and "ss" apart. Wrong guesses must err towards matching.
+export const foldPath = (text) => text.normalize("NFD").toLowerCase().toUpperCase().toLowerCase().replace(/ς/g, "σ").normalize("NFC");
+
+export function pathClashes(untracked, { paths, gitlinks }) {
+  const folded = paths.map(foldPath);
+  const foldedLinks = gitlinks.map(foldPath);
+  const under = (child, parent) => child.startsWith(`${parent}/`);
+  const clashes = [];
+  const expand = [];
+  for (const entry of untracked) {
+    const isDir = entry.endsWith("/");
+    const name = foldPath(isDir ? entry.slice(0, -1) : entry);
+    let clash = false;
+    let open = false;
+    for (const p of folded) {
+      if (under(name, p) || (isDir ? name === p : p === name || under(p, name))) clash = true;
+      else if (isDir && under(p, name)) open = true;
+    }
+    for (const p of foldedLinks) {
+      if (!isDir && (name === p || under(p, name))) clash = true;
+      else if (isDir && under(p, name)) open = true;
+    }
+    if (clash) clashes.push(entry);
+    else if (open) expand.push(entry);
+  }
+  return { clashes, expand };
+}
+
+export const clip = (text, max) => (text.length > max ? `${text.slice(0, max)}…` : text);
+
+export const resetArgs = (mode, hash) => ["reset", `--${mode}`, hash];
+export const dropArgs = (hash) => ["rebase", "--merge", "--no-autostash", "--onto", `${hash}^`, hash];
+export const rebaseOntoArgs = (remoteHash, local) => ["rebase", "--merge", "--no-autostash", remoteHash, local];
+
+export function forcePlan(plan) {
+  const [first, ...rest] = plan.steps;
+  const forced = [first[0], "--discard-changes", ...first.slice(1)];
+  return { ...plan, steps: [forced, ...rest] };
+}
+
+// --no-track keeps the branch's upstream setting untouched; `switch -C <local> <remote ref>` would repoint it.
+export function dropLocalPlan({ local, remote, remoteRef, localHash, remoteHash }) {
+  return {
+    steps: [["switch", "--no-track", "-C", local, remoteHash]],
+    targets: [remoteHash],
+    moves: local,
+    expect: { local: localHash, remote: remoteHash, remoteRef },
+    note: `Switched to ${local} and reset it to ${remote}. It was at ${shortHash(localHash)}`,
+  };
+}
+
+export function protectedIn(names, remotes) {
+  for (const name of names) {
+    if (name.endsWith("/HEAD")) continue;
+    const split = splitRemote(name, remotes);
+    if (split && PROTECTED_BRANCHES.includes(split.branch)) return name;
+  }
+  return null;
 }
 
 // ---- remote sync: upstream, fetch, rebase, push ----
@@ -734,6 +897,8 @@ const STEP_KINDS = {
   name: { keys: ["name"], check: (s) => s.name === null || typeof s.name === "string" || '"name" must be text or null' },
   button: { keys: ["button"], check: (s) => nonEmpty(s.button) || '"button" must be a button label' },
   search: { keys: ["search"], check: (s) => typeof s.search === "string" || '"search" must be text' },
+  reset: { keys: ["reset"], check: (s) => s.reset === null || ["soft", "mixed", "hard", "keep"].includes(s.reset) || '"reset" must be "soft", "mixed", "hard", "keep" or null' },
+  confirm: { keys: ["confirm"], check: (s) => typeof s.confirm === "boolean" || '"confirm" must be true or false' },
   conflict: { keys: ["conflict", "pick"], check: (s) => (nonEmpty(s.conflict) ? nonEmpty(s.pick) || '"pick" must be a button label' : '"conflict" must be a path') },
 };
 

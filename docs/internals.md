@@ -37,7 +37,8 @@ mods/aidea/
   gitflow.js   切換與 Smart Checkout 的流程（runPlan、smartCheckout、keepChanges、rollBack），以及 cherry-pick、revert、merge、rebase 的流程與取回（fetchBranch），只匯入 git.js（測試在 tests/gitflow.test.mjs，對暫存目錄的真 repo 執行）
   gitpush.js   推送的流程（快照、送出前重讀、push、syncReady、syncBranch，見 12.26），只匯入 git.js 與 gitflow.js（測試在 tests/gitpush.test.mjs，對暫存目錄的真 repo 與 bare 遠端執行）
   pushview.js  推送視窗（PushView，view: "push"，見 12.27）；匯入 Herdr，不能單元測
-  confirmview.js 刪除的確認彈窗（ConfirmView）：只顯示訊息與兩個按鈕，把回覆寫進 shared 狀態，不碰檔案（見 1.7 的「刪除」）
+  confirmview.js 確認彈窗（ConfirmView）：只顯示訊息與兩個按鈕，把回覆寫進 shared 狀態，不碰檔案（專案樹的刪除見 1.7，agita 的 Drop Commit 與 Delete Backup 見 12.31）
+  resetview.js Git Reset 視窗（ResetView，view: "reset"，見 12.31）：選模式，把答案寫進 shared 狀態，不執行 git；匯入 Herdr，不能單元測
 
 mods/aidea-files/  mods/aidea-symbols/  mods/aidea-text/  mods/aidea-recent/
                各只有 mod.json 與 main.js，功能是「開啟搜尋彈窗的某個模式後關掉自己」
@@ -577,23 +578,24 @@ herdr-app do pane.close '{"pane":"<測試窗格 id>"}'
 
 | JetBrains | 這裡 | 原因 |
 | --- | --- | --- |
-| 被未提交修改擋住時有 Smart Checkout、Force Checkout、Don't Checkout，在對話框 | 只有 Smart Checkout 與 Don't Checkout，顯示在面板的訊息區 | Force Checkout 會永久丟掉修改，與之後其他會丟東西的操作一起做；訊息區放得下 git 列出的完整檔案清單 |
+| 被未提交修改擋住時有 Smart Checkout、Force Checkout、Don't Checkout，在對話框 | 三個都有，顯示在面板的訊息區，`Force Checkout` 排在最後；`Force Checkout` 會先留備份（12.28、12.29） | 訊息區放得下 git 列出的完整檔案清單，只有一排按鈕；面板沒有 Local History 可以救回丟掉的修改 |
 | Smart Checkout 是 stash、切換、unstash | `git switch --merge` 帶著修改切換，另留備份 | 結果相同；不必從使用者共用的 stash 清單移除東西（12.9） |
 | 還原修改時衝突，開合併對話框 | 列出衝突的檔案，提供 `Keep Changes` 與 `Roll Back`，衝突在編輯器裡改 | 沒有三欄式合併工具 |
-| 同名本地分支有自己的提交時問 Drop Local Commits 或 Rebase onto Remote | 只切過去並說明 | 這兩個動作留到之後 |
+| 同名本地分支有自己的提交時問 Drop Local Commits 或 Rebase onto Remote | 同樣詢問，在面板的訊息區（12.28、12.31） | 與 Smart Checkout 的詢問同一個位置 |
 | 新分支對話框有 Checkout branch 與 Overwrite existing branch | 一律建立後切過去，不覆蓋 | 輸入只有一列名稱 |
 | 分支樹有最愛、線圖、篩選 | 沒有 | 之後的批次 |
 
 ### 12.2 檔案與角色
 
 - `git.js`：沒有任何 import。每個 `*Args()` 回傳 `git` 後面的參數陣列；`parseRefs`、`parseLog`、`parseShow`、`parseNumstat` 解析輸出；`buildTree`／`flattenTree` 把分支攤平成列；`diffRows`、`fileDiffRows`、`diffFailure`、`diffTitle`（diff 分頁用）、`formatDate`、`nextPage`；`checkoutPlan`、`detachPlan`、`newBranchPlan` 產生計畫；`blockedBy`、`indexOnly`、`headState` 是 Smart Checkout 的判斷；`treeRowText`、`commitLabels` 是分支樹與提交清單每列顯示的文字（畫面與 git-script 共用）；`applyArgs`、`mergeArgs`、`blockedFiles`、`parseUnmerged`、`progressArgs`、`progressState`、`resolvable`、`hasConflictMarkers`、`backupRef`、`backupInfo`、`commitMenuState`、`mergeMenuState` 是 cherry-pick、revert、merge 的判斷（12.13 至 12.16）；`parseScript`、`pickLabel`、`pickCommit`、`scriptSnapshot` 是 git-script 的部分（12.12）。
-- `gitflow.js`：只匯入 `git.js`。流程 `runPlan`、`smartCheckout`、`keepChanges`、`rollBack`，加上 12.13 的 `applyChange`、`applyWithChangesSaved`、`restoreChanges`、`finishRestore`、`keepSide`、`continueOp`、`endOp`、`readBackups`、`settleApplying`、`stashBackup`，執行 git 的函式由呼叫者傳入。design D1 原本把它們寫在 `git.js`，實作時拆出來，讓 `git.js` 維持「沒有任何 import」。
+- `gitflow.js`：只匯入 `git.js`。流程 `runPlan`、`smartCheckout`、`keepChanges`、`rollBack`，加上 12.13 的 `applyChange`、`applyWithChangesSaved`、`restoreChanges`、`finishRestore`、`keepSide`、`continueOp`、`endOp`、`readBackupRefs`、`settleApplying`、`stashBackup`，執行 git 的函式由呼叫者傳入。design D1 原本把它們寫在 `git.js`，實作時拆出來，讓 `git.js` 維持「沒有任何 import」。
 - `gitactions.js`：右鍵選單（`menuItems`、`renderGitMenu`）、新分支輸入列、訊息區（`renderNotice`）、`checkout`／`smart`／`keep`／`roll`／`fetchAll` 這些把流程的結果翻成訊息的函式，以及把 `exec` 包成執行函式的 `gitRunner`。cherry-pick、revert、merge 的選單項目（`commitMenuState`、`mergeMenuState` 的結果）、流程按鈕（`applyFlow` 等，12.13）、進行中提示列（`progressPanel`、`renderProgress`）、`loadState`、祖先查詢也在這裡（12.15）。匯入 Herdr，不能單元測。
 - `gitview.js`：`GitView`，畫面、每個 repo 的狀態、重新整理、輪詢、分批載入；點檔案時用 `lib.js` 的 `openDiff` 請編輯器開 diff 分頁，自己不畫 diff。匯入 `lib.js`（`gitRoot`、`openDiff`、`basename`）與 `dock.js`（`panelState`、`nextContext`、`touch`、`pickEviction`）。
 - `gitpush.js`、`pushview.js`：推送（12.26、12.27）。`git.js` 另外多了 `parseUpstream`、`fetchBranchArgs`、`fetchIntoArgs`、`mergeOidArgs`、`rebaseArgs`、`changedFilesArgs`、`gitPathArgs`、`rebaseProgress`、`rebaseTitle`、`syncMenuState`、`pullLabel`、`menuWidth`、`pushTarget`、`trackingQueryArgs`、`pushUrlArgs`、`aheadBehindArgs`、`pushLogArgs`、`pushArgs`、`parsePush`、`pushState`、`setUpstreamSteps`；`gitflow.js` 多了 `readUpstream`、`fetchBranch`、`updateOther`、`inRebase`，`cleanStart` 等函式多收 `isDir`（12.22、12.23）。
 - `main.js`：`p.role === "git"` 時用 `GitView`；`p.view === "push"` 時用 `PushView`。`mod.json` 的 `palette` 多一條 `agita: Toggle Git Panel`（`words` 含 `agita`；原本叫 `aidea: Toggle Git Panel`），根目錄 `keys.json` 的 `global` 多 `cmd-alt-g`。
 - `setup.js`：多一個節點 `gitPanel()` 與 `belowWork()` 找位置；`planSetup` 的 `added`、`missing` 各多 `git` 欄位（見 1.6）。
 - `merge3.js`、`mergeview.js`：合併視窗（12.18 至 12.21）；`git.js`、`gitflow.js` 也多了讀取三個版本與寫回的部分。
+- `resetview.js`：`Git Reset` 視窗（12.31），匯入 Herdr，沒有單元測試。`git.js` 另外多了 `resetArgs`、`dropArgs`、`rebaseOntoArgs`、`forcePlan`、`dropLocalPlan`、`protectedIn`、`clip`、`foldPath`、`pathClashes`、`outputMayBeCut`、`discardedRef`、`discardedInfo`、`classifyBackups`、`backupsBlocked`、`backupsFingerprint`、`pickAutoRestore`、`discardedPanel`、`noticeDisabled`；`gitflow.js` 多了 `freshStart`、`readBackupRefs`、`readDiscarded`、`reconcileDuplicates`、`untrackedInTheWay`、`settleDiscard`、`resetTo`、`forceCheckout`、`restoreDiscarded`、`deleteDiscarded`、`refsUnchanged`、`dropChecks`、`undoDrop`（12.29、12.30）。
 
 ### 12.3 讀取指令
 
@@ -717,7 +719,7 @@ run(args, opts?) => Promise<{ code, stdout, stderr }>
 
 備份 ref 的命名空間是 `refs/aidea/smart-checkout/<代號>`（代號是時間加隨機字串，每次操作不同），指向一個 `git stash create` 產生的提交（第一個父提交是當時的 HEAD，第二個是當時的索引）。正常流程結束時會移除；Herdr 在中途被關掉、或清理失敗時會留下，不影響 repo 的運作，只是多一個 ref。訊息區在保留備份時會寫出 ref 名稱與雜湊。
 
-`refs/aidea/apply/` 底下的備份（cherry-pick、revert、merge）見 12.14，列出與取回的方式相同。
+`refs/aidea/apply/` 底下的備份（cherry-pick、revert、merge）見 12.14，列出與取回的方式相同。`Hard` 重設與 `Force Checkout` 丟掉的修改在 `refs/aidea/discarded/`，見 12.29。
 
 列出與取回：
 
@@ -737,7 +739,7 @@ git update-ref -d refs/aidea/smart-checkout/<代號>   # 確定不需要之後�
 - 右鍵選單：分支樹與提交清單的 `on_item_secondary_click` 只記下 `view.menuTarget`，根元素的 `on_mouse_down("right")` 才開選單（`openGitMenu`），因為列裡面的元素不能各自有 `on_click`／右鍵處理。選單自己畫，做法同 `treemenu.js`，位置換算用 `tree.js` 的 `menuPosition`。
 - diff 開在編輯器的分頁裡（`difftab.js`），不在 agita。面板點檔案時呼叫 `L.openDiff(root, { hash, path, binary })`，寫 shared `aidea.diff`（`{ root, hash, path, binary, n, at, target }`）；它與 `openFile` 共用 `lib.js` 的 `request`，所以接手的編輯器、`layout.show`／`tab.select`／`tab.new` 的規則都相同。編輯器在 `render` 裡用同一個 `requestFor` 判斷，另用 `this.seenDiff` 記住處理過的 `n`（與開檔的 `this.seen` 分開，兩種要求不會互相吃掉）。
 - diff 的畫法照 Herdr 內建 `changes` mod：`diffRows` 逐行轉成列（`@@`、`+`、`-` 各一種樣式，舊行號 `old` 與新行號 `new` 分開），用虛擬清單畫；mod 之間不能互相匯入，所以寫在 `git.js`。`diffRows` 對沒有 `@@` 的輸入回 `Binary file changed`，但 `fileDiffRows` 在呼叫它之前先擋掉沒有 `@@` 的輸出：檔案清單標了 `binary`（numstat 的 `-`）才顯示 `Binary file changed`，其他（空檔案、只改權限）顯示 `No text diff`。`exec` 被拒絕時由 `diffFailure` 判斷：訊息提到 `too large`、`exceed` 或 `MiB` 才當成超過 8 MiB 的上限（這個訊息的實際內容沒有確認過），其他照原文顯示。
-- 沒有做的（design Non-Goals）：線圖、篩選、reset、squash、pull、push、暫存與提交、stash 管理、刪除或改名分支、Force Checkout、鍵盤上下鍵選取、遠端機器。
+- 沒有做的（design Non-Goals）：線圖、篩選、squash、暫存與提交、stash 管理、刪除或改名分支、鍵盤上下鍵選取、遠端機器。reset、Force Checkout、pull、push 之後都做了（12.26、12.28 至 12.31）。
 - 已驗證與未驗證：`git.js` 與 `gitflow.js` 有單元與流程測試；畫面都還沒有在實機上看過。右鍵選單與點擊無法用指令送出，原本要靠 Kay 手動操作（清單在 change 的 tasks.md 7.4）；現在可以用 `git-script`（12.12）走同樣的點擊路徑。
 
 ### 12.12 `git-script`：從腳本檔操作面板
@@ -759,11 +761,15 @@ git update-ref -d refs/aidea/smart-checkout/<代號>   # 確定不需要之後�
 | `{ "file": "src/a.js" }` | 點提交詳情裡那個檔案（`clickFile`），會請編輯器開 diff 分頁 | 沒有選提交，或那個提交沒有這個檔案 |
 | `{ "menu": "branch", "item": "Checkout" }`、`{ "menu": "commit", "item": "Checkout Revision" }` | 在目前選取的分支（必須是樹上看得到的列）或提交上按右鍵、選那一項（`menuItems` 與 `chooseMenuItem`） | 沒有選取、選取的是 `HEAD` 列、項目不存在或不能按 |
 | `{ "name": "feature/x" }`、`{ "name": null }` | 在新分支輸入列填名稱按 Enter（`submitBranchName`）；`null` 是按 Esc（`closeBranchBar`） | 輸入列沒開；送出後輸入列還在（名稱是空的，或有操作擋住） |
-| `{ "button": "Smart Checkout" }` | 按訊息區的按鈕（`noticeButtons`：`Smart Checkout`、`Don't Checkout`、`Keep Changes`、`Roll Back`、關閉的 `✕`，也可寫 `Close`），或標題列的 `Fetch`、`⟳`（也可寫 `Refresh`） | 按鈕不存在或不能按 |
+| `{ "button": "Smart Checkout" }` | 按訊息區的按鈕（`noticeButtons`：`Smart Checkout`、`Don't Checkout`、`Force Checkout`、`Hard Reset`、`Don't Reset`、`Undo`、`Rebase onto Remote`、`Drop Local Commits`、`Cancel`、`Keep Changes`、`Roll Back`、關閉的 `✕`，也可寫 `Close`），或標題列的 `Fetch`、`⟳`（也可寫 `Refresh`） | 按鈕不存在或不能按 |
 | `{ "conflict": "a.txt", "pick": "Accept Yours" }` | 按進行中提示（或放回衝突畫面）裡那個衝突檔案的按鈕（`conflictFiles` 的 `buttons`：`Open`、`Accept Yours`、`Accept Theirs`、`Keep My Changes`、`Keep Committed`）；`conflict` 是 repo 內的路徑 | 路徑不是目前的衝突檔案，或按鈕不存在或不能按 |
+| `{ "reset": "soft" }`、`{ "reset": "mixed" }`、`{ "reset": "hard" }`、`{ "reset": "keep" }`、`{ "reset": null }` | 對前一步在提交選單選到 `Reset Current Branch to Here…` 的問題給答案：對選到的提交直接走重設（等同視窗選了那個模式再按 `Reset`），`null` 等同 `Cancel`（`gitactions.js` 的 `answerPending`，與視窗的答案走同一個函式） | 沒有等著回答的問題：`no Reset Current Branch to Here… is waiting for an answer`；值不是這五種：腳本不執行 |
+| `{ "confirm": true }`、`{ "confirm": false }` | 回答 `Drop Commit` 或 `Delete Backup` 的確認視窗（`true` 等同按 `Drop`／`Delete`，`false` 等同取消） | 沒有等著回答的問題：`no Drop Commit or Delete Backup is waiting for an answer`；值不是布林：腳本不執行 |
 | `{ "search": "fea" }` | 在分支搜尋框輸入（空字串是清掉） | 不會失敗 |
 
-`item` 與 `button` 的比對：文字完全相同的優先，否則看開頭，只能有一個相符（`New Branch` 對到 `New Branch from 'main'…`；分支選單的 `Checkout` 對到 `Checkout`，提交選單的 `Checkout` 對到 `Checkout Revision`）。訊息區的按鈕先找，再找進行中提示的整體按鈕（`progressButtons`：`Continue`、`Skip`、`Abort`、`Done`、`Restore Changes`、`Move Backup to Stash List`），最後找標題列的。`menu: "commit"` 在挑項目之前先等祖先查詢（12.15）：腳本不會右鍵，所以 `awaitAncestry` 自己呼叫 `queryAncestry`（已有答案或正在查就不重複），每 100ms 看一次結果，最多 30 秒，逾時回傳錯誤；`runStep` 因此是 async。
+`item` 與 `button` 的比對：文字完全相同的優先，否則看開頭，只能有一個相符（`New Branch` 對到 `New Branch from 'main'…`；分支選單的 `Checkout` 對到 `Checkout`，提交選單的 `Checkout` 對到 `Checkout Revision`）。訊息區的按鈕先找，再找進行中提示的整體按鈕（`progressButtons`：`Continue`、`Skip`、`Abort`、`Done`、`Restore Changes`、`Move Backup to Stash List`、`Delete Backup`），最後找標題列的。`menu: "commit"` 在挑項目之前先等祖先查詢（12.15）：腳本不會右鍵，所以 `awaitAncestry` 自己呼叫 `queryAncestry`（已有答案或正在查就不重複），每 100ms 看一次結果，最多 30 秒，逾時回傳錯誤；`runStep` 因此是 async。
+
+腳本執行期間（`view.scripting`）點 `Reset Current Branch to Here…`、`Drop Commit`、`Delete Backup` 只記下問題（`view.pending`）、不開視窗，由下一步的 `reset` 或 `confirm` 回答；問題記在哪個 repo 就只有那個 repo 能回答。
 
 每一步都呼叫點擊時呼叫的同一個函式，`gitscript.js` 自己不執行 git、不讀寫 `.git/aidea-script*.json` 以外的檔案，所以只做得到選單與按鈕本來就做得到的事。原本寫在畫面裡的點擊處理改成具名函式，畫面與腳本共用：`gitview.js` 的 `clickCommit`、`clickFile`、`searchChanged`、`treeRows`、`headerButtons`、`headerText`、`statusText`，`gitactions.js` 的 `chooseMenuItem`、`noticeButtons`、`closeNotice`。
 
@@ -837,7 +843,7 @@ change `git-apply-changes` 的流程在 `gitflow.js`，跟 12.9 的 `smartChecko
 | `finishRestore(run, backup, entries)`（`Done`） | `done`、`refused`、`failed`、`wrong-phase`（不在 `restoring/` 就什麼都不做） |
 | `keepSide(run, entry, side, mode)` | `{ ok, failed }` |
 | `continueOp(run, op, { readFile })`、`endOp(run, op, "skip" \| "abort")` | `refused`、`empty`、`done`、`conflicts`、`failed` |
-| `settleApplying(run, backup)`、`stashBackup(run, backup, op)`、`readBackups(run)` | 見 12.14 |
+| `settleApplying(run, backup)`、`stashBackup(run, backup, op)`、`readBackupRefs(run)` | 見 12.14 |
 
 - **`--continue`、`--skip`、`--abort` 要帶 `GIT_EDITOR=true`。** `run(args, { env: ["GIT_EDITOR=true"] })`：`opts.env` 是 `"NAME=value"` 字串的陣列，`gitRunner` 把它排在 `LC_ALL=C` 與建立時的 `env` 之後（12.7）。不帶的話 merge 的 `--continue` 會叫編輯器而卡住（實測）。`applyChange` 自動執行的 `--skip` 也一樣。測試的 `makeRun` 拿掉環境裡的 `GIT_EDITOR`，並把 `EDITOR`、`VISUAL` 設成 `false`，所以漏了 `env` 時是失敗而不是卡住。
 - **merge 的對象用短名稱**（`mergeArgs(ref, { refs, current })`），理由與標籤同名時的 `-m` 格式見 design D1。
@@ -873,7 +879,7 @@ change `git-apply-changes` 的流程在 `gitflow.js`，跟 12.9 的 `smartChecko
 - **搬動規則**：`moveBackup` 一律先 `git update-ref <新> <快照>` 成功，才 `git update-ref -d <舊> <快照>`。刪舊 ref 失敗時不能直接撤回新 ref（刪除可能其實成功了、只是回報逾時），先 `git rev-parse -q --verify <舊>`：結束碼 1 且沒有輸出，舊 ref 已經不在，當成搬完；結束碼 0 且輸出等於快照雜湊，舊 ref 還在，撤回新 ref 並回報失敗；其他（檢查本身失敗，或舊 ref 指向別處）兩個 ref 都保留並回報失敗。重複的 ref 清得掉，弄丟的找不回來。
 - **刪備份 ref 的只有五個地方，刪之前都確認修改已在工作目錄或 stash 清單**：`stash apply` 結束碼 0 之後的保存規則；`restoring/` 階段的 `Done`（只有起點乾淨的 `stash apply` 留下衝突才會進 `restoring/`，所以這時的衝突都是它寫入的）；`applyWithChangesSaved` 在 reset 之前發現起點不乾淨時刪掉剛建的 `saved/` ref（這時工作目錄還沒動過）；`stash store` 成功之後（`stashBackup`，`Move Backup to Stash List`）；`moveBackup` 加好新 ref 之後刪舊的。結果不明（結束碼 -1、沒有衝突也不是 git 先拒絕的失敗、`git diff --quiet HEAD` 本身失敗）一律留在 `applying/`。
 - **階段檢查**：`restoreChanges` 只接受 `saved/`，`finishRestore` 只接受 `restoring/`，所以程式層面就擋住「`restoring/` 再套用一次」與「`applying/` 按 `Done`」。實測對還有衝突的索引再 `git stash apply` 會以 `needs merge` 失敗，衝突處理完之後再套用則會重複放回。
-- **`readBackups(run)`**：`git for-each-ref --sort=-committerdate --format=%(refname)%00%(objectname) refs/aidea/apply/`，最新的在前，失敗回傳 `[]`。committer date 只到秒，同一秒以內依 ref 名稱。面板只處理第一個，其餘存在 `repo.otherBackups`，列在 `Other backups`。
+- **`readBackupRefs(run)`**：`git for-each-ref --sort=-committerdate --format=%(refname)%00%(objectname) refs/aidea/apply/`，最新的在前，成功回 `{ ok: true, items }`，失敗回 `{ ok: false, failed }`（不當成沒有備份）。committer date 只到秒，同一秒以內依 ref 名稱。面板只處理第一個，其餘存在 `repo.otherBackups`，列在 `Other backups`。
 - **放回衝突的選邊（`keepSide`）**：不 `git add`。選 `Keep My Changes` 是 stage 3、`Keep Committed` 是 stage 2（`git stash apply` 的方向，與 12.17 的 merge 相反）：選的那一方有版本就 `git checkout --theirs|--ours -- <檔案>` 後 `git reset -q -- <檔案>`；那一方刪除了檔案就 `git rm -f -- <檔案>` 後 `git reset -q -- <檔案>`。`git restore --staged` 對刪除類衝突會以 `path is unmerged` 失敗，`git add` 則讓檔案變成已暫存。
 - **取回**：見 `RECIPE.md` 的「備份取回」。`git stash apply <雜湊>` 可以直接用雜湊，不需要在 stash 清單裡。
 
@@ -887,7 +893,7 @@ change `git-apply-changes` 的流程在 `gitflow.js`，跟 12.9 的 `smartChecko
 | 衝突檔案與 stage | `ls-files -u -z`（`parseUnmerged`） |
 | rebase | `rev-parse --git-path rebase-merge` 與 `rev-parse --git-path rebase-apply`，**分兩次**；再用 `exec("test", ["-d", 路徑], { cwd: root })` 確認目錄存在；`rebase-merge` 在時再讀它底下的七個檔案（`readRebase`，12.24），把結果傳給 `progressState` |
 | merge 的對象 | `rev-parse --git-path MERGE_MSG` 取路徑再 `readTextFile`，取第一行第一組單引號裡的名稱；讀不到顯示 `MERGE_HEAD` 的短雜湊 |
-| 備份 | `readBackups`（12.14） |
+| 備份 | `readBackupRefs`（12.14） |
 
 - **rebase 要分兩次查**：一次給兩個 `--git-path` 時第二個被當成 revision，結束碼 128（實測）。沒有在 rebase 時 `--git-path` 也回傳路徑、結束碼 0，所以一定要 `test -d`，不能只看結束碼。`progressState` 先判斷 rebase：rebase 停在衝突時也會留下 `CHERRY_PICK_HEAD`，先判斷才不會把它當成 cherry-pick 而提供會弄亂 rebase 的按鈕。
 - **提示列的產生**：`progressPanel(view, repo)` 是純資料（標題、行、按鈕），`renderProgress` 負責畫。標題是 `Merging <對象> into <目前分支>`、`Cherry-picking <短雜湊>`、`Reverting <短雜湊>`，後面接 ` · <n> conflicted file(s)` 或 ` · no conflicts left`；rebase 在 `controls` 為真時是 `Rebasing <分支> onto <對象> · <第幾個>/<共幾個>` 加同樣的後綴，否則是 `Rebase in progress · finish it in the terminal`（12.24）。優先順序見 12.14 的表（`restoring/`、`applying/` 先於其他）。提示列只由 `repo.backup`、`repo.progress`、`repo.unmerged` 推導，所以重啟或 repo 被釋放後重讀就回到原本的步驟。
@@ -1041,7 +1047,7 @@ change `git-apply-changes` 的流程在 `gitflow.js`，跟 12.9 的 `smartChecko
 - **送出前重讀**：`push(net, run, snapshot, { force })` 先再讀一次快照，`sameTarget` 比對來源雜湊、目標的遠端與名稱、追蹤分支的雜湊，不同就回 `{ outcome: "changed", snapshot: fresh }`（重讀失敗回 `failed`），不推。`Force Push` 的確認視窗也只是在這之前多一步；確認之後仍走這一段。強制推送在快照的 `state.force.disabled` 時不執行（合成一個 `command: null` 的失敗）。
 - **指令與結果**：`git push --porcelain [--force-with-lease=refs/heads/<名稱>:<快照的追蹤分支雜湊>] <遠端> <來源雜湊>:refs/heads/<名稱>`；來源用雜湊，推上去的一定是清單上那些提交，lease 的雜湊也是畫面上看到的那一個。`parsePush(stdout, code, name)` 先看結束碼，再找第二欄結尾是 `:refs/heads/<名稱>` 的那一行（用名稱而不是整個 ref 比，且只認這一行）；找不到或找到不只一行（多個 push URL 時 git 對每個位址各輸出一段）一律算失敗並顯示輸出；結束碼不是 0 而旗標是成功也算失敗。旗標 `!` 的原因取括號裡的字，`fetch first`、`non-fast-forward`、`stale info`、`failed to lock` 之外都歸 `other`。
 - **為什麼設上游要直接寫設定**：`git push -u <遠端> <雜湊>:refs/heads/<名稱>` 推得上去但**不會設上游**，來源是 `refs/heads/<分支>` 才會；而推送的來源必須是雜湊。`git branch --set-upstream-to` 要的是追蹤分支的名稱，自訂 fetch 對應的 repo 拼不出來，有同名本地分支 `origin/<名稱>` 時還會設到本地分支上（審查時實測過）。所以 `setUpstreamSteps` 就是 `-u` 會寫的兩個設定：`git config branch.<分支>.remote <遠端>` 與 `git config branch.<分支>.merge refs/heads/<名稱>`；只在原本沒有上游設定（`setUpstream` 為真）時做，上游被刪掉的分支設定還在，不重設。
-- **`syncReady(run, { branch, source }, isDir)`**：`git symbolic-ref -q HEAD` 是 `refs/heads/<分支>`（`not-current`）、`cleanStart` 乾淨（12.23）而且沒有停在 `applying/`、`restoring/` 的備份（`in-progress`）、`rev-parse refs/heads/<分支>` 仍是快照的 `source`（`changed`）。備份用 `git for-each-ref refs/aidea/apply/` 自己列，列表失敗就是 `failed`，不像 `readBackups` 把失敗當成沒有備份。每一步都是按下去當時重新讀的，不用打開視窗時的狀態。
+- **`syncReady(run, { branch, source }, isDir)`**：`git symbolic-ref -q HEAD` 是 `refs/heads/<分支>`（`not-current`）、`cleanStart` 乾淨（12.23）而且沒有停在 `applying/`、`restoring/` 的備份（`in-progress`）、`rev-parse refs/heads/<分支>` 仍是快照的 `source`（`changed`）。備份用 `git for-each-ref refs/aidea/apply/` 自己列，列表失敗就是 `failed`。每一步都是按下去當時重新讀的，不用打開視窗時的狀態。
 - **`syncBranch(net, run, snapshot, how, isDir)`**：新的目標直接失敗（沒有東西可以更新）。`syncReady` → `fetchBranch`（最長 120 秒，連網路）→ **`syncReady` 第二次**（取回期間使用者可能在面板做了別的事）→ `applyChange`（`op: "merge"` 或 `"rebase"`，對象是取回的雜湊，不走「先收起修改」）。`done` 之後再問一次 `HEAD`，不在原本的分支回 `moved`，否則回 `updated` 加重讀的快照。`conflicts`、`stopped`、`blocked` 原樣回；其他失敗回 `failed`。
 - **為什麼更新後不自動再推**：JetBrains 會自動再推，最多 10 次。這裡不做，因為更新期間使用者在同一個分支上又提交的東西，會跟著更新後的分支一起被推出去，而他沒有在清單上看過（審查時實測過）。合併的結果可以用父提交驗證，rebase 的結果沒有可靠的驗法，所以兩種都改成換上新的清單、由使用者再按一次 `Push`（KI-55）。
 - **與面板同時操作**（GP-109、KI-56）：視窗與面板之間不加鎖。合併視窗那一輪試過共用的忙碌標記，每一版都有漏洞，最後拿掉；畫面被 Herdr 關掉之後已經啟動的指令還會跑完，也沒有可靠的期限。這裡靠的是：推出去的內容由快照的雜湊、送出前重讀與 lease 保證；`syncReady` 檢查兩次；更新後不自動推送。留下的空檔是第二次 `syncReady` 到 git 的 merge、rebase 真正開始之間。
@@ -1053,3 +1059,80 @@ change `git-apply-changes` 的流程在 `gitflow.js`，跟 12.9 的 `smartChecko
 - **`Force Push` 的確認**：開 `ConfirmView`（`kind: "dialog"`、`wrap: true`、高度 200，`props` 是 `{ view: "confirm", token, yes, title, detail, wrap }`），`pending = { token, snapshot }`；`render` 裡的 `takeAnswer` 用 `tree.js` 的 `answersDelete` 與 `shared("aidea.confirm")` 收答案，收到時快照已經換過或階段不是 `ready`／`rejected` 就丟掉。`startPush(cx, true)` 只有這一條路會呼叫，沒有繞過確認的入口。
 - **畫面的限制**：提交清單是 `v_virtual_list("aidea-push-rows", …)`，行高是字級的 1.8 倍，key 是提交雜湊，配同名的 `Scrollbar.vertical`；**繪製函式裡只有 `h_flex`／`div` 與文字，沒有處理器或狀態**（`gpui-kit.d.ts` 說呼叫會丟例外），所以沒有 `on_item_click`，列上沒有動作。根元素是 `v_flex().id(…).key_context(…).track_focus(handle)`，標題列不擋按下（只有它能拖動視窗），body 與清單外層的 `on_mouse_down("left")` 取焦點並 `stop_propagation`；按鈕用 `gitactions.js` 的 `button()`。`failureLines` 用 `gitactions.js` 匯出的那一份（`command` 是 `null` 時不印 `git null`）。`unsupported` 畫面除了 `Close` 還有停用的 `Force Push` 與 `Push`；訊息畫面的 `show(lines, mono, plain)` 用 `plain` 指定前幾行不用等寬字（`Pushed, but the upstream was not set.` 是一般文字，後面 git 的輸出才是等寬）。`startPush` 的 `pushed(...)` 也包在 try/catch 裡，丟例外時顯示訊息，視窗不會停在 `pushing`；`takeAnswer` 在開始強制推送前也檢查 `forceState().disabled`。所有 `await` 之後的程式都在 `cx.spawn(async (cx) => …)` 裡，用 spawn 給的 `cx`。
 - **實機要確認的**（`herdr-app check` 只建立 `EditorView`，驗不到視窗的畫面與互動）：焦點與 Esc、只有標題列能拖動、清單繪製與捲動沒有執行期錯誤、`notify` 在各 layout 上的樣子、`Force Push` 確認視窗的文字完整顯示、確認視窗開著時在推送視窗按 `Push` 的情形（答案應被丟掉）、`pushing`／`syncing` 時 Esc 確實沒有關窗、layout 切換關掉視窗時進行中的推送結束後呼叫 `closeOverlay` 與 `notify` 會不會丟錯。
+
+### 12.28 丟東西的操作：與 JetBrains 的差異
+
+會丟東西的四個操作：`Reset Current Branch to Here…`、`Force Checkout`、`Drop Commit`、遠端分支 `Checkout` 時的 `Drop Local Commits`（另有 `Rebase onto Remote`）。JetBrains 的行為由 intellij-community 的原始碼核對（2026-12-11，`plugins/git4idea` 的 `GitResetAction`、`GitNewResetDialog`、`GitResetOperation`、`GitSmartOperationDialog`、`GitCheckoutOperation`、`GitDropLogAction`、`GitCommitEditingActionBase`、`GitRemoteBranchCheckoutUtil`，字串在 `GitBundle.properties`），沒有查官方說明頁。行為見 `docs/spec.md` GP-111 至 GP-136。
+
+與 JetBrains 的差異（design D0）：
+
+| JetBrains | 這裡 | 原因 |
+| --- | --- | --- |
+| `Hard` 重設、`Force Checkout` 直接丟掉修改 | 先 `git stash create` 留備份，之後有 `Restore Changes` 與 `Delete Backup` | 面板沒有 Local History 可以救回來 |
+| `Hard` 重設會覆蓋擋路的未追蹤檔案 | 會覆蓋就拒絕並列出檔案 | 未追蹤的檔案不在備份裡，覆蓋了救不回來 |
+| `Keep` 被擋住：`Smart Reset`、`Hard Reset`、`Don't Reset` | 只有 `Hard Reset`、`Don't Reset` | `Hard Reset` 之後按 `Restore Changes` 就是 Smart 的結果，不另做一條流程 |
+| `Drop Local Commits` 被修改擋住：Smart／Force／Don't | 只有 `Force Checkout` 與 `Don't Checkout` | `Smart Checkout` 衝突後的 `Roll Back` 只切回分支名稱，不會把已經被改指向的分支放回去（`gitflow.js` 的 `rollBack`） |
+| reset 視窗的預設模式存在設定裡 | 只在這次 Herdr 執行期間記住 | 記在面板的記憶體裡；shared 會跨重啟保留，不用它 |
+| reset 有操作進行中時不擋 | 停用 | 與面板其他操作一致；merge 進行中 reset 會直接放棄那次 merge |
+| `Force Checkout` 是對話框左下角分開的按鈕 | 訊息區第三個按鈕，排在 `Don't Checkout` 後面 | 訊息區只有一排按鈕 |
+| `Drop Commits` 可多選 | 一次一個，標籤固定 `Drop Commit` | 還沒有多選 |
+| `Drop Commit` 在 HEAD 分離、第一個提交時可用；rebase 進行中不擋 | 都停用 | 面板的 rebase 提示列以分支為準；`--root` 是另一條路；進行中不能再起一個 rebase |
+| 之後有合併提交時在執行時報錯 | 選單上就停用 | 不讓使用者按了才知道 |
+| 確認視窗的按鈕是 OK／Cancel，可勾「不再詢問」 | `Drop`／`Cancel`，每次都問 | 沿用既有的確認視窗 |
+| 丟提交時自動收起未提交的修改再放回 | 被擋住時問 `Stash Changes and Retry` | 不在使用者沒選的情況下暫存修改（同 rebase） |
+| `Undo` 在通知上，repo 一變就消失 | 在訊息區，訊息關掉就沒有；按下去時才檢查 | 訊息區不會自己更新 |
+| `Undo` 是 `git reset --keep`，不管索引 | 有已暫存的修改時拒絕 | `--keep` 會把索引改回提交的內容，只存在索引裡的版本會消失 |
+| 遠端分支切換的三選一是對話框 | 訊息區 | 與 `Smart Checkout` 的詢問相同的位置 |
+| `Rebase onto Remote` 自動收起修改 | 被擋住時問 `Stash Changes and Retry` | 同上 |
+
+實作時與 design 不同的地方（以程式為準）：
+
+- `-c submodule.recurse=false` 由 `gitflow.js` 加在 `resetTo`、`undoDrop` 的 `reset`，與 `runPlan` 裡含 `-C` 或 `--discard-changes` 的 `switch` 步驟；一般切換不加。計畫的 `steps` 不含它，`forcePlan` 找 `switch` 的位置不受影響。
+- `Drop Local Commits` 計畫的 `expect` 除了兩個雜湊，還帶遠端分支的完整 ref 名稱（`remoteRef`，就是被點的那個 ref）；`forceCheckout` 在 `expect` 缺 `remoteRef` 或計畫缺 `moves` 時失敗，絕不只驗一邊。
+- 面板在 `render` 與 `tick` 都接收視窗的答案（`GitView.takeAnswers`）：視窗答完時面板可能被隱藏，等到再顯示可能已過 20 秒（`CONFIRM_TTL`）而漏掉。`pending` 在交出去之前先清掉，兩處不會重複處理。
+- 訊息區按鈕除了 `safe`（不動 repo）還有 `writes`（會動 repo）旗標：`Keep Changes`、`Roll Back` 標 `safe`（出現時 `repo.smart` 已擋住其他操作）也標 `writes`（備份讀不到時一樣停用）。
+- `Force Checkout` 的 `Checkout and overwrite local changes` 與 `Stash Changes and Retry` 的 `Your changes will be put back on <本地>.` 是按鈕的滑鼠提示（`tooltip`），不是訊息區裡的文字，git-script 的快照看不到。
+- design 沒有訂、程式裡有的字串：`Force Checkout` 時 HEAD 已移動 `HEAD has changed since the message was shown. Nothing was changed.`；被未追蹤檔案擋住 `Checkout blocked by untracked files. On <位置>.`；`Delete Backup failed.`；答案進來時面板已被鎖住 `An operation is in progress. Nothing was changed.`。
+- design 的目標寫「丟提交的訊息寫出被丟掉的提交的雜湊」，程式的 `Dropped 1 commit` 只寫主旨；找回靠 `Undo` 或 reflog。
+
+### 12.29 `refs/aidea/discarded/`：被丟掉的修改的備份
+
+- **用途與位置**：`Hard` 重設與 `Force Checkout` 動手前的 `git stash create` 快照存成 `refs/aidea/discarded/<reset|checkout>-<代號>`（代號是時間加隨機字串，`update-ref <ref> <oid> ""` 建立，所以不會蓋掉同名的）。工作目錄乾淨時快照是空的，不建 ref。與 `refs/aidea/apply/saved/`（12.14）分開的原因：`apply/saved/` 的備份是「等一下要放回去」的，`afterSequence` 會在 `Continue`、`Skip`、`Abort` 之後自動放回（`pickAutoRestore` 對 `reset`、`checkout` 的操作回 `null`），提示列也沒有丟掉備份的按鈕；使用者決定丟掉的修改任何時候都不能停在那裡。
+- **與 `apply/` 的關係**：`BACKUP_REF` 認得 `reset`、`checkout`，是為了 `Restore Changes` 的中間階段：`restoreDiscarded` 把 ref 從 `discarded/` 搬到 `apply/applying/<操作>-<代號>`（`update-ref <新> <oid> ""` 再 `update-ref -d <舊> <oid>`），之後走既有的 `applying/`、`restoring/` 畫面；放回不成功、工作目錄沒變時搬回 `discarded/`（`settleApplying` 回 `outcome: "discarded"`）。退回的方向用 `update-ref <discarded 的 ref> <oid>`（不帶舊值）再 `update-ref -d <applying 的 ref> <oid>`，兩處並存的殘留因此能收斂成單一的 `discarded/` ref。
+- **取回與清掉（終端機）**：
+
+```sh
+git for-each-ref refs/aidea/discarded/                 # 列出備份與雜湊
+git stash apply <雜湊>                                 # 放回工作目錄（沒有進行中的操作時）
+git stash store -m "<訊息>" <雜湊>                     # 或收進 stash 清單
+git update-ref -d <完整 ref 名稱> <雜湊>               # 取回或確定不要之後移除
+```
+
+  手動取回之後一定要移除 ref，否則面板會一直在提示列顯示它。備份也可能停在 `refs/aidea/apply/applying/reset-<代號>` 這類位置（放回途中被打斷）；處理方式同 `docs/internals.md` 12.14。
+- **讀取**：`loadState` 只讀不寫。`readBackupRefs(run)`（讀 `apply/`）與 `readDiscarded(run)`（讀 `discarded/`，`--sort=-committerdate`）成功回 `{ ok: true, items }`、失敗回 `{ ok: false, failed }`；`git.js` 的 `classifyBackups(apply, discarded)` 把兩份清單分成 `backups`、`discarded`、`duplicates`（同名同雜湊，搬移被打斷）、`backupConflicts`（同名不同雜湊）。
+- **讀取失敗**：任何一邊失敗（含逾時）都不能當成沒有備份，也不能只拿成功的一邊去分類（`apply/` 讀不到時，同名而雜湊不同的 `discarded/` 會被當成普通備份）。`loadState` 回 `backupsUnknown: true`、`backupsError` 與空的清單；`applyState` 寫進 `repo.backupsUnknown`、`repo.backupsError`，清單保留上一次完整讀到的，只用來顯示。`backupsBlocked(state)`（`backupsUnknown`、有 `duplicates` 或 `backupConflicts`）讓 `inProgress` 為真，`progressPanel` 先看它再看備份的階段，提示列先顯示說明、沒有任何備份按鈕；`repo.progress`（git 自己的 merge、cherry-pick、revert、rebase）存在時，說明放在 `panel.warning`，下面照常是 `sequencePanel` 組出的進行中提示（`Continue`、`Skip`、`Abort`、衝突檔案列與 `Merge…`），`backup` 設成 null，不印備份清單的任何文字。進行中與否只看 `repo.progress`，不看快取的備份階段，因為快取可能已經不是磁碟上的樣子；`afterSequence` 不自動放回，`doneFlow`、`stashFlow`、`Keep Changes`、`Roll Back`、`Restore Changes`、`Delete Backup` 開頭各自再擋一次（git-script 可以直接按按鈕）。`backupsFingerprint` 編進輪詢指紋（`withText`）：成功與失敗的指紋一定不同，所以兩個方向各重新整理一次，持續失敗不會每三秒重新整理。
+- **同名備份**：收斂在 `settleLoaded`、同一把 `view.busy` 鎖底下做（輪詢本身不改任何 ref）。進入的條件是有 `duplicates` 或 `applying/` 的備份：`reconcileDuplicates` 對每一對 `duplicates` 先 `rev-parse -q --verify <apply 的 ref>`，確認它還在而且仍是同一個雜湊，才做 `update-ref -d <discarded 的 ref> <oid>`，成功就回到 `backups`；`apply/` 那一份不在、換了雜湊或刪除失敗都改列進 `backupConflicts`，`discarded/` 不動。讀取與收斂之間可能隔著一次操作（面板隱藏時讀到的狀態，等操作結束才收斂），那時 `apply/` 可能已經被放回或搬走，`discarded/` 是僅存的一份；之後對 `applying/` 的備份（所有，不只排最前面的）跑 `settleApplying`。`backupConflicts` 的兩個 ref 原封不動，提示列只說明。指紋把 `duplicates` 與 `backupConflicts` 合在一起算（只看兩個 ref 與雜湊），否則刪除一直失敗時存下的是「在 `backupConflicts`」、只讀的 `loadState` 回報的是「在 `duplicates`」，指紋永遠不同，輪詢會每三秒重新整理、反覆搶鎖。
+- **刪除**：`deleteDiscarded(run, backup)` 是 `git update-ref -d <ref> <雜湊>`，雜湊不符（備份已被換掉）就不刪。
+
+### 12.30 重設、`Force Checkout` 與未追蹤檔案檢查（`gitflow.js`）
+
+- **`freshStart(run, head, isDir)`**：`git symbolic-ref -q HEAD` 與 `git rev-parse HEAD` 組出 HEAD 身分，與預期不同回 `moved`；`cleanStart`（12.23）不乾淨、或 `refs/aidea/apply/` 底下有 `applying/`、`restoring/` 的備份回 `not-clean`；用嚴格的 `readBackupRefs` 讀備份，讀取失敗回 `failed`，不放行。`resetTo`、`forceCheckout`、`dropChecks`、`undoDrop` 都先過它。面板的 `repo.progress` 是輪詢來的，可能落後終端機幾秒，所以這裡自己再確認一次。
+- **`resetTo(run, { hash, mode, head, token }, isDir)`**：`freshStart` → 只有 `hard`：`untrackedInTheWay`、`keepDiscarded`（`stash create` 加 `update-ref`）→ `git -c submodule.recurse=false reset --<模式> <雜湊>`。結果 `done`（帶 `was` 與 `backup`）、`moved`、`not-clean`、`untracked`（帶 `paths`）、`blocked`（只有 `keep`，stderr 有 `not uptodate` 或 `would be overwritten`，而且沒有 `Untracked working tree file`）、`failed`。
+- **`forceCheckout(run, plan, { head, token }, isDir)`**：計畫必須有非空的 `steps` 與 `targets`；`freshStart` → `expect` 檢查（`refsUnchanged`，兩個 ref 都要驗）→ 每個 `target` 一次 `untrackedInTheWay` → `keepDiscarded` → `runPlan(forcePlan(plan))`。`checkoutPlan` 的每種計畫都帶 `targets`：本地分支 `refs/heads/<名稱>`、遠端分支與標籤的完整 ref、提交與 `Drop Local Commits` 是雜湊。「落後遠端的同名本地分支」的計畫有兩步，`targets` 是兩個：只查最後的遠端那棵樹會漏掉只存在本地分支那棵樹裡的檔案（實測：被忽略的同名檔案在第一步就被覆蓋）。
+- **`untrackedInTheWay(run, target)`**：步驟與規則見 `docs/spec.md` GP-119。實作上的要點：未追蹤清單不帶排除規則（`git switch --discard-changes` 與 `reset --hard` 實測都會覆蓋被忽略的檔案）；子模組以索引的 `160000` 項目當作巢狀 repo 資料夾加進清單，因為上層的未追蹤清單與 `git stash create` 都看不到子模組裡的修改；`git ls-tree` 帶 `--full-tree`；`git.js` 的 `pathClashes(untracked, { paths, gitlinks })` 回 `{ clashes, expand }`，比對前兩邊過 `foldPath`；展開只做一輪，不帶 `--directory` 的 `ls-files --others` 會把一般子資料夾完全展開、只有巢狀 repo 以結尾 `/` 的項目回來（可能是原本那個資料夾，也可能是它裡面的某一層，例如展開 `a/` 得到 `a/nest/`），第二輪落進展開資料夾的 `/` 項目一律算擋路；任一指令失敗或 `outputMayBeCut(stdout)`（UTF-8 位元組數達 `OUTPUT_LIMIT`，7 MiB）算失敗。
+- **`foldPath`**：`normalize("NFD")` → `toLowerCase()` → `toUpperCase()` → `toLowerCase()` → `ς` 換 `σ` → `normalize("NFC")`。只做 NFC 加轉小寫不夠：檔案系統把 `s` 與 `ſ`、`σ` 與 `ς`、`ß` 與 `ss` 也當成同一個路徑，JavaScript 的 `toLowerCase` 不會讓它們相同；中間轉大寫會把 `ſ` 變成 `S`、`ß` 變成 `SS`，最後一步是因為 `toLowerCase` 依位置把字尾的 `Σ` 轉成 `ς`。它與檔案系統實際的對照表不保證逐字相同，方向是寧可多擋（KI-60）。
+- **`settleDiscard(run, backup, head)`**：失敗之後備份留不留（GP-121），回 `{ kept }`。比對用的 `sameAsBackup(run, hash)` 是 `smartCheckout` 與它共用的函式。`resetTo` 與 `forceCheckout` 在結束碼 -1 時直接保留；`forceCheckout` 在第一步之後的步驟失敗時也保留。
+- **實測的 git 行為（git 2.50.1）**：`switch -C <本地> <遠端 ref>` 會把本地分支原本的上游改成那個遠端分支，所以 `Drop Local Commits` 用確認過的雜湊與 `--no-track`；目標把子模組的位置換成普通檔案時，git 不遞迴也會把那個資料夾清掉；`rebase` 記的是 `<本地>`，`Rebase onto Remote` 衝突後 `Abort` 人在 `<本地>` 上。
+- **`exec` 的輸出上限**：Herdr 的 `exec` 只回 `code`、`stdout`、`stderr`，沒有截斷標記，超過 8 MiB 時的行為 2026-12-14 在實機上觀察過：`git ls-tree -r -z` 的清單有 15,340,000 位元組，`exec` 沒有拒絕（`gitRunner` 若收到拒絕會回 `code: -1`，沒有出現），結束碼是 0，7 MiB 的檢查讓重設停下，訊息 `The output is too large to be sure it is complete`，repo 不變。stdout 是在 8 MiB 被截斷還是完整回來，沒有觀察到。所以自己算大小，達 7 MiB 就拒絕。`git.js` 的註解與 `diffFailure` 假設 `exec` 在輸出超過 8 MiB 時拒絕，這個觀察與它矛盾：很大的 diff 可能是被截斷而不是顯示 `Diff is too large to show`（這一批沒有改）。
+- **Herdr 執行 mod 的引擎沒有 `TextEncoder`**（Node 底下的單元測試有）：`outputMayBeCut` 自己數 UTF-8 位元組。用 `TextEncoder` 算大小時，重設在實機上當掉，錯誤訊息列出 `git for-each-ref refs/aidea/discarded`。
+
+### 12.31 面板接線、`Drop Commit`、`Undo` 與 `Git Reset` 視窗
+
+- **問題與答案**（`gitview.js`、`gitactions.js`）：點選單項目時 `ask(view, pending, overlay)` 記下 `view.pending`（`{ kind: "reset" | "drop" | "deleteBackup", token, root, …, at }`）並用 `openOverlay({ mod: "aidea", kind: "dialog", frame: "none", … })` 開視窗（`Git Reset` 視窗改成 `kind: "window"`，見下）；`view.scripting` 時只記不開。答案寫進 shared：`aidea.reset`（`{ token, mode, at }`）或 `aidea.confirm`（`{ token, at }`）。`GitView.takeAnswers(cx)` 用 `tree.js` 的 `answersDelete` 比對代號與時限，相符就清掉 `pending`，用 `pending.root` 找回 repo，交給 `answerPending`（`reset` 檢查模式後設 `view.resetMode`，再走 `resetFlow`／`dropFlow`／`deleteBackupFlow`）。`takeAnswers` 也在 `render` 裡呼叫，`cx.spawn` 的工作第一段會在這次 render 當中執行，`begin()` 在那裡 `cx.notify()` 會讓工作在進入 `guarded` 之前就中斷，`view.busy` 永遠不解除（實機遇到：狀態列停在 `Running: git reset --soft …`，repo 沒變）；所以 `answerPending` 的工作先 `cx.sleep(1)` 再走流程，同 `takeConfirm`。這個分支新增的流程（`force`、`rebaseOntoFlow`、`dropLocalFlow`、`dropFlow`、`undoFlow`、`resetFlow`、`restoreDiscardedFlow`、`deleteBackupFlow`）把標籤交給 `guarded(view, repo, cx, body, label)`，由它在 try 裡面呼叫 `begin()`，`begin()` 本身出錯也會走到 `finish`；既有的流程仍是先 `begin()` 再 `guarded`。`pending` 存在時它的 repo 不會被快取淘汰（`refresh` 的保留清單）。同時只有一個 `pending`。答案進來時面板被鎖住由 `refusedWhileLocked` 處理：有 `repo.smart` 時寫狀態列，不蓋掉 `Keep Changes`、`Roll Back`；`view.busy` 時也寫狀態列，並記在 `view.busy.refused`（只限同一個 repo），`finish` 在操作結束後把它接回狀態列，因為操作自己的結果會蓋掉訊息區與狀態列；其餘（進行中的操作、備份讀不到）寫訊息區。
+- **選單判斷**：`commitMenuState(commit, { ancestor, blocked, inProgress, head, drop })` 多回 `reset` 與 `drop`。`queryAncestry`／`askAncestry` 一次問三件事（祖先、`for-each-ref --contains refs/remotes`、`rev-list --count --merges`），三個都成功才寫 `repo.ancestry[鍵]`（值是 `{ ancestor, protectedBy, mergesAfter }`，呼叫端讀 `.ancestor`），失敗寫進 `repo.ancestryMiss`（只是這一輪的結果，下次右鍵重問）。`protectedIn(names, remotes)` 是純函式，名稱用 `splitRemote` 拆。`refresh` 比對 `refsText`，refs 有變時清掉 `ancestry`、`ancestryMiss`、遞增 `ancestryGen`，進行中的查詢發現世代變了就重問。
+- **`Drop Commit`**：`dropChecks(run, { branch, hash }, isDir)`（`gitflow.js`）回 `{ ok: true, oldHead }` 或 `{ ok: false, reason }`，`reason` 是 `moved`、`not-clean`、`not-ancestor`、`protected`、`merges`、`failed`。`dropFlow` 把 `runApply` 拆出來的 `executeApply`（執行並回傳結果）與 `showApplied`（顯示）串起來，`saved` 為真走 `applyWithChangesSaved`；`showDropped` 決定要不要 `Undo`。`runApply` 也是這兩段串起來的。
+- **`undoDrop(run, { oldHead, newHead, branch }, isDir)`**：回 `done`、`changed`（分支換了、HEAD 不是 `newHead`、有操作進行中）、`staged`、`failed`。
+- **遠端分支的三選一**：`remoteCheckoutPlan` 在 `ahead > 0` 時回 `{ choose: { local, remote, ahead, localHash, remoteHash } }`（沒有 `steps`），`checkout()` 先看 `choose`，`chooseNotice` 把被點的完整 ref 當 `remoteRef` 一起帶著。`rebaseOntoFlow`（`rebaseOntoArgs(remoteHash, local)`）與 `dropLocalFlow`（`dropLocalPlan(choice)` 交給 `runSteps`，帶 `changed` 字串）都先 `refsUnchanged`。`runSteps` 的訊息在 `plan.moves` 存在時不放 `Smart Checkout`。
+- **`Git Reset` 視窗**（`resetview.js`，`view: "reset"`）：`main.js` 在 `p.view === "reset"` 時用 `ResetView`；props 是 `{ view: "reset", token, branch（HEAD 分離時是 null）, head（HEAD 雜湊）, hash, subject, author, mode }`，`width: 560, height: 520`，`kind: "window"`、`key: "aidea-reset"`、`frame: "none"`。只有標題列能拖：標題列以下的內容（說明、選項、按鈕）包在一個 `on_mouse_down("left")` 裡，取焦點後 `stop_propagation()`，同推送視窗。視窗不會被 Herdr 的 Esc 關掉（那只對 dialog 與 popup），Esc 與 Enter 都由視窗自己的 `on_key_down` 處理。視窗不執行 git，只寫 shared 的答案；模式選項列用 `.id()`，選到的列用 `t.selected`，其餘 hover 用 `t.hover`；按鍵處理後 `stop_propagation()`，開啟時與 120 毫秒後各取一次焦點（同 `ConfirmView`）。
+- **實機要確認的**（`herdr-app check` 驗不到視窗的畫面與互動）：`resetview.js` 的按鍵名稱（`up`、`down`、單一字母，來自 `editor.js` 與 `search.js` 的用法）與修飾鍵的處理、`on_click` 裡的 `cx.notify()` 是否重繪、視窗在 `pixel-hq` 上開得出來且置中、`Drop Commit` 的確認視窗文字完整顯示、推送之後同一個提交的 `Drop Commit` 變成停用（快取失效）、`s`／`m`／`h`／`k` 與 Enter 的按鍵、拖過之後記住位置與切換 layout 關掉視窗、Herdr 的 `exec` 超過 8 MiB 時 stdout 是否被截斷。
+- **2026-12-14／15 已在實機確認**：`Git Reset` 視窗的大小與位置（含 `pixel-hq` 的複製品）、方向鍵與 Esc、滑鼠點選項之後鍵盤仍可用、只有標題列能拖；`on_click` 的 `cx.notify()` 會重繪；`Soft`、`Mixed`、`Keep` 被擋住、`Hard` 的備份與 `Restore Changes`、`Delete Backup`；`Force Checkout`；`Drop Commit` 與 `Undo`；遠端分支的三選一（`Rebase onto Remote` 只試了本地已在遠端之上的情況）。

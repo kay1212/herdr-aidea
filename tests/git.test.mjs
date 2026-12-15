@@ -11,6 +11,8 @@ import {
   literal, unmergedPathArgs, conflictIdentity, mergeAvailability, blobSizeArgs, blobArgs, filteredBlobArgs, blobDiffArgs, attrArgs, parseAttrs, resolveArgs,
   upstreamConfigArgs, parseUpstream, fetchBranchArgs, fetchIntoArgs, mergeOidArgs, rebaseArgs, changedFilesArgs, gitPathArgs,
   REBASE_FILES, rebaseProgress, rebaseTitle, syncMenuState, pullLabel, menuWidth,
+  OUTPUT_LIMIT, outputMayBeCut, foldPath, pathClashes, clip, resetArgs, dropArgs, rebaseOntoArgs, forcePlan, dropLocalPlan, protectedIn,
+  discardedRef, discardedInfo, classifyBackups, backupsBlocked, backupsFingerprint, pickAutoRestore, noticeDisabled, discardedPanel,
   PROTECTED_BRANCHES, pushTarget, trackingQueryArgs, pushUrlArgs, aheadBehindArgs, parseAheadBehind, PUSH_LIST_MAX, pushLogArgs, pushArgs, parsePush, pushState, setUpstreamSteps,
 } from "../mods/aidea/git.js";
 
@@ -380,14 +382,13 @@ test("checkoutPlan：ahead 是 0 就快轉到遠端的位置", () => {
   assert.match(plan.note, /updated/i);
 });
 
-test("checkoutPlan：ahead 大於 0 只切過去並說明有幾個提交", () => {
+test("checkoutPlan：ahead 大於 0 要先問，不回傳步驟", () => {
   const refs = refsFor();
   const plan = checkoutPlan(byName(refs, "refs/remotes/origin/diverged"), { refs, remotes: ["origin"], ahead: 3 });
-  assert.deepEqual(plan.steps, [["switch", "diverged"]]);
-  assert.match(plan.note, /3 commits/);
-  assert.match(plan.note, /origin\/diverged/);
-  const one = checkoutPlan(byName(refs, "refs/remotes/origin/diverged"), { refs, remotes: ["origin"], ahead: 1 });
-  assert.match(one.note, /1 commit(?!s)/);
+  assert.equal(plan.steps, undefined);
+  assert.deepEqual(plan, {
+    choose: { local: "diverged", remote: "origin/diverged", ahead: 3, localHash: byName(refs, "refs/heads/diverged").hash, remoteHash: H4 },
+  });
 });
 
 test("checkoutPlan：目前分支對應的遠端分支，同一個提交時不能按；不同時仍可更新", () => {
@@ -614,7 +615,8 @@ test("backupRef 與 backupInfo 互為反函式；別的 ref 回傳 null", () => 
 test("commitMenuState：每個停用條件", () => {
   const plain = { parents: [H2] };
   const free = { ancestor: false, blocked: false, inProgress: false };
-  assert.deepEqual(commitMenuState(plain, free), { cherryPick: { disabled: false, reason: null }, revert: { disabled: false, reason: null } });
+  const { cherryPick, revert } = commitMenuState(plain, free);
+  assert.deepEqual([cherryPick, revert], [{ disabled: false, reason: null }, { disabled: false, reason: null }]);
   const merge = commitMenuState({ parents: [H2, H3] }, free);
   assert.deepEqual(merge.cherryPick, { disabled: true, reason: "Merge commits cannot be cherry-picked here" });
   assert.deepEqual(merge.revert, { disabled: true, reason: "Merge commits cannot be reverted here" });
@@ -962,4 +964,273 @@ test("pushState：受保護的分支與 push URL 不同", () => {
   assert.equal(pushState({ ...separate, source: "t1" }).push.disabled, false);
   assert.equal(pushState({ ...separate, ahead: 0, behind: 1 }).push.disabled, false);
   assert.equal(pushState({ ...separate, source: "t1" }).kind, "same");
+});
+
+test("各種切換計畫的 targets", () => {
+  const refs = refsFor();
+  const remotes = ["origin", "team/origin"];
+  assert.deepEqual(checkoutPlan(byName(refs, "refs/heads/feature/x"), { refs, remotes }).targets, ["refs/heads/feature/x"]);
+  assert.deepEqual(checkoutPlan(byName(refs, "refs/remotes/origin/feature/y"), { refs, remotes }).targets, ["refs/remotes/origin/feature/y"]);
+  assert.deepEqual(checkoutPlan(byName(refs, "refs/remotes/origin/same"), { refs, remotes }).targets, ["refs/heads/same"]);
+  assert.deepEqual(
+    checkoutPlan(byName(refs, "refs/remotes/origin/behind"), { refs, remotes, ahead: 0 }).targets,
+    ["refs/heads/behind", "refs/remotes/origin/behind"],
+  );
+  assert.deepEqual(detachPlan(H2).targets, [H2]);
+  assert.deepEqual(newBranchPlan("topic", H2).targets, [H2]);
+  assert.deepEqual(newBranchPlan("topic", "refs/remotes/origin/main").targets, ["refs/remotes/origin/main"]);
+});
+
+test("remoteCheckoutPlan：相同與落後的結果不變", () => {
+  const refs = refsFor();
+  assert.deepEqual(checkoutPlan(byName(refs, "refs/remotes/origin/same"), { refs, remotes: ["origin"] }).steps, [["switch", "same"]]);
+  const behind = checkoutPlan(byName(refs, "refs/remotes/origin/behind"), { refs, remotes: ["origin"], ahead: 0 });
+  assert.deepEqual(behind.steps, [["switch", "behind"], ["merge", "--no-autostash", "--ff-only", "refs/remotes/origin/behind"]]);
+});
+
+test("foldPath：檔案系統視為相同的名稱折成同一個字串", () => {
+  for (const [a, b] of [["s", "ſ"], ["σ", "ς"], ["ß", "ss"], ["ẞ", "ss"], ["ΑΣ", "ας"], ["é", "é"], ["Name", "name"]]) {
+    assert.equal(foldPath(a), foldPath(b), `${a} / ${b}`);
+  }
+  assert.notEqual(foldPath("a"), foldPath("b"));
+});
+
+test("outputMayBeCut：以 UTF-8 位元組計，達到上限就算可能被截斷", () => {
+  assert.equal(outputMayBeCut("a".repeat(OUTPUT_LIMIT)), true);
+  assert.equal(outputMayBeCut("a".repeat(OUTPUT_LIMIT - 1)), false);
+  assert.equal(outputMayBeCut("檔".repeat(Math.ceil(OUTPUT_LIMIT / 3))), true);
+  assert.equal(outputMayBeCut(""), false);
+});
+
+test("pathClashes：確定擋路的各種形狀", () => {
+  const none = { paths: [], gitlinks: [] };
+  const hit = (untracked, target) => pathClashes(untracked, { ...none, ...target });
+  assert.deepEqual(hit(["a.txt"], { paths: ["a.txt"] }), { clashes: ["a.txt"], expand: [] });
+  assert.deepEqual(hit(["a"], { paths: ["a/b"] }), { clashes: ["a"], expand: [] });
+  assert.deepEqual(hit(["a/b"], { paths: ["a"] }), { clashes: ["a/b"], expand: [] });
+  assert.deepEqual(hit(["a/"], { paths: ["a"] }), { clashes: ["a/"], expand: [] });
+  assert.deepEqual(hit(["a/b/"], { paths: ["a"] }), { clashes: ["a/b/"], expand: [] });
+});
+
+test("pathClashes：資料夾項目底下有目標路徑時要展開，無關的路徑兩邊都空", () => {
+  assert.deepEqual(pathClashes(["dir/"], { paths: ["dir/x"], gitlinks: [] }), { clashes: [], expand: ["dir/"] });
+  assert.deepEqual(pathClashes(["dir/", "x.txt"], { paths: ["other/y", "z.txt"], gitlinks: [] }), { clashes: [], expand: [] });
+  assert.deepEqual(pathClashes(["dirx/"], { paths: ["dir/x"], gitlinks: [] }), { clashes: [], expand: [] });
+});
+
+test("pathClashes：只差大小寫、ſ 與組合形式，回傳未追蹤那邊的原始字串", () => {
+  assert.deepEqual(pathClashes(["README.md"], { paths: ["readme.md"], gitlinks: [] }), { clashes: ["README.md"], expand: [] });
+  assert.deepEqual(pathClashes(["ſrc"], { paths: ["src/a.js"], gitlinks: [] }), { clashes: ["ſrc"], expand: [] });
+  assert.deepEqual(pathClashes(["Dir/"], { paths: ["dir/x"], gitlinks: [] }), { clashes: [], expand: ["Dir/"] });
+  assert.deepEqual(pathClashes(["caf\u0065\u0301.txt"], { paths: ["caf\u00e9.txt"], gitlinks: [] }), { clashes: ["caf\u0065\u0301.txt"], expand: [] });
+});
+
+test("pathClashes：目標的子模組路徑", () => {
+  const links = { paths: [], gitlinks: ["sub"] };
+  assert.deepEqual(pathClashes(["sub"], links), { clashes: ["sub"], expand: [] });
+  assert.deepEqual(pathClashes(["sub/"], links), { clashes: [], expand: [] });
+  assert.deepEqual(pathClashes(["a"], { paths: [], gitlinks: ["a/sub"] }), { clashes: ["a"], expand: [] });
+  assert.deepEqual(pathClashes(["a/"], { paths: [], gitlinks: ["a/sub"] }), { clashes: [], expand: ["a/"] });
+  assert.deepEqual(pathClashes(["a/sub/"], { paths: [], gitlinks: ["a/sub"] }), { clashes: [], expand: [] });
+});
+
+test("commitMenuState：reset 只在別的操作執行或進行中時停用", () => {
+  const plain = { parents: [H2] };
+  const free = { ancestor: false, blocked: false, inProgress: false, head: { kind: "branch", branch: "main", hash: H1 } };
+  assert.deepEqual(commitMenuState(plain, free).reset, { disabled: false, reason: null });
+  assert.deepEqual(commitMenuState(plain, { ...free, blocked: true }).reset, { disabled: true, reason: "Another operation is running" });
+  assert.deepEqual(commitMenuState(plain, { ...free, inProgress: true }).reset, { disabled: true, reason: "Finish the operation in progress first" });
+  assert.equal(commitMenuState(plain, { ...free, head: { kind: "detached", hash: H1 } }).reset.disabled, false);
+  assert.equal(commitMenuState({ parents: [] }, free).reset.disabled, false);
+  assert.equal(commitMenuState({ hash: H1, parents: [H2] }, free).reset.disabled, false);
+});
+
+test("commitMenuState：drop 依 design D1 表格由上到下取第一個成立的原因", () => {
+  const plain = { parents: [H2] };
+  const ok = { ancestor: true, protectedBy: null, mergesAfter: 0 };
+  const free = { blocked: false, inProgress: false, head: { kind: "branch", branch: "main", hash: H1 }, drop: ok };
+  const drop = (commit, state) => commitMenuState(commit, { ...free, ...state }).drop;
+  const stop = (reason) => ({ disabled: true, reason });
+  assert.deepEqual(drop(plain, {}), { disabled: false, reason: null });
+  assert.deepEqual(drop({ parents: [H2, H3] }, {}), stop("Selected commit has 2 parents"));
+  assert.deepEqual(drop({ parents: [] }, {}), stop("The initial commit cannot be dropped here"));
+  assert.deepEqual(drop(plain, { blocked: true }), stop("Another operation is running"));
+  assert.deepEqual(drop(plain, { inProgress: true }), stop("Finish the operation in progress first"));
+  assert.deepEqual(drop(plain, { head: { kind: "detached", hash: H1 } }), stop("Dropping needs a checked-out branch"));
+  assert.deepEqual(drop(plain, { drop: undefined }), stop("Checking whether the commit can be dropped"));
+  assert.deepEqual(drop(plain, { drop: { ...ok, ancestor: false } }), stop("The commit is not in the current branch"));
+  assert.deepEqual(drop(plain, { drop: { ...ok, protectedBy: "origin/main" } }), stop("The commit is already pushed to protected branch 'origin/main'"));
+  assert.deepEqual(drop(plain, { drop: { ...ok, mergesAfter: 2 } }), stop("There are merge commits after this commit"));
+});
+
+test("commitMenuState：drop 的優先順序與查詢失敗", () => {
+  const free = { blocked: false, inProgress: false, head: { kind: "detached", hash: H1 }, drop: { ancestor: true, protectedBy: null, mergesAfter: 0 } };
+  assert.equal(commitMenuState({ parents: [H2, H3] }, free).drop.reason, "Selected commit has 2 parents");
+  const branch = { ...free, head: { kind: "branch", branch: "main", hash: H1 } };
+  assert.deepEqual(commitMenuState({ parents: [H2] }, { ...branch, drop: { failed: true } }).drop, { disabled: true, reason: "Could not check the commit" });
+  assert.equal(commitMenuState({ parents: [H2] }, { ...branch, drop: { failed: true }, blocked: true }).drop.reason, "Another operation is running");
+});
+
+test("protectedIn：第一個受保護的遠端分支，略過 */HEAD，遠端名稱可含 /", () => {
+  assert.equal(protectedIn(["origin/HEAD", "origin/feature", "origin/main"], ["origin"]), "origin/main");
+  assert.equal(protectedIn(["team/origin/feature", "team/origin/master"], ["origin", "team/origin"]), "team/origin/master");
+  assert.equal(protectedIn(["origin/HEAD", "origin/feature", "origin/main-2"], ["origin"]), null);
+  assert.equal(protectedIn([], ["origin"]), null);
+  assert.equal(protectedIn(["stray/main"], ["origin"]), null);
+});
+
+test("forcePlan：--discard-changes 緊接在第一步的 switch 後面，不改原計畫", () => {
+  const cases = [
+    [["switch", "x"], ["switch", "--discard-changes", "x"]],
+    [["switch", "--detach", H1], ["switch", "--discard-changes", "--detach", H1]],
+    [["switch", "-c", "n", "s"], ["switch", "--discard-changes", "-c", "n", "s"]],
+    [["switch", "--no-track", "-C", "l", H1], ["switch", "--discard-changes", "--no-track", "-C", "l", H1]],
+  ];
+  for (const [first, expected] of cases) {
+    const plan = { steps: [first], targets: ["t"], note: "n" };
+    const forced = forcePlan(plan);
+    assert.deepEqual(forced.steps, [expected]);
+    assert.deepEqual(plan.steps, [first]);
+    assert.deepEqual([forced.targets, forced.note], [["t"], "n"]);
+  }
+  const two = forcePlan({ steps: [["switch", "b"], ["merge", "--ff-only", "r"]] });
+  assert.deepEqual(two.steps, [["switch", "--discard-changes", "b"], ["merge", "--ff-only", "r"]]);
+});
+
+test("dropLocalPlan：用確認過的雜湊、--no-track，並帶 moves 與 expect", () => {
+  const plan = dropLocalPlan({ local: "feat", remote: "origin/feat", remoteRef: "refs/remotes/origin/feat", localHash: H1, remoteHash: H2 });
+  assert.deepEqual(plan.steps, [["switch", "--no-track", "-C", "feat", H2]]);
+  assert.deepEqual(plan.targets, [H2]);
+  assert.equal(plan.moves, "feat");
+  assert.deepEqual(plan.expect, { local: H1, remote: H2, remoteRef: "refs/remotes/origin/feat" });
+  assert.match(plan.note, /1111111/);
+  assert.match(plan.note, /origin\/feat/);
+});
+
+test("clip、resetArgs、dropArgs、rebaseOntoArgs", () => {
+  assert.equal(clip("abc", 40), "abc");
+  assert.equal(clip("a".repeat(40), 40), "a".repeat(40));
+  assert.equal(clip("a".repeat(41), 40), `${"a".repeat(40)}…`);
+  assert.deepEqual(resetArgs("hard", H1), ["reset", "--hard", H1]);
+  assert.deepEqual(dropArgs(H1), ["rebase", "--merge", "--no-autostash", "--onto", `${H1}^`, H1]);
+  assert.deepEqual(rebaseOntoArgs(H2, "feat"), ["rebase", "--merge", "--no-autostash", H2, "feat"]);
+});
+
+test("backupInfo 認得 reset 與 checkout；discardedInfo", () => {
+  assert.deepEqual(backupInfo("refs/aidea/apply/applying/reset-x"), { phase: "applying", op: "reset", token: "x" });
+  assert.deepEqual(backupInfo("refs/aidea/apply/saved/checkout-k3-9f"), { phase: "saved", op: "checkout", token: "k3-9f" });
+  assert.equal(discardedRef("reset", "k3-9f"), "refs/aidea/discarded/reset-k3-9f");
+  assert.deepEqual(discardedInfo(discardedRef("checkout", "k3-9f")), { op: "checkout", token: "k3-9f" });
+  assert.equal(discardedInfo("refs/aidea/discarded/merge-1"), null);
+  assert.equal(discardedInfo("refs/aidea/apply/saved/reset-1"), null);
+});
+
+const apply = (op, token, hash, phase = "saved") => ({ ref: `refs/aidea/apply/${phase}/${op}-${token}`, hash, phase, op, token });
+const disc = (op, token, hash) => ({ ref: discardedRef(op, token), hash, op, token });
+
+test("classifyBackups：正常、同代號同雜湊、同代號不同雜湊", () => {
+  const a1 = apply("merge", "a", H1);
+  const a2 = apply("reset", "b", H2, "applying");
+  const a3 = apply("reset", "c", H3, "applying");
+  const d1 = disc("reset", "z", H4);
+  const d2 = disc("reset", "b", H2);
+  const d3 = disc("reset", "c", H4);
+  assert.deepEqual(classifyBackups([a1], [d1]), { backups: [a1], discarded: [d1], duplicates: [], backupConflicts: [] });
+  const mixed = classifyBackups([a1, a2, a3], [d1, d2, d3]);
+  assert.deepEqual(mixed.backups, [a1]);
+  assert.deepEqual(mixed.discarded, [d1]);
+  assert.deepEqual(mixed.duplicates, [{ apply: a2, discarded: d2 }]);
+  assert.deepEqual(mixed.backupConflicts, [{ apply: a3, discarded: d3 }]);
+});
+
+test("classifyBackups：操作名稱不同的同代號不配對", () => {
+  const a = apply("merge", "a", H1);
+  const d = disc("reset", "a", H1);
+  assert.deepEqual(classifyBackups([a], [d]), { backups: [a], discarded: [d], duplicates: [], backupConflicts: [] });
+});
+
+test("backupsBlocked：三種情況為真，全空為假", () => {
+  const pair = [{ apply: apply("reset", "a", H1), discarded: disc("reset", "a", H1) }];
+  assert.equal(backupsBlocked({ backupsUnknown: true, duplicates: [], backupConflicts: [] }), true);
+  assert.equal(backupsBlocked({ duplicates: pair, backupConflicts: [] }), true);
+  assert.equal(backupsBlocked({ duplicates: [], backupConflicts: pair }), true);
+  assert.equal(backupsBlocked({ backupsUnknown: false, duplicates: [], backupConflicts: [] }), false);
+});
+
+test("backupsFingerprint：同一對不分類別相同，backupsUnknown 與清單不同就不同", () => {
+  const pair = [{ apply: apply("reset", "a", H1, "applying"), discarded: disc("reset", "a", H1) }];
+  const base = { backups: [], discarded: [], duplicates: [], backupConflicts: [], backupsUnknown: false };
+  assert.equal(backupsFingerprint({ ...base, duplicates: pair }), backupsFingerprint({ ...base, backupConflicts: pair }));
+  assert.notEqual(backupsFingerprint(base), backupsFingerprint({ ...base, backupsUnknown: true }));
+  assert.notEqual(backupsFingerprint(base), backupsFingerprint({ ...base, duplicates: pair }));
+  assert.notEqual(backupsFingerprint(base), backupsFingerprint({ ...base, discarded: [disc("reset", "q", H2)] }));
+  assert.notEqual(backupsFingerprint(base), backupsFingerprint({ ...base, backups: [apply("merge", "m", H2)] }));
+  const other = [{ apply: apply("reset", "a", H1, "applying"), discarded: disc("reset", "a", H1) }, { apply: apply("reset", "b", H2, "applying"), discarded: disc("reset", "b", H2) }];
+  assert.equal(backupsFingerprint({ ...base, duplicates: other }), backupsFingerprint({ ...base, duplicates: [...other].reverse() }));
+});
+
+test("pickAutoRestore：只放回 saved 的一般備份", () => {
+  const merge = apply("merge", "m", H1);
+  const base = { progress: null, backups: [merge], duplicates: [], backupConflicts: [], backupsUnknown: false };
+  assert.equal(pickAutoRestore(base), merge);
+  assert.equal(pickAutoRestore({ ...base, progress: { kind: "merge" } }), null);
+  assert.equal(pickAutoRestore({ ...base, backupsUnknown: true }), null);
+  assert.equal(pickAutoRestore({ ...base, backups: [apply("merge", "m", H1, "applying")] }), null);
+  assert.equal(pickAutoRestore({ ...base, backups: [apply("reset", "r", H1)] }), null);
+  assert.equal(pickAutoRestore({ ...base, backups: [apply("checkout", "c", H1)] }), null);
+  assert.equal(pickAutoRestore({ ...base, backups: [] }), null);
+  const pair = [{ apply: apply("reset", "a", H1), discarded: disc("reset", "a", H2) }];
+  assert.equal(pickAutoRestore({ ...base, backupConflicts: pair }), null);
+});
+
+test("noticeDisabled：safe 只豁免進行中，writes 在備份讀取有問題時一律停用", () => {
+  const free = { busy: false, inProgress: false, backupsBlocked: false };
+  assert.equal(noticeDisabled({}, free), false);
+  assert.equal(noticeDisabled({}, { ...free, inProgress: true }), true);
+  assert.equal(noticeDisabled({ safe: true }, { ...free, inProgress: true }), false);
+  assert.equal(noticeDisabled({}, { ...free, backupsBlocked: true }), true);
+  assert.equal(noticeDisabled({ safe: true }, { ...free, backupsBlocked: true }), false);
+  assert.equal(noticeDisabled({ safe: true, writes: true }, { ...free, backupsBlocked: true }), true);
+  assert.equal(noticeDisabled({ safe: true, writes: true }, { ...free, inProgress: true }), false);
+  assert.equal(noticeDisabled({ safe: true }, { ...free, busy: true }), true);
+  assert.equal(noticeDisabled({}, { ...free, busy: true }), true);
+});
+
+test("discardedPanel：最新的一份有按鈕，其餘只列出來", () => {
+  assert.deepEqual(discardedPanel([]), { current: null, older: [] });
+  const [a, b, c] = [disc("reset", "a", H1), disc("checkout", "b", H2), disc("reset", "c", H3)];
+  assert.deepEqual(discardedPanel([a, b, c]), { current: a, older: [b, c] });
+});
+
+test("parseScript：reset 與 confirm 步驟", () => {
+  for (const step of [{ reset: "soft" }, { reset: "mixed" }, { reset: "hard" }, { reset: "keep" }, { reset: null }, { confirm: true }, { confirm: false }]) {
+    assert.deepEqual(parseScript(JSON.stringify({ steps: [step] })), { steps: [step] });
+  }
+  assert.match(parseScript(JSON.stringify({ steps: [{ reset: "bogus" }] })).error, /reset/);
+  assert.match(parseScript(JSON.stringify({ steps: [{ confirm: "yes" }] })).error, /confirm/);
+});
+
+test("outputMayBeCut：沒有 TextEncoder 的引擎也算得對，各寬度的字元在邊界上", (t) => {
+  const saved = globalThis.TextEncoder;
+  t.after(() => { globalThis.TextEncoder = saved; });
+  delete globalThis.TextEncoder;
+  assert.equal(typeof globalThis.TextEncoder, "undefined");
+
+  assert.equal(outputMayBeCut("a".repeat(OUTPUT_LIMIT)), true);
+  assert.equal(outputMayBeCut("a".repeat(OUTPUT_LIMIT - 1)), false);
+
+  const cases = [["é", 2], ["檔", 3], ["😀", 4]];
+  for (const [char, width] of cases) {
+    const count = Math.floor(OUTPUT_LIMIT / width);
+    const rest = OUTPUT_LIMIT - count * width;
+    const exact = char.repeat(count) + "a".repeat(rest);
+    assert.equal(Buffer.byteLength(exact), OUTPUT_LIMIT);
+    assert.equal(outputMayBeCut(exact), true, `${char} 剛好達到上限`);
+    const under = exact.length > 0 && rest > 0
+      ? char.repeat(count) + "a".repeat(rest - 1)
+      : char.repeat(count - 1) + "a".repeat(width - 1);
+    assert.equal(Buffer.byteLength(under), OUTPUT_LIMIT - 1);
+    assert.equal(outputMayBeCut(under), false, `${char} 少一個位元組`);
+  }
+  assert.equal(outputMayBeCut("\ud800" + "a".repeat(10)), false);
 });

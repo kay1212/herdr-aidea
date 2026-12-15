@@ -19,7 +19,9 @@
 **agita（git 面板）**
 
 - 分支樹、提交清單、提交詳情與每個檔案的 diff。
-- 切換分支、從分支或提交建立新分支、`Fetch`；有未提交的修改時提供 Smart Checkout。
+- 切換分支、從分支或提交建立新分支、`Fetch`；有未提交的修改時提供 Smart Checkout；被修改擋住時也可以 `Force Checkout`（丟掉修改，但先留一份備份）。
+- 提交的右鍵選單有 `Reset Current Branch to Here…`（`Soft`、`Mixed`、`Hard`、`Keep` 四種模式的 `Git Reset` 視窗）與 `Drop Commit`（丟掉一個提交，乾淨完成後可以 `Undo`）。`Hard` 重設與 `Force Checkout` 丟掉的修改留在 `refs/aidea/discarded/`，面板頂端有 `Restore Changes` 與 `Delete Backup`；目標會覆蓋未追蹤的檔案時直接拒絕。
+- 遠端分支 `Checkout` 時，同名的本地分支有遠端沒有的提交，會問 `Rebase onto Remote`、`Drop Local Commits` 或 `Cancel`。
 - cherry-pick、revert、merge，以及進行到一半時的 `Continue`、`Skip`、`Abort`。
 - 衝突檔案可以整個選一邊，或打開三欄的合併視窗逐塊處理。
 - `Update`、`Pull into Current`（merge 或 rebase）、rebase 進行中的處理。
@@ -110,7 +112,7 @@ Herdr 那邊的檔案或快捷鍵如果被手動改過，腳本會停下來（�
 
 - 點分支：提交清單換成那個分支的。
 - 在分支上按右鍵：切換、建立新分支、合併、`Update`、`Push…`；遠端分支另有 `Pull into Current`。
-- 在提交上按右鍵：切到那個提交、從它建立分支、cherry-pick、revert。
+- 在提交上按右鍵：重設目前分支到那裡、切到那個提交、從它建立分支、cherry-pick、revert、丟掉那個提交。
 - 點提交詳情裡的檔案：在編輯器打開那個檔案的 diff。
 - 操作停在衝突時，面板頂端會出現提示列，列出衝突的檔案與 `Continue`、`Abort` 等按鈕。
 
@@ -119,7 +121,7 @@ Herdr 那邊的檔案或快捷鍵如果被手動改過，腳本會停下來（�
 ## 開發
 
 ```sh
-node --test tests/*.test.mjs   # 邏輯與 git 流程的測試，約 4 分鐘
+node --test tests/*.test.mjs   # 邏輯與 git 流程的測試，約 7 分鐘
 bash tests/install.test.sh     # 安裝腳本的測試
 ```
 

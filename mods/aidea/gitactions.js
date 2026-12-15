@@ -4,11 +4,13 @@ import { exec, settings, readTextFile, openOverlay } from "herdr";
 import {
   checkoutPlan, newBranchPlan, aheadArgs, fetchArgs, blockedBy, applyArgs, mergeArgs, commitMenuState, mergeMenuState,
   progressArgs, progressState, parseUnmerged, mergeAvailability, syncMenuState, menuWidth, rebaseProgress, rebaseTitle,
-  REBASE_FILES, gitPathArgs, mergeOidArgs, rebaseArgs, splitRemote, refsArgs, parseRefs,
+  REBASE_FILES, gitPathArgs, mergeOidArgs, rebaseArgs, splitRemote, refsArgs, parseRefs, resetArgs, dropArgs, rebaseOntoArgs,
+  dropLocalPlan, protectedIn, clip, classifyBackups, backupsBlocked, backupsFingerprint, pickAutoRestore, discardedPanel, noticeDisabled,
 } from "./git.js";
 import {
   runPlan, smartCheckout, keepChanges, rollBack, applyChange, applyWithChangesSaved, restoreChanges, finishRestore, keepSide,
-  continueOp, endOp, readBackups, settleApplying, stashBackup, onBranch, readUpstream, fetchBranch, updateOther,
+  continueOp, endOp, settleApplying, stashBackup, onBranch, readUpstream, fetchBranch, updateOther, readBackupRefs, readDiscarded,
+  reconcileDuplicates, resetTo, forceCheckout, restoreDiscarded, deleteDiscarded, dropChecks, undoDrop, refsUnchanged,
 } from "./gitflow.js";
 import { menuPosition } from "./tree.js";
 import { openFile } from "./lib.js";
@@ -91,7 +93,9 @@ const notice = (tone, title, lines = [], actions = []) => ({ tone, title, lines,
 export const blocked = (view, repo) => Boolean(view.busy || repo?.smart);
 
 // A backup in applying/ or restoring/ is as unfinished as a merge: switching branches would bury it.
-export const inProgress = (repo) => Boolean(repo?.progress) || ["applying", "restoring"].includes(repo?.backup?.phase);
+// Backups that could not be read, or two sharing a name, leave no way to tell what a write would bury.
+export const inProgress = (repo) => Boolean(repo?.progress) || ["applying", "restoring"].includes(repo?.backup?.phase)
+  || Boolean(repo && backupsBlocked(repo));
 
 const locked = (view, repo) => blocked(view, repo) || inProgress(repo);
 
@@ -105,14 +109,22 @@ function begin(view, repo, label, cx) {
 // Hidden, the panel must not run git; showing it again refreshes on its own.
 // Not forced: the log reloads only if a tip moved, so a Fetch or a refused checkout keeps the scroll position.
 function finish(view, repo, cx) {
+  const refused = view.busy?.root === repo.root ? view.busy.refused ?? [] : [];
   view.busy = null;
+  // Said again after the operation, whose own status line would otherwise replace the refusal.
+  if (refused.length) {
+    const own = refused.includes(repo.status) ? null : repo.status;
+    repo.status = [own, ...refused].filter(Boolean).join(" · ");
+  }
   if (view.visible()) view.refresh(cx, repo);
   cx.notify();
 }
 
 // Whatever happens inside, the lock taken by begin() is released, or every operation would stay disabled for good.
-async function guarded(view, repo, cx, body) {
+// With a label the lock is taken inside the try, so even a begin() whose notify fails cannot leave it held.
+async function guarded(view, repo, cx, body, label = null) {
   try {
+    if (label !== null) begin(view, repo, label, cx);
     await body();
   } catch (e) {
     repo.notice = crashNotice(view, repo, e);
@@ -133,6 +145,7 @@ function crashNotice(view, repo, e) {
   if (!pending) {
     lines.push("If Smart Checkout made a backup, git for-each-ref refs/aidea/smart-checkout lists it.");
     lines.push("Backups of cherry-pick, revert and merge are listed by git for-each-ref refs/aidea/apply.");
+    lines.push("Changes discarded by Hard Reset or Force Checkout are listed by git for-each-ref refs/aidea/discarded.");
     return notice("error", "The operation stopped unexpectedly. Check the repository before trying again.", lines);
   }
   // The conflict choice is still open: its buttons and the backup's ref and hash must stay on screen.
@@ -161,23 +174,55 @@ export function openGitMenu(view, event, cx) {
 
 const ancestryKey = (repo, hash) => `${repo.head.hash}:${hash}`;
 
-// undefined while the answer is still on its way.
-export const ancestryOf = (repo, hash) => (repo.head?.hash ? repo.ancestry[ancestryKey(repo, hash)] : undefined);
+// undefined while the answer is still on its way; { failed: true, ancestor } when this round's check failed.
+export function ancestryOf(repo, hash) {
+  if (!repo.head?.hash) return undefined;
+  const key = ancestryKey(repo, hash);
+  return repo.ancestry[key] ?? repo.ancestryMiss[key];
+}
+
+// The hash the key was made from, not the name HEAD, which may point elsewhere by the time git runs.
+async function askAncestry(repo, hash, head) {
+  const run = gitRunner(repo.root);
+  const read = (args) => run(args, { timeout: READ_TIMEOUT });
+  const is = await read(["merge-base", "--is-ancestor", hash, head]);
+  if (is.code === 1) return { ancestor: false, protectedBy: null, mergesAfter: 0 };
+  // Anything but a clear answer leaves Cherry-Pick on: git then says what is wrong, or skips an applied commit itself.
+  if (is.code !== 0) return { failed: true, ancestor: false };
+  const [containing, merges] = await Promise.all([
+    read(["for-each-ref", "--format=%(refname:lstrip=2)", "--contains", hash, "refs/remotes"]),
+    read(["rev-list", "--count", "--merges", `${hash}..${head}`]),
+  ]);
+  const count = merges.stdout.trim();
+  if (containing.code !== 0 || merges.code !== 0 || !/^\d+$/.test(count)) return { failed: true, ancestor: true };
+  const names = containing.stdout.split("\n").filter(Boolean);
+  return { ancestor: true, protectedBy: protectedIn(names, repo.remotes), mergesAfter: Number(count) };
+}
 
 // The menu is only redrawn for the menu that asked: a later one, or none, must not be disturbed by a late answer.
 export function queryAncestry(view, repo, hash, cx, menu = null) {
   if (!repo.head?.hash) return;
   const key = ancestryKey(repo, hash);
   if (key in repo.ancestry || repo.ancestryPending.has(key)) return;
+  // A failure is never cached, so every new menu asks again.
+  delete repo.ancestryMiss[key];
   repo.ancestryPending.add(key);
-  // The hash the key was made from, not the name HEAD, which may point elsewhere by the time git runs.
-  const args = ["merge-base", "--is-ancestor", hash, repo.head.hash];
+  const generation = repo.ancestryGen;
+  const head = repo.head.hash;
   cx.spawn(async (cx) => {
-    const r = await gitRunner(repo.root)(args, { timeout: READ_TIMEOUT });
+    const answer = await askAncestry(repo, hash, head);
     repo.ancestryPending.delete(key);
-    if (Object.keys(repo.ancestry).length >= ANCESTRY_CACHE_MAX) repo.ancestry = {};
-    // Anything but "is an ancestor" leaves Cherry-Pick on: git then says what is wrong, or skips an applied commit itself.
-    repo.ancestry[key] = r.code === 0;
+    // The refs changed while git was answering: a protected branch may contain the commit by now.
+    if (repo.ancestryGen !== generation) {
+      queryAncestry(view, repo, hash, cx, menu);
+      return;
+    }
+    if (answer.failed) {
+      repo.ancestryMiss[key] = answer;
+    } else {
+      if (Object.keys(repo.ancestry).length >= ANCESTRY_CACHE_MAX) repo.ancestry = {};
+      repo.ancestry[key] = answer;
+    }
     if (menu && view.menu === menu) cx.notify();
   });
 }
@@ -208,12 +253,17 @@ export function menuItems(view, repo, target) {
   const why = busy ? BUSY_REASON : PROGRESS_REASON;
   if (target.kind === "commit") {
     const commit = repo.log.commits.find((c) => c.hash === target.hash) ?? { hash: target.hash, parents: [] };
-    const state = commitMenuState(commit, { ancestor: ancestryOf(repo, target.hash), blocked: busy, inProgress: inProgress(repo) });
+    const answer = ancestryOf(repo, target.hash);
+    const state = commitMenuState(commit, {
+      ancestor: answer?.ancestor, blocked: busy, inProgress: inProgress(repo), head: repo.head, drop: answer,
+    });
     return [
+      { id: "reset", label: "Reset Current Branch to Here…", disabled: state.reset.disabled, reason: state.reset.reason },
       { id: "revision", label: "Checkout Revision", disabled: stopped, reason: stopped ? why : null },
       { id: "newBranch", label: `New Branch from ${short(target.hash)}…`, disabled: stopped, reason: stopped ? why : null },
       { id: "cherryPick", label: "Cherry-Pick", disabled: state.cherryPick.disabled, reason: state.cherryPick.reason },
       { id: "revert", label: "Revert Commit", disabled: state.revert.disabled, reason: state.revert.reason },
+      { id: "drop", label: "Drop Commit", disabled: state.drop.disabled, reason: state.drop.reason },
     ];
   }
   const ref = currentRef(repo, target.ref);
@@ -273,6 +323,14 @@ function act(view, repo, id, target, cx) {
     cx.spawn(async (cx) => checkout(view, cx, repo, { kind: "commit", hash: target.hash }, short(target.hash)));
     return;
   }
+  if (id === "reset") {
+    askReset(view, repo, target);
+    return;
+  }
+  if (id === "drop") {
+    askDrop(view, repo, target);
+    return;
+  }
   if (id === "cherryPick" || id === "revert") {
     const op = id === "revert" ? "revert" : "cherry-pick";
     const request = { op, args: applyArgs(op, target.hash), label: short(target.hash) };
@@ -297,6 +355,96 @@ function act(view, repo, id, target, cx) {
     return;
   }
   cx.spawn(async (cx) => checkout(view, cx, repo, ref, ref.short));
+}
+
+// ---- answers from the Reset window and the confirmation dialog ------
+
+const RESET_MODES = ["soft", "mixed", "hard", "keep"];
+const MOVED = "HEAD has changed since the window was opened. Nothing was changed.";
+const NOT_CLEAN = "An operation is in progress. Nothing was changed.";
+
+// Only one question is open at a time: a newer one replaces it, and the old window's answer no longer matches the token.
+function ask(view, pending, overlay) {
+  view.pending = pending;
+  // A script answers with its next step; a window nobody looks at would just stay open.
+  if (view.scripting) return;
+  openOverlay({ mod: "aidea", kind: "dialog", frame: "none", ...overlay });
+}
+
+function askReset(view, repo, target) {
+  const head = repo.head;
+  if (!head?.hash) return;
+  const commit = repo.log.commits.find((c) => c.hash === target.hash);
+  const id = token();
+  ask(view, {
+    kind: "reset", token: id, root: repo.root, hash: target.hash,
+    head: { kind: head.kind, branch: head.branch ?? null, hash: head.hash }, at: Date.now(),
+  }, {
+    kind: "window", key: "aidea-reset", width: 560, height: 520,
+    props: {
+      view: "reset", token: id, branch: head.kind === "branch" ? head.branch : null, head: head.hash,
+      hash: target.hash, subject: commit?.subject ?? "", author: commit?.author ?? "", mode: view.resetMode ?? "mixed",
+    },
+  });
+}
+
+function askDrop(view, repo, target) {
+  if (repo.head?.kind !== "branch") return;
+  const branch = repo.head.branch;
+  const commit = repo.log.commits.find((c) => c.hash === target.hash);
+  const id = token();
+  ask(view, {
+    kind: "drop", token: id, root: repo.root, request: { branch, hash: target.hash, subject: commit?.subject ?? "" }, at: Date.now(),
+  }, {
+    width: 420, height: 200,
+    props: { view: "confirm", token: id, yes: "Drop", wrap: true, title: "Drop Commit", detail: `Do you want to drop 1 commit from the ${branch} branch?` },
+  });
+}
+
+function askDeleteBackup(view, repo, backup) {
+  if (locked(view, repo)) return;
+  const id = token();
+  ask(view, { kind: "deleteBackup", token: id, root: repo.root, backup, at: Date.now() }, {
+    width: 420, height: 200,
+    props: {
+      view: "confirm", token: id, yes: "Delete", wrap: true, title: "Delete Backup",
+      detail: `The discarded changes in ${backup.ref} cannot be recovered after this.`,
+    },
+  });
+}
+
+// The caller has matched the answer to `view.pending` and cleared it; `repo` is the one the question was asked in.
+// The panel's render is one caller: a spawned task's first step would run inside that render, where begin() notifying
+// left the lock held for good. The sleep moves the flow out of the render, as takeConfirm does.
+export function answerPending(view, repo, pending, answer, cx) {
+  if (pending.kind === "reset") {
+    if (!RESET_MODES.includes(answer?.mode)) return;
+    view.resetMode = answer.mode;
+    afterRender(cx, (cx) => resetFlow(view, cx, repo, { hash: pending.hash, head: pending.head, mode: answer.mode }));
+  } else if (pending.kind === "drop") {
+    afterRender(cx, (cx) => dropFlow(view, cx, repo, pending.request));
+  } else if (pending.kind === "deleteBackup") {
+    afterRender(cx, (cx) => deleteBackupFlow(view, cx, repo, pending.backup));
+  }
+}
+
+function afterRender(cx, flow) {
+  cx.spawn(async (cx) => {
+    await cx.sleep(1);
+    await flow(cx);
+  });
+}
+
+// An answer can arrive long after its window opened; whatever started since must not be run over without a word.
+function refusedWhileLocked(view, repo, title, lines = []) {
+  if (!locked(view, repo)) return false;
+  // A pending conflict choice keeps its message, or Keep Changes and Roll Back would be gone with it. A running
+  // operation writes its own notice when it ends, which would hide that the confirmed action never ran.
+  const text = [title, ...lines].join(" ");
+  if (view.busy?.root === repo.root) view.busy.refused = [...(view.busy.refused ?? []), text];
+  if (repo.smart || view.busy) repo.status = text;
+  else repo.notice = notice("error", title, lines);
+  return true;
 }
 
 // ---- new branch input -----------------------------------------------
@@ -357,6 +505,10 @@ async function checkout(view, cx, repo, target, label) {
       }
       plan = checkoutPlan(target, { refs: repo.refs, remotes: repo.remotes, ahead: Number(text) });
       if (plan.disabled) return;
+      if (plan.choose) {
+        repo.notice = chooseNotice(view, repo, { ...plan.choose, remoteRef: target.name });
+        return;
+      }
       view.busy.label = commandText(plan.steps[0]);
       cx.notify();
     }
@@ -365,20 +517,119 @@ async function checkout(view, cx, repo, target, label) {
 }
 
 // The caller has already claimed the busy slot with begin() and releases it through guarded().
-async function runSteps(view, cx, repo, plan, label) {
+// `changed` is what to say when a plan with `expect` finds its branches moved before Force Checkout.
+async function runSteps(view, cx, repo, plan, label, { changed = null } = {}) {
   const result = await runPlan(gitRunner(repo.root), plan);
   if (result.ok) {
     repo.status = plan.note;
   } else if (result.failedAt === 0 && blockedBy(result.result.stderr) === "tracked") {
-    repo.notice = notice("error", `Checkout blocked by local changes. On ${where(result.head)}.`, outputLines(result.command, result.result), [
+    // Force Checkout must find HEAD where it was when this message appeared.
+    const head = result.head;
+    // Roll Back after a Smart Checkout conflict only switches back; it cannot return a branch that `switch -C` moved.
+    const smartAction = plan.moves ? [] : [
       { id: "smart", label: "Smart Checkout", run: (cx) => cx.spawn(async (cx) => smart(view, cx, repo, plan, label)) },
-      { id: "dont", label: "Don't Checkout", run: () => { repo.notice = null; } },
+    ];
+    repo.notice = notice("error", `Checkout blocked by local changes. On ${where(result.head)}.`, outputLines(result.command, result.result), [
+      ...smartAction,
+      { id: "dont", label: "Don't Checkout", safe: true, run: () => { repo.notice = null; } },
+      {
+        id: "force", label: "Force Checkout", tooltip: "Checkout and overwrite local changes",
+        run: (cx) => cx.spawn(async (cx) => force(view, cx, repo, { plan, label, head, changed })),
+      },
     ]);
   } else if (result.switched) {
     repo.notice = notice("error", `Switched to ${where(result.head)}, but the next step failed.`, outputLines(result.command, result.result));
   } else {
     repo.notice = notice("error", `Failed. On ${where(result.head)}.`, outputLines(result.command, result.result));
   }
+}
+
+async function force(view, cx, repo, req) {
+  if (locked(view, repo)) return;
+  await guarded(view, repo, cx, async () => {
+    // A new backup name on every press: gitflow refuses to reuse one, so a retry cannot overwrite an earlier backup.
+    const res = await forceCheckout(gitRunner(repo.root), req.plan, { head: req.head, token: token() }, isDir(repo.root));
+    showForced(repo, req, res);
+  }, `Force Checkout to ${req.label}`);
+}
+
+function showForced(repo, req, res) {
+  const here = where(res.head);
+  switch (res.outcome) {
+    case "done":
+      repo.status = req.plan.note;
+      return;
+    case "moved":
+      repo.notice = notice("error", "HEAD has changed since the message was shown. Nothing was changed.");
+      return;
+    case "not-clean":
+      repo.notice = notice("error", NOT_CLEAN);
+      return;
+    case "changed":
+      if (req.changed) {
+        repo.notice = notice("error", req.changed);
+        return;
+      }
+      break;
+    case "untracked":
+      repo.notice = notice("error", `Checkout blocked by untracked files. On ${here}.`,
+        [...res.paths.map((path) => `  ${path}`), "Move or remove them, then checkout again."]);
+      return;
+  }
+  const lines = [...(res.failed ? failureLines(res.failed) : []), ...(res.backup?.kept ? backupLines(res.backup) : [])];
+  const title = res.switched ? `Switched to ${here}, but the next step failed.` : `Failed. On ${here}.`;
+  repo.notice = notice("error", title, lines);
+}
+
+// ---- remote branch whose local namesake has commits of its own ------
+
+const changedText = (choice) => `${choice.local} or ${choice.remote} has changed. Nothing was changed.`;
+const sameRefs = (run, choice) => refsUnchanged(run, {
+  local: choice.local, remote: choice.remoteRef, localHash: choice.localHash, remoteHash: choice.remoteHash,
+});
+
+// `choice.remoteRef` is the full name of the ref that was clicked, never one put together from its short name.
+function chooseNotice(view, repo, choice) {
+  const { local, remote } = choice;
+  return notice("info", `Checkout ${remote}`, [
+    `Local branch '${local}' has commits that do not exist in '${remote}'. Rebase '${local}' onto '${remote}', or drop local commits?`,
+  ], [
+    { id: "rebaseOnto", label: "Rebase onto Remote", run: (cx) => cx.spawn(async (cx) => rebaseOntoFlow(view, cx, repo, choice)) },
+    { id: "dropLocal", label: "Drop Local Commits", run: (cx) => cx.spawn(async (cx) => dropLocalFlow(view, cx, repo, choice)) },
+    { id: "cancel", label: "Cancel", safe: true, run: () => { repo.notice = null; } },
+  ]);
+}
+
+async function rebaseOntoFlow(view, cx, repo, choice, { saved = false } = {}) {
+  if (locked(view, repo)) return;
+  const req = { op: "rebase", args: rebaseOntoArgs(choice.remoteHash, choice.local), label: choice.remote };
+  await guarded(view, repo, cx, async () => {
+    const run = gitRunner(repo.root);
+    if (!(await sameRefs(run, choice))) {
+      repo.notice = notice("error", changedText(choice));
+      return;
+    }
+    const res = await executeApply(repo, run, req, { saved });
+    if (!res) return;
+    // The rebase names the local branch, so git switches there first and the saved changes come back on it.
+    const elsewhere = res.head?.kind !== "branch" || res.head.branch !== choice.local;
+    showApplied(view, repo, res, req, {
+      retry: (cx) => cx.spawn(async (cx) => rebaseOntoFlow(view, cx, repo, choice, { saved: true })),
+      retryTooltip: elsewhere ? `Your changes will be put back on ${choice.local}.` : null,
+    });
+  }, commandText(req.args));
+}
+
+async function dropLocalFlow(view, cx, repo, choice) {
+  if (locked(view, repo)) return;
+  const plan = dropLocalPlan(choice);
+  await guarded(view, repo, cx, async () => {
+    if (!(await sameRefs(gitRunner(repo.root), choice))) {
+      repo.notice = notice("error", changedText(choice));
+      return;
+    }
+    await runSteps(view, cx, repo, plan, choice.local, { changed: changedText(choice) });
+  }, commandText(plan.steps[0]));
 }
 
 function token() {
@@ -474,14 +725,16 @@ function conflictNotice(view, repo, plan, res) {
   lines.push(`Your changes from before the switch are backed up in ${res.backup.ref} (${res.backup.hash}).`);
   lines.push(`Roll Back returns to ${where(res.origin)} and discards anything changed after the switch.`);
   return notice("conflict", `Switched to ${here}. Your changes conflict with it.`, lines, [
-    { id: "keep", label: "Keep Changes", run: (cx) => cx.spawn(async (cx) => keep(view, cx, repo)) },
-    { id: "rollback", label: "Roll Back", run: (cx) => cx.spawn(async (cx) => roll(view, cx, repo)) },
+    // Safe from "in progress", since repo.smart already holds everything else back; not from unreadable backups, since both write.
+    { id: "keep", label: "Keep Changes", safe: true, writes: true, run: (cx) => cx.spawn(async (cx) => keep(view, cx, repo)) },
+    { id: "rollback", label: "Roll Back", safe: true, writes: true, run: (cx) => cx.spawn(async (cx) => roll(view, cx, repo)) },
   ]);
 }
 
 async function keep(view, cx, repo) {
   const pending = repo.smart;
-  if (!pending || view.busy) return;
+  // A script can press the button directly, past its disabled state.
+  if (!pending || view.busy || backupsBlocked(repo)) return;
   const { res, label } = pending;
   begin(view, repo, "Keep Changes", cx);
   await guarded(view, repo, cx, async () => {
@@ -506,7 +759,8 @@ async function keep(view, cx, repo) {
 
 async function roll(view, cx, repo) {
   const pending = repo.smart;
-  if (!pending || view.busy) return;
+  // A script can press the button directly, past its disabled state.
+  if (!pending || view.busy || backupsBlocked(repo)) return;
   const { res, plan } = pending;
   begin(view, repo, "Roll Back", cx);
   await guarded(view, repo, cx, async () => {
@@ -574,21 +828,91 @@ const alreadyTitle = (req, here) => (req.op === "revert"
   : `Nothing to cherry-pick: the changes of ${req.label} are already in ${here}.`);
 
 // An Update or Pull is asked for one branch; the fetch can take minutes and a retry can come much later, so HEAD may have moved.
-async function runApply(view, repo, run, req, { saved }) {
+// Resolves to null when it has already said why nothing ran.
+async function executeApply(repo, run, req, { saved }) {
   if (req.branch) {
     const on = await onBranch(run, req.branch);
     if (on.failed) {
       repo.notice = notice("error", "Update failed.", failureLines(on.failed));
-      return;
+      return null;
     }
     if (!on.ok) {
       repo.notice = notice("error", `${req.branch} is no longer checked out. Nothing was changed.`);
-      return;
+      return null;
     }
   }
   const dir = isDir(repo.root);
-  const res = saved ? await applyWithChangesSaved(run, { ...req, token: token() }, dir) : await applyChange(run, req, dir);
-  showApplied(view, repo, res, req);
+  return saved ? applyWithChangesSaved(run, { ...req, token: token() }, dir) : applyChange(run, req, dir);
+}
+
+async function runApply(view, repo, run, req, { saved }) {
+  const res = await executeApply(repo, run, req, { saved });
+  if (res) showApplied(view, repo, res, req);
+}
+
+// ---- dropping a commit ----------------------------------------------
+
+function dropRefusalLines(request, checked) {
+  switch (checked.reason) {
+    case "moved": return [`${request.branch} is no longer checked out. Nothing was changed.`];
+    case "not-clean": return [NOT_CLEAN];
+    case "not-ancestor": return ["The commit is not in the current branch"];
+    case "protected": return [`The commit is already pushed to protected branch '${checked.protectedBy}'`];
+    case "merges": return ["There are merge commits after this commit"];
+    default: return ["Could not check the commit", ...(checked.failed ? failureLines(checked.failed) : [])];
+  }
+}
+
+// Every attempt checks again: the menu's answer, or the one before a Stash Changes and Retry, may be out of date.
+async function dropFlow(view, cx, repo, request, { saved = false } = {}) {
+  if (refusedWhileLocked(view, repo, "Could not Drop Commit", [NOT_CLEAN])) return;
+  const req = { op: "rebase", args: dropArgs(request.hash), label: short(request.hash) };
+  await guarded(view, repo, cx, async () => {
+    const run = gitRunner(repo.root);
+    const checked = await dropChecks(run, request, isDir(repo.root));
+    if (!checked.ok) {
+      repo.notice = notice("error", "Could not Drop Commit", dropRefusalLines(request, checked));
+      return;
+    }
+    const res = await executeApply(repo, run, req, { saved });
+    showDropped(view, repo, request, req, res, checked.oldHead);
+  }, commandText(req.args));
+}
+
+// Undo is offered only when the drop finished in one go and nothing is left waiting in a backup.
+function showDropped(view, repo, request, req, res, oldHead) {
+  const subject = `"${clip(request.subject, 40)}"`;
+  const undo = {
+    id: "undo", label: "Undo",
+    run: (cx) => cx.spawn(async (cx) => undoFlow(view, cx, repo, { oldHead, newHead: res.head?.hash, branch: request.branch })),
+  };
+  if (res.outcome === "done") {
+    repo.notice = notice("info", "Dropped 1 commit", [subject], [undo]);
+    return;
+  }
+  if (res.outcome === "done-restored" && !res.backup?.kept) {
+    repo.notice = notice("info", "Dropped 1 commit",
+      [subject, `Your changes are back on ${where(res.head)}.`, ...indexOnlyLines(res), ...cleanupLines(res)], [undo]);
+    return;
+  }
+  if (["done-restored", "restore-conflicts", "saved", "uncertain"].includes(res.outcome) || (res.outcome === "not-clean" && res.applied)) {
+    showRestored(repo, res, "Dropped 1 commit.");
+    return;
+  }
+  showApplied(view, repo, res, req, {
+    retry: (cx) => cx.spawn(async (cx) => dropFlow(view, cx, repo, request, { saved: true })),
+  });
+}
+
+async function undoFlow(view, cx, repo, args) {
+  if (locked(view, repo)) return;
+  await guarded(view, repo, cx, async () => {
+    const res = await undoDrop(gitRunner(repo.root), args, isDir(repo.root));
+    if (res.outcome === "done") repo.status = "Drop undone";
+    else if (res.outcome === "changed") repo.notice = notice("error", "Cannot undo drop", ["Repository has already been changed"]);
+    else if (res.outcome === "staged") repo.notice = notice("error", "Cannot undo drop", ["Unstage or commit the staged changes first"]);
+    else repo.notice = notice("error", "Undo drop failed", res.failed ? failureLines(res.failed) : []);
+  }, "Undo");
 }
 
 async function applyFlow(view, cx, repo, req, { saved = false } = {}) {
@@ -674,7 +998,8 @@ function appliedIntro(repo, res, req, here) {
   return res.alreadyApplied ? alreadyTitle(req, here) : doneTitle(req, here);
 }
 
-function showApplied(view, repo, res, req) {
+// `options.retry` replaces what Stash Changes and Retry runs, for flows that must check again before trying.
+function showApplied(view, repo, res, req, options = {}) {
   const here = where(res.head);
   const op = OPS[req.op];
   switch (res.outcome) {
@@ -697,7 +1022,7 @@ function showApplied(view, repo, res, req) {
       repo.notice = notice("error", "Rebase stopped.", failureLines(res.failed));
       break;
     case "blocked":
-      repo.notice = blockedNotice(view, repo, res, req);
+      repo.notice = blockedNotice(view, repo, res, req, options);
       break;
     case "done-restored":
     case "restore-conflicts":
@@ -721,16 +1046,16 @@ function showApplied(view, repo, res, req) {
   }
 }
 
-function blockedNotice(view, repo, res, req) {
+function blockedNotice(view, repo, res, req, { retry: retryWith = null, retryTooltip = null } = {}) {
   const op = OPS[req.op];
   const output = failureLines(res.failed);
   if (res.kind !== "tracked") return notice("error", `${op.noun} failed. Untracked files would be overwritten.`, output);
   const files = res.files.length ? res.files.map((f) => `  ${f}`) : output;
-  const retry = (cx) => cx.spawn(async (cx) => applyFlow(view, cx, repo, req, { saved: true }));
+  const retry = retryWith ?? ((cx) => cx.spawn(async (cx) => applyFlow(view, cx, repo, req, { saved: true })));
   if (req.op === "merge") {
     return notice("error", "Your local changes to the following files would be overwritten by merge.", files, [
       { id: "smart", label: "Smart Merge", run: retry },
-      { id: "dont", label: "Don't Merge", run: () => { repo.notice = null; } },
+      { id: "dont", label: "Don't Merge", safe: true, run: () => { repo.notice = null; } },
     ]);
   }
   const showFiles = () => {
@@ -738,8 +1063,8 @@ function blockedNotice(view, repo, res, req) {
   };
   const title = req.op === "rebase" ? "Rebase failed. You have uncommitted changes." : `${op.noun} failed. Your local changes would be overwritten by ${req.op}.`;
   return notice("error", title, [], [
-    { id: "files", label: "Show Files", run: showFiles },
-    { id: "retry", label: "Stash Changes and Retry", run: retry },
+    { id: "files", label: "Show Files", safe: true, run: showFiles },
+    { id: "retry", label: "Stash Changes and Retry", tooltip: retryTooltip, run: retry },
   ]);
 }
 
@@ -760,6 +1085,13 @@ function showRestored(repo, res, intro = "") {
     case "saved":
       repo.notice = notice("error", `${lead}Putting your changes back failed. They are still saved in ${res.backup.ref}.`,
         res.failed ? failureLines(res.failed) : []);
+      break;
+    case "discarded":
+      // The strip offers Restore Changes again, so a git stash apply hint would only compete with it.
+      repo.notice = notice("error", `${lead}Putting your changes back failed.`, [
+        `They are still kept in ${res.backup.ref}.`,
+        ...(res.failed ? failureLines(res.failed) : []),
+      ]);
       break;
     case "not-clean":
       repo.notice = notice("error", `${lead}Resolve the conflicts in the working tree first, then restore your changes.`);
@@ -849,11 +1181,19 @@ async function afterSequence(repo, run, op, res, action) {
   }
   const intro = action === "continue" ? `${noun} finished.` : action === "skip" ? "Skipped the commit." : `${noun} aborted.`;
   const state = await loadState(repo.root);
-  if (state.progress || state.backup?.phase !== "saved") {
-    repo.notice = notice("info", `${intro} On ${here}.`);
+  const backup = pickAutoRestore(state);
+  if (!backup) {
+    repo.notice = notice("info", `${intro} On ${here}.`, notPutBackLines(state));
     return;
   }
-  showRestored(repo, asRestored(await restoreChanges(run, state.backup, isDir(repo.root))), intro);
+  showRestored(repo, asRestored(await restoreChanges(run, backup, isDir(repo.root))), intro);
+}
+
+// Said only when the backups are what stopped the restore: an unreadable list may hide one, a clash is checked without it.
+function notPutBackLines(state) {
+  if (state.progress || !backupsBlocked(state)) return [];
+  if (state.backupsUnknown) return ["Could not read the backups. Your changes have not been put back."];
+  return pickAutoRestore({ ...state, duplicates: [], backupConflicts: [] }) ? ["Your changes have not been put back."] : [];
 }
 
 const asRestored = (res) => (res.outcome === "done" ? { ...res, outcome: "done-restored" } : res);
@@ -865,6 +1205,68 @@ async function restoreFlow(view, cx, repo) {
   await guarded(view, repo, cx, async () => {
     showRestored(repo, asRestored(await restoreChanges(gitRunner(repo.root), backup, isDir(repo.root))));
   });
+}
+
+// ---- reset and the backups of discarded changes --------------------
+
+const headName = (head) => (head.kind === "branch" ? head.branch : "HEAD");
+
+async function resetFlow(view, cx, repo, req) {
+  if (refusedWhileLocked(view, repo, NOT_CLEAN)) return;
+  await guarded(view, repo, cx, async () => {
+    // A new backup name on every attempt: gitflow refuses to reuse one, so a retry cannot overwrite an earlier backup.
+    const res = await resetTo(gitRunner(repo.root), { ...req, token: token() }, isDir(repo.root));
+    showReset(view, repo, req, res);
+  }, commandText(resetArgs(req.mode, req.hash)));
+}
+
+function showReset(view, repo, req, res) {
+  const here = where(res.head);
+  const output = res.failed ? failureLines(res.failed) : [];
+  switch (res.outcome) {
+    case "done":
+      repo.status = `Reset successful. ${headName(req.head)} was at ${short(res.was)}.`;
+      break;
+    case "moved":
+      repo.notice = notice("error", MOVED);
+      break;
+    case "not-clean":
+      repo.notice = notice("error", NOT_CLEAN);
+      break;
+    case "untracked":
+      repo.notice = notice("error", `Reset blocked by untracked files. On ${here}.`,
+        [...res.paths.map((path) => `  ${path}`), "Move or remove them, then reset again."]);
+      break;
+    case "blocked":
+      // The same HEAD as the window had, so the start and untracked-file checks run again against it.
+      repo.notice = notice("error", `Reset blocked by local changes. On ${here}.`, output, [
+        { id: "hard", label: "Hard Reset", run: (cx) => cx.spawn(async (cx) => resetFlow(view, cx, repo, { ...req, mode: "hard" })) },
+        { id: "dont", label: "Don't Reset", safe: true, run: () => { repo.notice = null; } },
+      ]);
+      break;
+    default:
+      repo.notice = notice("error", `Reset failed. On ${here}.`, [...output, ...(res.backup?.kept ? backupLines(res.backup) : [])]);
+  }
+}
+
+// Only a backup from a read that succeeded may be written; the button's copy is checked against the latest one.
+const currentDiscarded = (repo, backup) => !backupsBlocked(repo)
+  && repo.discarded.some((d) => d.ref === backup.ref && d.hash === backup.hash);
+
+async function restoreDiscardedFlow(view, cx, repo, backup) {
+  if (locked(view, repo) || !currentDiscarded(repo, backup)) return;
+  await guarded(view, repo, cx, async () => {
+    showRestored(repo, asRestored(await restoreDiscarded(gitRunner(repo.root), backup, isDir(repo.root))));
+  }, "Restore Changes");
+}
+
+async function deleteBackupFlow(view, cx, repo, backup) {
+  if (refusedWhileLocked(view, repo, NOT_CLEAN) || !currentDiscarded(repo, backup)) return;
+  await guarded(view, repo, cx, async () => {
+    // The hash goes along, so a backup replaced since the question was asked stays.
+    const res = await deleteDiscarded(gitRunner(repo.root), backup);
+    if (!res.ok) repo.notice = notice("error", "Delete Backup failed.", failureLines(res.failed));
+  }, "Delete Backup");
 }
 
 async function readEntries(run, root) {
@@ -881,7 +1283,7 @@ async function readEntries(run, root) {
 
 async function doneFlow(view, cx, repo) {
   const backup = repo.backup;
-  if (backup?.phase !== "restoring" || view.busy) return;
+  if (backup?.phase !== "restoring" || view.busy || backupsBlocked(repo)) return;
   begin(view, repo, "Done", cx);
   await guarded(view, repo, cx, async () => {
     const run = gitRunner(repo.root);
@@ -903,7 +1305,7 @@ async function doneFlow(view, cx, repo) {
 
 async function stashFlow(view, cx, repo) {
   const backup = repo.backup;
-  if (backup?.phase !== "applying" || view.busy) return;
+  if (backup?.phase !== "applying" || view.busy || backupsBlocked(repo)) return;
   begin(view, repo, "Move Backup to Stash List", cx);
   await guarded(view, repo, cx, async () => {
     const res = await stashBackup(gitRunner(repo.root), backup, backup.op);
@@ -972,17 +1374,33 @@ const withText = (state) => ({
     state.progress?.branch ?? null, state.progress?.onto ?? null, state.progress?.step ?? null, state.progress?.total ?? null,
     state.progress?.commit ?? null, state.progress?.controls ?? null,
     state.unmerged.map((e) => [e.path, e.stages, e.oids, e.modes]), state.backups.map((b) => [b.ref, b.hash]),
+    backupsFingerprint(state),
   ]),
 });
+
+// Both lists or neither: classifying only the one that was read would show a clashing backup as an ordinary one.
+function backupState(applied, discarded) {
+  if (!applied.ok || !discarded.ok) {
+    return {
+      backupsUnknown: true, backupsError: applied.ok ? discarded.failed : applied.failed,
+      backups: [], discarded: [], duplicates: [], backupConflicts: [], backupOrder: [],
+    };
+  }
+  return {
+    backupsUnknown: false, backupsError: null, ...classifyBackups(applied.items, discarded.items),
+    backupOrder: applied.items.map((b) => b.ref),
+  };
+}
 
 export async function loadState(root) {
   const run = gitRunner(root);
   const args = progressArgs();
   const read = (a) => run(a, { timeout: READ_TIMEOUT });
-  const [mergeHead, cherryPickHead, revertHead, unmerged, rebaseMergePath, rebaseApplyPath, backups] = await Promise.all([
+  const [mergeHead, cherryPickHead, revertHead, unmerged, rebaseMergePath, rebaseApplyPath, applied, discarded] = await Promise.all([
     read(args.mergeHead), read(args.cherryPickHead), read(args.revertHead), read(args.unmerged),
-    read(args.rebaseMerge), read(args.rebaseApply), readBackups(run),
+    read(args.rebaseMerge), read(args.rebaseApply), readBackupRefs(read), readDiscarded(read),
   ]);
+  const backups = backupState(applied, discarded);
   // rev-parse --git-path prints a path whether or not the directory exists, so only `test -d` says a rebase is running.
   const [rebaseMerge, rebaseApply] = await Promise.all([dirExists(root, rebaseMergePath), dirExists(root, rebaseApplyPath)]);
   const mergeMsg = mergeHead.code === 0 ? await mergeMessage(run, root) : null;
@@ -993,30 +1411,56 @@ export async function loadState(root) {
   return withText({
     progress: progress.kind ? progress : null,
     unmerged: unmerged.code === 0 ? parseUnmerged(unmerged.stdout) : [],
-    backups,
-    backup: backups[0] ?? null,
+    ...backups,
+    backup: backups.backups[0] ?? null,
   });
 }
 
+// After a failed read the lists from the last good one stay on screen; nothing that writes may act on them.
 export function applyState(repo, state) {
   repo.progress = state.progress;
   repo.unmerged = state.unmerged;
+  repo.backupsUnknown = state.backupsUnknown;
+  repo.backupsError = state.backupsError;
+  if (state.backupsUnknown) return;
   repo.backup = state.backup;
   repo.otherBackups = state.backups.slice(1);
+  repo.discarded = state.discarded;
+  repo.duplicates = state.duplicates;
+  repo.backupConflicts = state.backupConflicts;
 }
 
-// A backup in applying/ means a restore was cut off; the working tree says whether trying again is safe.
-// The lock keeps a click from starting something while the ref is being moved.
+// A backup in applying/ means a restore was cut off; the working tree says whether trying again is safe. A name in both
+// apply/ and discarded/ with one hash is a move that was cut off. The lock keeps a click from starting something while
+// the refs are being moved; polling itself never writes.
 export async function settleLoaded(view, repo, state, cx) {
-  if (state.backup?.phase !== "applying" || view.busy) return state;
+  if (state.backupsUnknown || view.busy) return state;
+  if (!state.duplicates.length && !state.backups.some((b) => b.phase === "applying")) return state;
   view.busy = { root: repo.root, label: "Checking the backup" };
   cx.notify();
   try {
-    const settled = await settleApplying(gitRunner(repo.root), state.backup);
-    // That notice says part of the changes may be in the working tree, which the check just ruled out.
-    if (settled.outcome === "saved" && repo.notice?.uncertainHash === settled.backup.hash) repo.notice = null;
-    const backups = [settled.backup, ...state.backups.slice(1)];
-    return withText({ ...state, backups, backup: settled.backup });
+    const run = gitRunner(repo.root);
+    let { backups, discarded, backupConflicts } = state;
+    if (state.duplicates.length) {
+      const reconciled = await reconcileDuplicates(run, state.duplicates);
+      const order = (b) => state.backupOrder.indexOf(b.ref);
+      backups = [...backups, ...reconciled.settled.map((pair) => pair.apply)].sort((a, b) => order(a) - order(b));
+      // Left as an ordinary applying/ backup, Move Backup to Stash List would handle only half of the pair.
+      backupConflicts = [...backupConflicts, ...reconciled.conflicts];
+    }
+    const next = [];
+    for (const backup of backups) {
+      if (backup.phase !== "applying") {
+        next.push(backup);
+        continue;
+      }
+      const settled = await settleApplying(run, backup);
+      // That notice says part of the changes may be in the working tree, which the check just ruled out.
+      if (settled.outcome !== "uncertain" && repo.notice?.uncertainHash === settled.backup.hash) repo.notice = null;
+      if (settled.outcome === "discarded") discarded = [settled.backup, ...discarded];
+      else next.push(settled.backup);
+    }
+    return withText({ ...state, backups: next, discarded, duplicates: [], backupConflicts, backup: next[0] ?? null });
   } finally {
     view.busy = null;
     cx.notify();
@@ -1094,9 +1538,17 @@ export function progressPanel(view, repo) {
   const global = (id, label, flow) => ({ id, label, disabled: Boolean(view.busy), run: spawned(flow) });
   const backup = repo.backup;
   const progress = repo.progress;
-  const others = repo.otherBackups ?? [];
+  const others = [...(repo.otherBackups ?? []), ...(repo.discarded ?? [])];
   const extra = others.length ? [`Other backups: ${others.map((b) => b.ref).join(", ")}`] : [];
   const base = { files: [], conflicts: [], backup, target: null };
+
+  // Read before the backup's phase: what was cached from an earlier read may no longer be what is on disk.
+  if (backupsBlocked(repo)) {
+    const warning = blockedWarning(repo);
+    // Only git's own state says an operation is under way; a cached backup's phase may be stale, so none of its text or buttons show.
+    if (progress) return { ...sequencePanel(view, repo, progress, []), backup: null, warning };
+    return { ...base, kind: "backups", tone: "error", ...warning, buttons: [] };
+  }
 
   if (backup?.phase === "restoring") {
     const files = conflictRows(view, repo, repo.unmerged, KEEP, "restore");
@@ -1115,22 +1567,10 @@ export function progressPanel(view, repo) {
     };
   }
   if (progress) {
-    const sequence = operable(progress);
-    const rebasing = progress.kind === "rebase";
     const saved = backup?.phase === "saved"
       ? [`Your changes are still in the backup ${backup.ref}; they are put back once this is finished or abandoned.`]
       : [];
-    const buttons = !sequence ? [] : [
-      global("continue", "Continue", (cx) => continueFlow(view, cx, repo)),
-      ...(progress.kind === "merge" ? [] : [global("skip", "Skip", (cx) => endFlow(view, cx, repo, "skip"))]),
-      global("abort", "Abort", (cx) => endFlow(view, cx, repo, "abort")),
-    ];
-    return {
-      ...base, kind: progress.kind, tone: progress.conflicts.length ? "conflict" : "info", title: progressTitle(repo),
-      lines: [...saved, ...extra], files: sequence ? conflictRows(view, repo, progress.conflicts, rebasing ? REBASE_ACCEPT : ACCEPT, rebasing ? "rebase" : "accept") : [],
-      conflicts: progress.conflicts, target: progress.target, buttons,
-      ...(rebasing ? { step: progress.step, total: progress.total, controls: progress.controls } : {}),
-    };
+    return { ...sequencePanel(view, repo, progress, [...saved, ...extra]), backup };
   }
   if (backup?.phase === "saved") {
     return {
@@ -1138,7 +1578,56 @@ export function progressPanel(view, repo) {
       lines: [...backupLines(backup), ...extra], buttons: [global("restore", "Restore Changes", (cx) => restoreFlow(view, cx, repo))],
     };
   }
+  const { current, older } = discardedPanel(repo.discarded ?? []);
+  if (current) {
+    return {
+      ...base, kind: "discarded", tone: "info", backup: current,
+      title: `Changes discarded by ${DISCARDED_BY[current.op]} are kept in ${current.ref}.`,
+      lines: older.length ? [`Older discarded changes: ${older.map((d) => d.ref).join(", ")}`] : [],
+      buttons: [
+        { id: "restore", label: "Restore Changes", disabled: locked(view, repo), run: spawned((cx) => restoreDiscardedFlow(view, cx, repo, current)) },
+        { id: "delete", label: "Delete Backup", disabled: locked(view, repo), run: () => askDeleteBackup(view, repo, current) },
+      ],
+    };
+  }
   return null;
+}
+
+function sequencePanel(view, repo, progress, lines) {
+  const global = (id, label, flow) => ({ id, label, disabled: Boolean(view.busy), run: spawned(flow) });
+  const sequence = operable(progress);
+  const rebasing = progress.kind === "rebase";
+  const buttons = !sequence ? [] : [
+    global("continue", "Continue", (cx) => continueFlow(view, cx, repo)),
+    ...(progress.kind === "merge" ? [] : [global("skip", "Skip", (cx) => endFlow(view, cx, repo, "skip"))]),
+    global("abort", "Abort", (cx) => endFlow(view, cx, repo, "abort")),
+  ];
+  return {
+    kind: progress.kind, tone: progress.conflicts.length ? "conflict" : "info", title: progressTitle(repo), lines,
+    files: sequence ? conflictRows(view, repo, progress.conflicts, rebasing ? REBASE_ACCEPT : ACCEPT, rebasing ? "rebase" : "accept") : [],
+    conflicts: progress.conflicts, target: progress.target, buttons,
+    ...(rebasing ? { step: progress.step, total: progress.total, controls: progress.controls } : {}),
+  };
+}
+
+function blockedWarning(repo) {
+  if (repo.backupsUnknown) {
+    return { title: "Could not read the backups.", lines: repo.backupsError ? failureLines(repo.backupsError) : [] };
+  }
+  const [first, ...rest] = [...(repo.backupConflicts ?? []), ...(repo.duplicates ?? [])].map(clashLines);
+  return { title: first[0], lines: [...first.slice(1), ...rest.flat()] };
+}
+
+const DISCARDED_BY = { reset: "Hard Reset", checkout: "Force Checkout" };
+
+function clashLines(pair) {
+  const { apply, discarded } = pair;
+  return [
+    `Two backups share the name ${apply.op}-${apply.token}.`,
+    `  ${apply.ref} (${apply.hash})`,
+    `  ${discarded.ref} (${discarded.hash})`,
+    "Remove one of them from a terminal: git update-ref -d <ref>",
+  ];
 }
 
 export const progressButtons = (view, repo) => progressPanel(view, repo)?.buttons ?? [];
@@ -1148,6 +1637,10 @@ export function renderProgress(view, t, mono) {
   const panel = progressPanel(view, view.repo);
   if (!panel) return null;
   return v_flex().id("aidea-git-progress").flex_none().px(10).py(6).gap(4).border_b(1).border_color(t.border).bg(t.surface).text_size(11)
+    .when(Boolean(panel.warning), (el) => el.child(v_flex().gap(2)
+      .child(div().text_color(t.blocked).child(panel.warning.title))
+      .when(panel.warning.lines.length > 0, (w) => w.child(v_flex().font_family(mono).text_color(t.muted)
+        .children(panel.warning.lines.map((line) => div().child(line || " ")))))))
     .child(h_flex().gap(6).items_center()
       .child(div().flex_1().min_w(0).text_color(panel.tone === "info" ? t.foreground : t.blocked).child(panel.title))
       .children(panel.buttons.map((b) => button(t, `aidea-git-p-${b.id}`, b.label, b.run, { disabled: b.disabled, active: true }))))
@@ -1168,10 +1661,10 @@ export function closeNotice(repo) {
 export function noticeButtons(view, repo) {
   const n = repo?.notice;
   if (!n) return [];
-  // The notice can outlive the moment it was made: an operation started in a terminal since then must not be stashed away.
-  const retries = ["smart", "retry"];
+  // The notice can outlive the moment it was made: only buttons marked safe stay live once an operation has started since.
+  const state = { busy: Boolean(view.busy), inProgress: inProgress(repo), backupsBlocked: backupsBlocked(repo) };
   const buttons = n.actions.map((a) => ({
-    id: a.id, label: a.label, disabled: Boolean(view.busy) || (retries.includes(a.id) && inProgress(repo)), active: true, run: (cx) => a.run(cx),
+    id: a.id, label: a.label, disabled: noticeDisabled(a, state), active: true, tooltip: a.tooltip ?? null, run: (cx) => a.run(cx),
   }));
   if (n.closable) buttons.push({ id: "close", label: "✕", alias: "Close", disabled: false, active: false, run: () => closeNotice(repo) });
   return buttons;
@@ -1184,7 +1677,9 @@ export function renderNotice(view, t, mono) {
   return v_flex().flex_none().px(10).py(6).gap(4).border_b(1).border_color(t.border).bg(t.surface).text_size(11)
     .child(h_flex().gap(6).items_center()
       .child(div().flex_1().min_w(0).text_color(n.tone === "info" ? t.foreground : t.blocked).child(n.title))
-      .children(noticeButtons(view, repo).map((b) => button(t, `aidea-git-n-${b.id}`, b.label, b.run, { disabled: b.disabled, active: b.active }))))
+      .children(noticeButtons(view, repo).map((b) => button(t, `aidea-git-n-${b.id}`, b.label, b.run, {
+        disabled: b.disabled, active: b.active, tooltip: b.tooltip,
+      }))))
     .when(n.lines.length > 0, (el) => el.child(v_flex().id("aidea-git-notice-body").max_h(140).overflow_y_scrollbar()
       .font_family(mono).text_color(t.muted)
       .children(n.lines.map((line) => div().child(line || " ")))));

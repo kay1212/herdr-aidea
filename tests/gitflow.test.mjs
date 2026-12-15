@@ -5,16 +5,22 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
+  OUTPUT_LIMIT,
   REBASE_FILES,
   applyArgs,
   backupRef,
   blockedBy,
+  classifyBackups,
   conflictIdentity,
+  discardedRef,
+  dropArgs,
+  dropLocalPlan,
   gitPathArgs,
   mergeArgs,
   mergeOidArgs,
   parseUnmerged,
   rebaseArgs,
+  rebaseOntoArgs,
   rebaseProgress,
 } from "../mods/aidea/git.js";
 import { splitLines, toWorktree, worktreeForm } from "../mods/aidea/merge3.js";
@@ -30,7 +36,6 @@ import {
   keepSide,
   continueOp,
   endOp,
-  readBackups,
   settleApplying,
   stashBackup,
   readMergeInput,
@@ -41,6 +46,19 @@ import {
   onBranch as onBranchFlow,
   readUpstream,
   updateOther,
+  deleteDiscarded,
+  dropChecks,
+  forceCheckout,
+  freshStart,
+  readBackupRefs,
+  readDiscarded,
+  reconcileDuplicates,
+  refsUnchanged,
+  resetTo,
+  restoreDiscarded,
+  settleDiscard,
+  undoDrop,
+  untrackedInTheWay,
 } from "../mods/aidea/gitflow.js";
 
 const isDir = async (p) => fs.statSync(p, { throwIfNoEntry: false })?.isDirectory() ?? false;
@@ -1119,7 +1137,7 @@ test("Stash Changes and Retry that stops on conflicts keeps the changes in saved
   assert.equal(continued.outcome, "done");
   assert.equal(has(dir, "CHERRY_PICK_HEAD"), false);
 
-  const backups = await readBackups(run);
+  const backups = (await readBackupRefs(run)).items;
   assert.equal(backups.length, 1);
   assert.deepEqual(backups[0], res.backup);
   const restored = await restoreChanges(run, backups[0], isDir);
@@ -1259,13 +1277,22 @@ test("Done checks files edited by hand: refuses conflict markers, then unstages 
 test("a backup in saved/ with no operation in progress: Restore Changes puts it back", async (t) => {
   const { dir, run } = applyRepo(t);
   const backup = saveManually(dir, "merge");
-  const [found] = await readBackups(run);
+  const [found] = (await readBackupRefs(run)).items;
   assert.deepEqual(found, backup);
   const res = await restoreChanges(run, found, isDir);
   assert.equal(res.outcome, "done");
   assert.equal(read(dir, "a.txt"), numbered({ 10: "10-local" }));
   assert.equal(aideaRefs(dir), "");
   assert.deepEqual(stashes(dir), []);
+});
+
+test("readBackupRefs reports a failed listing instead of an empty one", async (t) => {
+  const { dir, run } = applyRepo(t);
+  saveManually(dir, "merge");
+  const broken = brokenRun(run, (args) => args[0] === "for-each-ref", { code: -1, stdout: "", stderr: "timeout" });
+  const res = await readBackupRefs(broken);
+  assert.equal(res.ok, false);
+  assert.equal(res.failed.command[0], "for-each-ref");
 });
 
 test("putting changes back after a restart in the middle of the conflicts: back to the conflicts, no Restore Changes, Done once all are chosen", async (t) => {
@@ -1278,7 +1305,7 @@ test("putting changes back after a restart in the middle of the conflicts: back 
   assert.equal(first.outcome, "restore-conflicts");
   await keepSide(run, first.conflicts[0], "theirs", "restore");
 
-  const [found] = await readBackups(run);
+  const [found] = (await readBackupRefs(run)).items;
   assert.equal(found.phase, "restoring");
   assert.equal(found.hash, first.backup.hash);
   const before = status(dir);
@@ -1324,7 +1351,7 @@ test("a backup left in applying/ with the working tree unchanged goes back to sa
   const applyingRef = backupRef("applying", "cherry-pick", OP_TOKEN);
   git(dir, "update-ref", applyingRef, saved.hash);
   git(dir, "update-ref", "-d", saved.ref, saved.hash);
-  const [found] = await readBackups(run);
+  const [found] = (await readBackupRefs(run)).items;
   assert.equal(found.phase, "applying");
   const res = await settleApplying(run, found);
   assert.equal(res.outcome, "saved");
@@ -1341,7 +1368,7 @@ test("a backup left in applying/ with the working tree changed offers only Move 
   git(dir, "update-ref", applyingRef, saved.hash);
   git(dir, "update-ref", "-d", saved.ref, saved.hash);
   change(dir, { "b.txt": numbered({ 3: "3-partly" }) });
-  const [found] = await readBackups(run);
+  const [found] = (await readBackupRefs(run)).items;
   const res = await settleApplying(run, found);
   assert.equal(res.outcome, "uncertain");
   assert.equal(res.backup.ref, applyingRef);
@@ -1428,7 +1455,7 @@ test("moving a backup whose old ref was deleted but reported as failed still lea
     }
     return run(args, opts);
   };
-  const [found] = await readBackups(run);
+  const [found] = (await readBackupRefs(run)).items;
   const res = await settleApplying(lying, found);
   const left = git(dir, "for-each-ref", "--format=%(objectname)", "refs/aidea/apply/").split("\n").filter(Boolean);
   assert.ok(left.includes(saved.hash));
@@ -2592,4 +2619,1342 @@ test("fetchBranch still returns the commit with fetch.writeFetchHEAD=false", asy
   git(other, "push", "-q", "origin", "main");
   const res = await fetchBranch(run, run, target);
   assert.deepEqual(res, { ok: true, oid: head(other), short: "origin/main" });
+});
+
+// ---- discarding: reset, Force Checkout, drop commit and the backups of discarded changes ----
+
+const DTOKEN = "tok3";
+const headOf = (dir) => git(dir, "rev-parse", "HEAD").trim();
+const branchOf = (dir) => git(dir, "branch", "--show-current").trim();
+const identityOf = (dir) => ({ kind: "branch", branch: branchOf(dir), hash: headOf(dir) });
+const discardedList = (dir) => git(dir, "for-each-ref", "--format=%(refname) %(objectname)", "refs/aidea/discarded/").trim();
+const applyList = (dir) => git(dir, "for-each-ref", "--format=%(refname) %(objectname)", "refs/aidea/apply/").trim();
+const configOf = (dir, key) => {
+  try {
+    return git(dir, "config", "--get", key).trim();
+  } catch {
+    return null;
+  }
+};
+const hasCall = (run, verb) => run.calls.some((args) => args.includes(verb));
+
+// A refusal must leave the branch, the commit, every named file and the backup refs exactly as they were.
+const watch = (dir, files = []) => {
+  const was = { head: headOf(dir), branch: branchOf(dir), contents: files.map((name) => bytes(dir, name)), status: status(dir) };
+  return () => {
+    assert.equal(headOf(dir), was.head);
+    assert.equal(branchOf(dir), was.branch);
+    assert.equal(discardedList(dir), "");
+    assert.equal(status(dir), was.status);
+    files.forEach((name, i) => assert.deepEqual(bytes(dir, name), was.contents[i], `${name} changed`));
+  };
+};
+
+const ENDING = { code: 0, stdout: "", stderr: "" };
+const without = (run, match, result) => (args, opts) => (match(args) ? Promise.resolve(result) : run(args, opts));
+const verbIs = (verb) => (args) => args.includes(verb) && args.indexOf(verb) < 4;
+
+function resetRepo(t) {
+  const repo = applyRepo(t);
+  const { dir } = repo;
+  const first = headOf(dir);
+  const second = commitFiles(dir, { "a.txt": numbered({ 1: "1-two" }), "extra.txt": "extra\n" }, "two");
+  const third = commitFiles(dir, { "b.txt": numbered({ 1: "1-three" }) }, "three");
+  return { ...repo, first, second, third };
+}
+
+// HEAD lacks the files that the returned target commit has, so a hard reset has to write them.
+function clashRepo(t, files, { ignore = "ign.txt\nnode_modules/\n" } = {}) {
+  const repo = applyRepo(t);
+  const { dir } = repo;
+  commitFiles(dir, { ".gitignore": ignore }, "ignore");
+  for (const [name, content] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+    write(dir, name, content);
+  }
+  git(dir, "add", "-f", "-A");
+  git(dir, "commit", "-q", "-m", "target");
+  const target = headOf(dir);
+  git(dir, "rm", "-rfq", "--ignore-unmatch", "--", ...Object.keys(files));
+  git(dir, "commit", "-q", "-m", "remove");
+  return { ...repo, target };
+}
+
+const reset = (repo, hash, mode, extra = {}) => resetTo(repo.run, { hash, mode, head: identityOf(repo.dir), token: DTOKEN, ...extra }, isDir);
+
+const nested = (dir, name, files = { "inner.txt": "inner\n" }) => {
+  fs.mkdirSync(path.join(dir, name), { recursive: true });
+  git(path.join(dir, name), "init", "-q", "-b", "main", ".");
+  for (const [file, content] of Object.entries(files)) write(path.join(dir, name), file, content);
+  commitAll(path.join(dir, name), "inner");
+};
+
+test("freshStart passes when HEAD is as expected and nothing is in progress", async (t) => {
+  const { dir, run } = resetRepo(t);
+  assert.deepEqual(await freshStart(run, identityOf(dir), isDir), { ok: true });
+});
+
+test("freshStart: two branches at the same commit, the other one is checked out: moved", async (t) => {
+  const { dir, run } = resetRepo(t);
+  git(dir, "branch", "twin");
+  const expected = identityOf(dir);
+  git(dir, "switch", "-q", "twin");
+  assert.deepEqual(await freshStart(run, expected, isDir), { ok: false, outcome: "moved" });
+});
+
+test("freshStart: MERGE_HEAD without any unmerged file: not-clean", async (t) => {
+  const { dir, run, first } = resetRepo(t);
+  write(path.join(dir, ".git"), "MERGE_HEAD", `${first}\n`);
+  assert.deepEqual(await freshStart(run, identityOf(dir), isDir), { ok: false, outcome: "not-clean" });
+});
+
+test("freshStart: a backup in applying/ or restoring/ is an operation in progress, saved/ is not", async (t) => {
+  const { dir, run, first } = resetRepo(t);
+  git(dir, "update-ref", backupRef("saved", "reset", DTOKEN), first);
+  assert.deepEqual(await freshStart(run, identityOf(dir), isDir), { ok: true });
+  git(dir, "update-ref", backupRef("applying", "reset", DTOKEN), first);
+  assert.deepEqual(await freshStart(run, identityOf(dir), isDir), { ok: false, outcome: "not-clean" });
+  git(dir, "update-ref", "-d", backupRef("applying", "reset", DTOKEN));
+  git(dir, "update-ref", backupRef("restoring", "checkout", DTOKEN), first);
+  assert.deepEqual(await freshStart(run, identityOf(dir), isDir), { ok: false, outcome: "not-clean" });
+});
+
+test("freshStart: when the backups cannot be read it fails instead of letting the flow go on", async (t) => {
+  const { dir, run } = resetRepo(t);
+  const broken = brokenRun(run, (args) => args[0] === "for-each-ref" && args.includes("refs/aidea/apply/"), { code: -1, stdout: "", stderr: "timeout" });
+  const res = await freshStart(broken, identityOf(dir), isDir);
+  assert.equal(res.ok, false);
+  assert.equal(res.outcome, "failed");
+  assert.equal(res.failed.result.code, -1);
+});
+
+test("runPlan leaves an ordinary switch step as it is", async (t) => {
+  const { run } = fixture(t);
+  const spy = record(run);
+  const res = await runPlan(spy, { steps: [["switch", "top"], ["merge", "--ff-only", "topnext"]], note: "" });
+  assert.equal(res.ok, true);
+  assert.deepEqual(spy.calls.slice(0, 2), [["switch", "top"], ["merge", "--ff-only", "topnext"]]);
+});
+
+test("runPlan turns the recursion off for the switch steps that overwrite the working tree", async (t) => {
+  const { run } = fixture(t);
+  const spy = record(run);
+  await runPlan(spy, { steps: [["switch", "--discard-changes", "top"], ["switch", "--no-track", "-C", "again", "top"]], note: "" });
+  assert.deepEqual(spy.calls.slice(0, 2), [
+    ["-c", "submodule.recurse=false", "switch", "--discard-changes", "top"],
+    ["-c", "submodule.recurse=false", "switch", "--no-track", "-C", "again", "top"],
+  ]);
+});
+
+test("runPlan still reports the step as the plan spelled it", async (t) => {
+  const { run } = fixture(t);
+  const res = await runPlan(run, { steps: [["switch", "no-such-branch"]], note: "" });
+  assert.equal(res.ok, false);
+  assert.deepEqual(res.command, ["switch", "no-such-branch"]);
+});
+
+// ---- untrackedInTheWay and a hard reset ----
+
+test("a hard reset onto a commit with a same-named untracked file is refused and leaves the file alone", async (t) => {
+  const repo = clashRepo(t, { "new.txt": "from target\n" });
+  write(repo.dir, "new.txt", "mine, untracked\n");
+  const intact = watch(repo.dir, ["new.txt"]);
+  const res = await reset(repo, repo.target, "hard");
+  assert.equal(res.outcome, "untracked");
+  assert.deepEqual(res.paths, ["new.txt"]);
+  intact();
+});
+
+test("an untracked file where the target wants a folder, and an untracked folder where it wants a file: both refused", async (t) => {
+  const repo = clashRepo(t, { "d/x.txt": "x\n", "f": "file\n" });
+  write(repo.dir, "d", "i am a file\n");
+  fs.mkdirSync(path.join(repo.dir, "f"));
+  write(repo.dir, "f/y.txt", "y\n");
+  const intact = watch(repo.dir, ["d", "f/y.txt"]);
+  const res = await reset(repo, repo.target, "hard");
+  assert.equal(res.outcome, "untracked");
+  assert.deepEqual([...res.paths].sort(), ["d", "f/"]);
+  intact();
+});
+
+test("an ignored file in the way is refused too", async (t) => {
+  const repo = clashRepo(t, { "ign.txt": "from target\n" });
+  write(repo.dir, "ign.txt", "ignored, mine\n");
+  const intact = watch(repo.dir, ["ign.txt"]);
+  const res = await reset(repo, repo.target, "hard");
+  assert.equal(res.outcome, "untracked");
+  assert.deepEqual(res.paths, ["ign.txt"]);
+  intact();
+});
+
+test("names that differ only by case are the same file: refused", async (t) => {
+  const repo = clashRepo(t, { "Name.txt": "from target\n" });
+  write(repo.dir, "name.txt", "mine\n");
+  const intact = watch(repo.dir, ["name.txt"]);
+  const res = await reset(repo, repo.target, "hard");
+  assert.equal(res.outcome, "untracked");
+  assert.deepEqual(res.paths, ["name.txt"]);
+  intact();
+});
+
+test("a long s and an s are the same file on a filesystem that folds them: refused", async (t) => {
+  const probe = fs.mkdtempSync(path.join(os.tmpdir(), "aidea-fold-"));
+  t.after(() => fs.rmSync(probe, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(probe, "s.txt"), "s");
+  if (!fs.existsSync(path.join(probe, "ſ.txt"))) {
+    t.skip("this filesystem keeps s and ſ apart");
+    return;
+  }
+  const repo = clashRepo(t, { "s.txt": "from target\n" });
+  write(repo.dir, "ſ.txt", "mine\n");
+  const intact = watch(repo.dir, ["ſ.txt"]);
+  const res = await reset(repo, repo.target, "hard");
+  assert.equal(res.outcome, "untracked");
+  assert.deepEqual(res.paths, ["ſ.txt"]);
+  intact();
+});
+
+test("an untracked folder holding a nested git repo that the target writes into: refused", async (t) => {
+  const repo = clashRepo(t, { "nest/x.txt": "from target\n" });
+  nested(repo.dir, "nest");
+  const intact = watch(repo.dir, ["nest/inner.txt"]);
+  const res = await reset(repo, repo.target, "hard");
+  assert.equal(res.outcome, "untracked");
+  assert.deepEqual(res.paths, ["nest/"]);
+  intact();
+});
+
+test("a nested git repo the target does not touch is left alone and the reset goes through", async (t) => {
+  const repo = clashRepo(t, { "new.txt": "from target\n" });
+  nested(repo.dir, "other");
+  const res = await reset(repo, repo.target, "hard");
+  assert.equal(res.outcome, "done");
+  assert.equal(read(repo.dir, "new.txt"), "from target\n");
+  assert.equal(read(repo.dir, "other/inner.txt"), "inner\n");
+});
+
+test("a very large ignored folder is not expanded and does not stop the reset", async (t) => {
+  const repo = clashRepo(t, { "new.txt": "from target\n" });
+  fs.mkdirSync(path.join(repo.dir, "node_modules"));
+  for (let i = 0; i < 1500; i++) write(repo.dir, `node_modules/f${i}.js`, "x\n");
+  const spy = record(repo.run);
+  const res = await resetTo(spy, { hash: repo.target, mode: "hard", head: identityOf(repo.dir), token: DTOKEN }, isDir);
+  assert.equal(res.outcome, "done");
+  assert.equal(spy.calls.some((args) => args.some((arg) => String(arg).includes("node_modules"))), false);
+  assert.equal(exists(repo.dir, "node_modules/f1499.js"), true);
+});
+
+test("an untracked folder with only unrelated files in it does not stop the reset", async (t) => {
+  const repo = clashRepo(t, { "docs/guide.txt": "from target\n" });
+  fs.mkdirSync(path.join(repo.dir, "docs"));
+  write(repo.dir, "docs/notes.txt", "mine\n");
+  const res = await reset(repo, repo.target, "hard");
+  assert.equal(res.outcome, "done");
+  assert.equal(read(repo.dir, "docs/notes.txt"), "mine\n");
+  assert.equal(read(repo.dir, "docs/guide.txt"), "from target\n");
+});
+
+test("an untracked folder holding a nested repo a/nest/ where the target has a/nest/x.txt: refused", async (t) => {
+  const repo = clashRepo(t, { "a/nest/x.txt": "from target\n" });
+  fs.mkdirSync(path.join(repo.dir, "a"));
+  write(repo.dir, "a/other.txt", "other\n");
+  nested(repo.dir, "a/nest", { "x.txt": "mine in the nested repo\n" });
+  const intact = watch(repo.dir, ["a/nest/x.txt", "a/other.txt"]);
+  const res = await reset(repo, repo.target, "hard");
+  assert.equal(res.outcome, "untracked");
+  assert.ok(res.paths.includes("a/nest/"), res.paths.join());
+  intact();
+});
+
+const gitlinkCommit = (dir, linkPath, hash, message) => {
+  git(dir, "update-index", "--add", "--cacheinfo", `160000,${hash},${linkPath}`);
+  git(dir, "commit", "-q", "-m", message);
+  return headOf(dir);
+};
+
+test("a/nest is a submodule in the target and an untracked nested repo is there: the reset goes through", async (t) => {
+  const repo = applyRepo(t);
+  const { dir } = repo;
+  const pointer = headOf(dir);
+  const target = gitlinkCommit(dir, "a/nest", pointer, "target");
+  git(dir, "rm", "-q", "--cached", "a/nest");
+  git(dir, "commit", "-q", "-m", "remove");
+  fs.mkdirSync(path.join(dir, "a"));
+  write(dir, "a/other.txt", "other\n");
+  nested(dir, "a/nest");
+  const res = await reset(repo, target, "hard");
+  assert.equal(res.outcome, "done");
+  assert.equal(read(dir, "a/nest/inner.txt"), "inner\n");
+  assert.equal(read(dir, "a/other.txt"), "other\n");
+});
+
+test("the target has a submodule sub and an untracked plain file sub is there: refused", async (t) => {
+  const repo = applyRepo(t);
+  const { dir } = repo;
+  const target = gitlinkCommit(dir, "sub", headOf(dir), "target");
+  git(dir, "rm", "-q", "--cached", "sub");
+  git(dir, "commit", "-q", "-m", "remove");
+  write(dir, "sub", "plain file\n");
+  const intact = watch(repo.dir, ["sub"]);
+  const res = await reset(repo, target, "hard");
+  assert.equal(res.outcome, "untracked");
+  assert.deepEqual(res.paths, ["sub"]);
+  intact();
+});
+
+test("the target has a submodule a/sub and an untracked folder a/ holds a plain file a/sub: refused", async (t) => {
+  const repo = applyRepo(t);
+  const { dir } = repo;
+  const target = gitlinkCommit(dir, "a/sub", headOf(dir), "target");
+  git(dir, "rm", "-q", "--cached", "a/sub");
+  git(dir, "commit", "-q", "-m", "remove");
+  fs.mkdirSync(path.join(dir, "a"));
+  write(dir, "a/sub", "plain file\n");
+  write(dir, "a/keep.txt", "keep\n");
+  const intact = watch(repo.dir, ["a/sub", "a/keep.txt"]);
+  const res = await reset(repo, target, "hard");
+  assert.equal(res.outcome, "untracked");
+  assert.deepEqual(res.paths, ["a/sub"]);
+  intact();
+});
+
+function submoduleRepo(t) {
+  const repo = applyRepo(t);
+  const { dir } = repo;
+  const source = path.join(path.dirname(dir), "subsource");
+  git(path.dirname(dir), "init", "-q", "-b", "main", source);
+  write(source, "s.txt", "sub\n");
+  commitAll(source, "sub base");
+  const plain = commitFiles(dir, { sub: "plain\n" }, "plain file sub");
+  git(dir, "rm", "-q", "sub");
+  git(dir, "-c", "protocol.file.allow=always", "submodule", "add", "-q", source, "sub");
+  git(dir, "commit", "-q", "-m", "add submodule");
+  const added = headOf(dir);
+  return { ...repo, source, plain, added };
+}
+
+test("submodule.recurse=true with changes inside the submodule: they survive a hard reset", async (t) => {
+  const repo = submoduleRepo(t);
+  const { dir, added } = repo;
+  commitFiles(dir, { "a.txt": numbered({ 1: "1-after" }) }, "after");
+  git(dir, "config", "submodule.recurse", "true");
+  write(dir, "sub/s.txt", "changed inside the submodule\n");
+  const res = await reset(repo, added, "hard");
+  assert.equal(res.outcome, "done");
+  assert.equal(read(dir, "a.txt"), numbered());
+  assert.equal(read(dir, "sub/s.txt"), "changed inside the submodule\n");
+});
+
+test("the target replaces a submodule with a plain file and the submodule has uncommitted changes: refused", async (t) => {
+  const repo = submoduleRepo(t);
+  write(repo.dir, "sub/s.txt", "uncommitted inside\n");
+  const intact = watch(repo.dir, ["sub/s.txt"]);
+  const res = await reset(repo, repo.plain, "hard");
+  assert.equal(res.outcome, "untracked");
+  assert.deepEqual(res.paths, ["sub/"]);
+  intact();
+});
+
+test("a submodule that the target points at another commit: the reset goes through and the folder stays as it was", async (t) => {
+  const repo = submoduleRepo(t);
+  const { dir, added } = repo;
+  const sub = path.join(dir, "sub");
+  write(sub, "s.txt", "sub, second\n");
+  commitAll(sub, "second inside");
+  const inside = headOf(sub);
+  git(dir, "add", "sub");
+  git(dir, "commit", "-q", "-m", "move pointer");
+  const res = await reset(repo, added, "hard");
+  assert.equal(res.outcome, "done");
+  assert.equal(headOf(sub), inside);
+  assert.equal(read(dir, "sub/s.txt"), "sub, second\n");
+});
+
+test("a target without the submodule: the reset goes through and the submodule folder stays", async (t) => {
+  const repo = submoduleRepo(t);
+  const { dir, plain } = repo;
+  const base = git(dir, "rev-parse", `${plain}^`).trim();
+  const res = await reset(repo, base, "hard");
+  assert.equal(res.outcome, "done");
+  assert.equal(read(dir, "sub/s.txt"), "sub\n");
+});
+
+test("a submodule that was never initialised: the reset goes through and its folder stays", async (t) => {
+  const repo = submoduleRepo(t);
+  const { dir, added } = repo;
+  commitFiles(dir, { "a.txt": numbered({ 1: "1-after" }) }, "after");
+  const copy = path.join(path.dirname(dir), "copy");
+  git(path.dirname(dir), "clone", "-q", dir, copy);
+  assert.equal(exists(copy, "sub/s.txt"), false);
+  const res = await resetTo(makeRun(copy), { hash: added, mode: "hard", head: identityOf(copy), token: DTOKEN }, isDir);
+  assert.equal(res.outcome, "done");
+  assert.equal(fs.statSync(path.join(copy, "sub")).isDirectory(), true);
+});
+
+test("a listing as large as the output limit, even with exit code 0, refuses the reset", async (t) => {
+  const repo = clashRepo(t, { "new.txt": "from target\n" });
+  write(repo.dir, "unrelated.txt", "mine\n");
+  const intact = watch(repo.dir, ["unrelated.txt"]);
+  const huge = without(repo.run, (args) => args[0] === "ls-tree", { code: 0, stdout: "a".repeat(OUTPUT_LIMIT), stderr: "" });
+  const res = await resetTo(huge, { hash: repo.target, mode: "hard", head: identityOf(repo.dir), token: DTOKEN }, isDir);
+  assert.equal(res.outcome, "failed");
+  intact();
+});
+
+test("a failing listing command refuses the reset and keeps the failed command", async (t) => {
+  const repo = clashRepo(t, { "new.txt": "from target\n" });
+  write(repo.dir, "unrelated.txt", "mine\n");
+  for (const verb of ["ls-files", "ls-tree"]) {
+    const intact = watch(repo.dir, ["unrelated.txt"]);
+    const broken = brokenRun(repo.run, (args) => args[0] === verb, { code: -1, stdout: "", stderr: "timeout" });
+    const res = await resetTo(broken, { hash: repo.target, mode: "hard", head: identityOf(repo.dir), token: DTOKEN }, isDir);
+    assert.equal(res.outcome, "failed", verb);
+    assert.equal(res.failed.command[0], verb);
+    intact();
+  }
+});
+
+test("untrackedInTheWay: nothing untracked passes without reading the target", async (t) => {
+  const repo = clashRepo(t, { "new.txt": "from target\n" });
+  const spy = record(repo.run);
+  assert.deepEqual(await untrackedInTheWay(spy, repo.target), { ok: true, paths: [] });
+  assert.equal(hasCall(spy, "ls-tree"), false);
+});
+
+test("untrackedInTheWay: the same unrelated file in a listing the target also has but untracked elsewhere passes", async (t) => {
+  const repo = clashRepo(t, { "new.txt": "from target\n" });
+  write(repo.dir, "other.txt", "mine\n");
+  assert.deepEqual(await untrackedInTheWay(repo.run, repo.target), { ok: true, paths: [] });
+});
+
+// ---- resetTo, the rest ----
+
+test("reset --soft moves HEAD and keeps the index and the working tree", async (t) => {
+  const repo = resetRepo(t);
+  const res = await reset(repo, repo.first, "soft");
+  assert.equal(res.outcome, "done");
+  assert.equal(headOf(repo.dir), repo.first);
+  assert.equal(git(repo.dir, "diff", "--cached", "--name-only").split("\n").filter(Boolean).sort().join(), "a.txt,b.txt,extra.txt");
+  assert.equal(read(repo.dir, "b.txt"), numbered({ 1: "1-three" }));
+});
+
+test("reset --mixed moves HEAD, resets the index and keeps the working tree", async (t) => {
+  const repo = resetRepo(t);
+  const res = await reset(repo, repo.first, "mixed");
+  assert.equal(res.outcome, "done");
+  assert.equal(git(repo.dir, "diff", "--cached", "--name-only"), "");
+  assert.equal(read(repo.dir, "b.txt"), numbered({ 1: "1-three" }));
+  assert.match(status(repo.dir), / M a\.txt/);
+});
+
+test("reset --hard resets everything and --keep does so when nothing is modified", async (t) => {
+  const hard = resetRepo(t);
+  assert.equal((await reset(hard, hard.first, "hard")).outcome, "done");
+  assert.equal(status(hard.dir), "");
+  assert.equal(read(hard.dir, "b.txt"), numbered());
+  const keep = resetRepo(t);
+  assert.equal((await reset(keep, keep.first, "keep")).outcome, "done");
+  assert.equal(headOf(keep.dir), keep.first);
+  assert.equal(status(keep.dir), "");
+});
+
+test("hard reset with changes keeps them in refs/aidea/discarded/, staged content included, and writes no stash entry", async (t) => {
+  const repo = resetRepo(t);
+  const { dir } = repo;
+  write(dir, "b.txt", numbered({ 5: "5-staged" }));
+  git(dir, "add", "b.txt");
+  write(dir, "a.txt", numbered({ 1: "1-two", 10: "10-unstaged" }));
+  write(dir, "unrelated.txt", "untouched\n");
+  const before = bytes(dir, "unrelated.txt");
+  const res = await reset(repo, repo.first, "hard");
+  assert.equal(res.outcome, "done");
+  assert.equal(res.was, repo.third);
+  assert.equal(res.backup.ref, discardedRef("reset", DTOKEN));
+  assert.equal(res.backup.kept, true);
+  assert.equal(git(dir, "rev-parse", res.backup.ref).trim(), res.backup.hash);
+  assert.equal(git(dir, "show", `${res.backup.hash}^2:b.txt`), numbered({ 5: "5-staged" }));
+  assert.equal(git(dir, "show", `${res.backup.hash}:a.txt`), numbered({ 1: "1-two", 10: "10-unstaged" }));
+  assert.equal(headOf(dir), repo.first);
+  assert.equal(status(dir), "?? unrelated.txt\n");
+  assert.deepEqual(bytes(dir, "unrelated.txt"), before);
+  assert.equal(applyList(dir), "");
+  assert.deepEqual(stashes(dir), []);
+});
+
+test("hard reset of a clean tree leaves no backup", async (t) => {
+  const repo = resetRepo(t);
+  const res = await reset(repo, repo.first, "hard");
+  assert.equal(res.outcome, "done");
+  assert.equal(res.backup, null);
+  assert.equal(discardedList(repo.dir), "");
+});
+
+test("keep reset blocked by a tracked modification: blocked, nothing changed, no backup", async (t) => {
+  const repo = resetRepo(t);
+  write(repo.dir, "a.txt", numbered({ 1: "1-two", 10: "10-local" }));
+  const intact = watch(repo.dir, ["a.txt"]);
+  const res = await reset(repo, repo.first, "keep");
+  assert.equal(res.outcome, "blocked");
+  assert.equal(res.backup, null);
+  assert.match(res.failed.result.stderr, /not uptodate|would be overwritten/);
+  intact();
+});
+
+test("keep reset blocked by an untracked file is failed, not blocked", async (t) => {
+  const repo = clashRepo(t, { "new.txt": "from target\n" });
+  write(repo.dir, "new.txt", "mine\n");
+  const intact = watch(repo.dir, ["new.txt"]);
+  const res = await reset(repo, repo.target, "keep");
+  assert.equal(res.outcome, "failed");
+  assert.match(res.failed.result.stderr, /Untracked working tree file/);
+  intact();
+});
+
+test("a reset after the window was opened on another branch at the same commit: moved, nothing changed", async (t) => {
+  const repo = resetRepo(t);
+  git(repo.dir, "branch", "twin");
+  const opened = identityOf(repo.dir);
+  git(repo.dir, "switch", "-q", "twin");
+  write(repo.dir, "a.txt", numbered({ 10: "10-local" }));
+  const before = bytes(repo.dir, "a.txt");
+  const res = await resetTo(repo.run, { hash: repo.first, mode: "hard", head: opened, token: DTOKEN }, isDir);
+  assert.equal(res.outcome, "moved");
+  assert.equal(branchOf(repo.dir), "twin");
+  assert.equal(headOf(repo.dir), repo.third);
+  assert.deepEqual(bytes(repo.dir, "a.txt"), before);
+  assert.equal(discardedList(repo.dir), "");
+});
+
+test("a reset during a merge without conflicts: not-clean and the merge state is still there", async (t) => {
+  const repo = resetRepo(t);
+  write(path.join(repo.dir, ".git"), "MERGE_HEAD", `${repo.first}\n`);
+  write(repo.dir, "a.txt", numbered({ 10: "10-local" }));
+  const res = await reset(repo, repo.first, "hard");
+  assert.equal(res.outcome, "not-clean");
+  assert.equal(exists(path.join(repo.dir, ".git"), "MERGE_HEAD"), true);
+  assert.equal(headOf(repo.dir), repo.third);
+  assert.equal(read(repo.dir, "a.txt"), numbered({ 10: "10-local" }));
+  assert.equal(discardedList(repo.dir), "");
+});
+
+test("a hard reset whose stash create fails does not reset, and one whose backup ref cannot be written does not either", async (t) => {
+  for (const verb of ["stash", "update-ref"]) {
+    const repo = resetRepo(t);
+    write(repo.dir, "a.txt", numbered({ 10: "10-local" }));
+    const intact = watch(repo.dir, ["a.txt"]);
+    const broken = brokenRun(repo.run, (args) => args[0] === verb, { code: 1, stdout: "", stderr: "fatal: simulated" });
+    const res = await resetTo(broken, { hash: repo.first, mode: "hard", head: identityOf(repo.dir), token: DTOKEN }, isDir);
+    assert.equal(res.outcome, "failed", verb);
+    intact();
+  }
+});
+
+test("a failed reset that changed nothing removes its backup, one that moved HEAD keeps it, one that never finished keeps it", async (t) => {
+  const refused = resetRepo(t);
+  write(refused.dir, "a.txt", numbered({ 10: "10-local" }));
+  const none = without(refused.run, (args) => args.includes("reset") && args.includes("--hard"), { code: 1, stdout: "", stderr: "fatal: simulated" });
+  const res1 = await resetTo(none, { hash: refused.first, mode: "hard", head: identityOf(refused.dir), token: DTOKEN }, isDir);
+  assert.equal(res1.outcome, "failed");
+  assert.equal(res1.backup.kept, false);
+  assert.equal(discardedList(refused.dir), "");
+  assert.equal(read(refused.dir, "a.txt"), numbered({ 10: "10-local" }));
+
+  const moved = resetRepo(t);
+  write(moved.dir, "a.txt", numbered({ 10: "10-local" }));
+  const afterwards = async (args, opts) => {
+    const real = await moved.run(args, opts);
+    return args.includes("--hard") ? { ...real, code: 1 } : real;
+  };
+  const res2 = await resetTo(afterwards, { hash: moved.first, mode: "hard", head: identityOf(moved.dir), token: DTOKEN }, isDir);
+  assert.equal(res2.outcome, "failed");
+  assert.equal(res2.backup.kept, true);
+  assert.equal(discardedList(moved.dir), `${discardedRef("reset", DTOKEN)} ${res2.backup.hash}`);
+
+  const killed = resetRepo(t);
+  write(killed.dir, "a.txt", numbered({ 10: "10-local" }));
+  const never = without(killed.run, (args) => args.includes("--hard"), { code: -1, stdout: "", stderr: "timeout" });
+  const res3 = await resetTo(never, { hash: killed.first, mode: "hard", head: identityOf(killed.dir), token: DTOKEN }, isDir);
+  assert.equal(res3.outcome, "failed");
+  assert.equal(res3.backup.kept, true);
+  assert.equal(discardedList(killed.dir), `${discardedRef("reset", DTOKEN)} ${res3.backup.hash}`);
+});
+
+test("the reset commands that rewrite files turn submodule recursion off", async (t) => {
+  const repo = resetRepo(t);
+  const spy = record(repo.run);
+  await resetTo(spy, { hash: repo.first, mode: "hard", head: identityOf(repo.dir), token: DTOKEN }, isDir);
+  assert.deepEqual(spy.calls.find((args) => args.includes("reset")).slice(0, 3), ["-c", "submodule.recurse=false", "reset"]);
+});
+
+test("settleDiscard removes the backup only when HEAD and both trees are unchanged", async (t) => {
+  const repo = resetRepo(t);
+  const { dir, run } = repo;
+  write(dir, "a.txt", numbered({ 10: "10-local" }));
+  const head = identityOf(dir);
+  const hash = git(dir, "stash", "create").trim();
+  const backup = { ref: discardedRef("reset", DTOKEN), hash };
+  git(dir, "update-ref", backup.ref, hash);
+  write(dir, "a.txt", numbered({ 10: "10-different" }));
+  assert.deepEqual(await settleDiscard(run, backup, head), { kept: true });
+  write(dir, "a.txt", numbered({ 10: "10-local" }));
+  git(dir, "add", "a.txt");
+  assert.deepEqual(await settleDiscard(run, backup, head), { kept: true });
+  git(dir, "reset", "-q");
+  assert.deepEqual(await settleDiscard(run, backup, { ...head, hash: repo.first }), { kept: true });
+  assert.equal(discardedList(dir), `${backup.ref} ${hash}`);
+  assert.deepEqual(await settleDiscard(run, backup, head), { kept: false });
+  assert.equal(discardedList(dir), "");
+});
+
+test("settleDiscard keeps the backup when the check cannot be made, and when the tree is already clean", async (t) => {
+  const repo = resetRepo(t);
+  const { dir, run } = repo;
+  write(dir, "a.txt", numbered({ 10: "10-local" }));
+  const head = identityOf(dir);
+  const hash = git(dir, "stash", "create").trim();
+  const backup = { ref: discardedRef("reset", DTOKEN), hash };
+  git(dir, "update-ref", backup.ref, hash);
+  const broken = brokenRun(run, (args) => args[0] === "stash", { code: 1, stdout: "", stderr: "boom" });
+  assert.deepEqual(await settleDiscard(broken, backup, head), { kept: true });
+  git(dir, "reset", "-q", "--hard");
+  assert.deepEqual(await settleDiscard(run, backup, head), { kept: true });
+  assert.equal(discardedList(dir), `${backup.ref} ${hash}`);
+});
+
+// ---- Force Checkout ----
+
+function forceRepo(t) {
+  const repo = applyRepo(t);
+  const { dir } = repo;
+  commitFiles(dir, { ".gitignore": "ign.txt\nonly-local.txt\n" }, "ignore");
+  git(dir, "switch", "-q", "-c", "top");
+  commitFiles(dir, { "a.txt": numbered({ 1: "1-top" }), "b.txt": numbered({ 1: "1-top" }) }, "top");
+  git(dir, "switch", "-q", "main");
+  return repo;
+}
+
+const toTopPlan = { steps: [["switch", "top"]], targets: ["refs/heads/top"], note: "Switched to top" };
+const force = (repo, plan, extra = {}) => forceCheckout(repo.run, plan, { head: identityOf(repo.dir), token: DTOKEN, ...extra }, isDir);
+
+test("Force Checkout overwrites local changes and keeps them, staged ones included, in refs/aidea/discarded/", async (t) => {
+  const repo = forceRepo(t);
+  const { dir } = repo;
+  write(dir, "b.txt", numbered({ 5: "5-staged" }));
+  git(dir, "add", "b.txt");
+  write(dir, "a.txt", numbered({ 10: "10-local" }));
+  const res = await force(repo, toTopPlan);
+  assert.equal(res.outcome, "done");
+  assert.equal(res.switched, true);
+  assert.equal(res.head.branch, "top");
+  assert.equal(branchOf(dir), "top");
+  assert.equal(status(dir), "");
+  assert.equal(res.backup.ref, discardedRef("checkout", DTOKEN));
+  assert.equal(git(dir, "show", `${res.backup.hash}:a.txt`), numbered({ 10: "10-local" }));
+  assert.equal(git(dir, "show", `${res.backup.hash}^2:b.txt`), numbered({ 5: "5-staged" }));
+  assert.equal(applyList(dir), "");
+  assert.deepEqual(stashes(dir), []);
+});
+
+test("Force Checkout of a clean tree leaves no backup", async (t) => {
+  const repo = forceRepo(t);
+  const res = await force(repo, toTopPlan);
+  assert.equal(res.outcome, "done");
+  assert.equal(res.backup, null);
+});
+
+test("Force Checkout refused for an untracked file that only showed up after the plain checkout was blocked", async (t) => {
+  const repo = forceRepo(t);
+  const { dir } = repo;
+  git(dir, "switch", "-q", "top");
+  commitFiles(dir, { "late.txt": "from top\n" }, "late");
+  git(dir, "switch", "-q", "main");
+  write(dir, "late.txt", "mine\n");
+  write(dir, "a.txt", numbered({ 10: "10-local" }));
+  const intact = watch(dir, ["late.txt", "a.txt"]);
+  const res = await force(repo, toTopPlan);
+  assert.equal(res.outcome, "untracked");
+  assert.deepEqual(res.paths, ["late.txt"]);
+  intact();
+});
+
+test("Force Checkout to a branch behind its remote refuses an ignored file that only the local branch's tree has", async (t) => {
+  const repo = forceRepo(t);
+  const { dir } = repo;
+  git(dir, "switch", "-q", "-c", "lagging", "main");
+  write(dir, "only-local.txt", "from lagging\n");
+  git(dir, "add", "-f", "only-local.txt");
+  git(dir, "commit", "-q", "-m", "only local");
+  const localTip = headOf(dir);
+  git(dir, "rm", "-q", "only-local.txt");
+  git(dir, "commit", "-q", "-m", "remote removes it");
+  git(dir, "update-ref", "refs/remotes/origin/lagging", headOf(dir));
+  git(dir, "switch", "-q", "main");
+  git(dir, "branch", "-f", "lagging", localTip);
+  write(dir, "only-local.txt", "ignored, mine\n");
+  const plan = {
+    steps: [["switch", "lagging"], ["merge", "--ff-only", "refs/remotes/origin/lagging"]],
+    targets: ["refs/heads/lagging", "refs/remotes/origin/lagging"],
+    note: "",
+  };
+  const intact = watch(dir, ["only-local.txt"]);
+  const res = await force(repo, plan);
+  assert.equal(res.outcome, "untracked");
+  assert.deepEqual(res.paths, ["only-local.txt"]);
+  intact();
+});
+
+test("Force Checkout whose post-checkout hook exits 1: already switched, the backup stays", async (t) => {
+  const repo = forceRepo(t);
+  const { dir } = repo;
+  const hook = path.join(dir, ".git", "hooks", "post-checkout");
+  fs.mkdirSync(path.dirname(hook), { recursive: true });
+  fs.writeFileSync(hook, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  write(dir, "a.txt", numbered({ 10: "10-local" }));
+  const res = await force(repo, toTopPlan);
+  assert.equal(res.outcome, "failed");
+  assert.equal(res.switched, true);
+  assert.equal(branchOf(dir), "top");
+  assert.equal(res.backup.kept, true);
+  assert.equal(git(dir, "show", `${res.backup.hash}:a.txt`), numbered({ 10: "10-local" }));
+  assert.equal(discardedList(dir), `${discardedRef("checkout", DTOKEN)} ${res.backup.hash}`);
+});
+
+test("Force Checkout whose switch never reported back (-1): the backup stays", async (t) => {
+  const repo = forceRepo(t);
+  write(repo.dir, "a.txt", numbered({ 10: "10-local" }));
+  const hung = without(repo.run, (args) => args.includes("--discard-changes"), { code: -1, stdout: "", stderr: "timeout" });
+  const res = await forceCheckout(hung, toTopPlan, { head: identityOf(repo.dir), token: DTOKEN }, isDir);
+  assert.equal(res.outcome, "failed");
+  assert.equal(res.backup.kept, true);
+  assert.equal(discardedList(repo.dir), `${discardedRef("checkout", DTOKEN)} ${res.backup.hash}`);
+});
+
+test("Force Checkout that git refuses with nothing changed removes its backup", async (t) => {
+  const repo = forceRepo(t);
+  write(repo.dir, "a.txt", numbered({ 10: "10-local" }));
+  const intact = watch(repo.dir, ["a.txt"]);
+  const res = await force(repo, { steps: [["switch", "no-such-branch"]], targets: ["refs/heads/main"], note: "" });
+  assert.equal(res.outcome, "failed");
+  assert.equal(res.switched, false);
+  assert.equal(res.backup.kept, false);
+  intact();
+});
+
+test("Force Checkout whose second step fails after the switch keeps the backup", async (t) => {
+  const repo = forceRepo(t);
+  write(repo.dir, "a.txt", numbered({ 10: "10-local" }));
+  const plan = { steps: [["switch", "top"], ["merge", "--ff-only", "refs/heads/no-such"]], targets: ["refs/heads/top", "refs/heads/top"], note: "" };
+  const res = await force(repo, plan);
+  assert.equal(res.outcome, "failed");
+  assert.equal(res.switched, true);
+  assert.equal(res.backup.kept, true);
+});
+
+test("Force Checkout without targets, or with an empty list, does not run any switch", async (t) => {
+  for (const plan of [{ steps: [["switch", "top"]], note: "" }, { steps: [["switch", "top"]], targets: [], note: "" }, { targets: ["x"], note: "" }, null]) {
+    const repo = forceRepo(t);
+    write(repo.dir, "a.txt", numbered({ 10: "10-local" }));
+    const spy = record(repo.run);
+    const intact = watch(repo.dir, ["a.txt"]);
+    const res = await forceCheckout(spy, plan, { head: identityOf(repo.dir), token: DTOKEN }, isDir);
+    assert.equal(res.outcome, "failed");
+    assert.equal(hasCall(spy, "switch"), false);
+    intact();
+  }
+});
+
+test("Force Checkout when HEAD moved, an operation is in progress or the backups cannot be read changes nothing", async (t) => {
+  const moved = forceRepo(t);
+  const opened = identityOf(moved.dir);
+  git(moved.dir, "switch", "-q", "-c", "twin");
+  write(moved.dir, "a.txt", numbered({ 10: "10-local" }));
+  assert.equal((await forceCheckout(moved.run, toTopPlan, { head: opened, token: DTOKEN }, isDir)).outcome, "moved");
+  assert.equal(branchOf(moved.dir), "twin");
+
+  const busy = forceRepo(t);
+  write(path.join(busy.dir, ".git"), "MERGE_HEAD", `${headOf(busy.dir)}\n`);
+  assert.equal((await force(busy, toTopPlan)).outcome, "not-clean");
+  assert.equal(branchOf(busy.dir), "main");
+
+  const blind = forceRepo(t);
+  const broken = brokenRun(blind.run, (args) => args[0] === "for-each-ref", { code: -1, stdout: "", stderr: "timeout" });
+  assert.equal((await forceCheckout(broken, toTopPlan, { head: identityOf(blind.dir), token: DTOKEN }, isDir)).outcome, "failed");
+  assert.equal(branchOf(blind.dir), "main");
+});
+
+test("Force Checkout with a plan that moves a branch checks the refs it was built from first", async (t) => {
+  const stale = async (change) => {
+    const repo = divergedRepo(t);
+    const { dir, other, mine, remoteHash } = repo;
+    const plan = dropLocalPlan({ local: "main", remote: "origin/main", remoteRef: "refs/remotes/origin/main", localHash: mine, remoteHash });
+    change(dir, other);
+    const intact = watch(dir);
+    return { repo, plan, intact };
+  };
+
+  const local = await stale((dir) => {
+    git(dir, "switch", "-q", "main");
+    commitFiles(dir, { "later.txt": "l\n" }, "later");
+    git(dir, "switch", "-q", "side");
+  });
+  const movedLocal = await forceCheckout(local.repo.run, local.plan, { head: identityOf(local.repo.dir), token: DTOKEN }, isDir);
+  assert.equal(movedLocal.outcome, "changed");
+  local.intact();
+
+  const remote = await stale((dir, other) => {
+    commitFiles(other, { "more.txt": "m\n" }, "more");
+    git(other, "push", "-q", "origin", "main");
+    git(dir, "fetch", "-q", "origin");
+  });
+  const movedRemote = await forceCheckout(remote.repo.run, remote.plan, { head: identityOf(remote.repo.dir), token: DTOKEN }, isDir);
+  assert.equal(movedRemote.outcome, "changed");
+  remote.intact();
+
+  const fresh = await stale(() => {});
+  write(fresh.repo.dir, "a.txt", numbered({ 10: "10-local" }));
+  const done = await forceCheckout(fresh.repo.run, fresh.plan, { head: identityOf(fresh.repo.dir), token: DTOKEN }, isDir);
+  assert.equal(done.outcome, "done");
+  assert.equal(git(fresh.repo.dir, "rev-parse", "refs/heads/main").trim(), fresh.plan.targets[0]);
+  assert.equal(branchOf(fresh.repo.dir), "main");
+});
+
+test("Force Checkout with an expect that cannot be verified fails without touching anything", async (t) => {
+  const repo = divergedRepo(t);
+  const { dir, run, mine, remoteHash } = repo;
+  const plan = dropLocalPlan({ local: "main", remote: "origin/main", remoteRef: "refs/remotes/origin/main", localHash: mine, remoteHash });
+  const { remoteRef, ...partial } = plan.expect;
+  const { moves, ...unmoved } = plan;
+  for (const broken of [{ ...plan, expect: partial }, unmoved]) {
+    const spy = record(run);
+    const intact = watch(dir);
+    const res = await forceCheckout(spy, broken, { head: identityOf(dir), token: DTOKEN }, isDir);
+    assert.equal(res.outcome, "failed");
+    assert.equal(hasCall(spy, "switch"), false);
+    assert.equal(hasCall(spy, "create"), false);
+    intact();
+  }
+  assert.equal(remoteRef, "refs/remotes/origin/main");
+  assert.equal(moves, "main");
+});
+
+test("refsUnchanged is true while both refs are where they were and false when either moved or cannot be read", async (t) => {
+  const repo = remoteRepo(t);
+  const { dir, other, run } = repo;
+  commitFiles(dir, { "a.txt": numbered({ 1: "1-mine" }) }, "mine");
+  commitFiles(other, { "r.txt": "r\n" }, "remote");
+  git(other, "push", "-q", "origin", "main");
+  git(dir, "fetch", "-q", "origin");
+  const expected = () => ({
+    local: "main",
+    remote: "origin/main",
+    localHash: git(dir, "rev-parse", "refs/heads/main").trim(),
+    remoteHash: git(dir, "rev-parse", "refs/remotes/origin/main").trim(),
+  });
+  const was = expected();
+  assert.equal(await refsUnchanged(run, was), true);
+  assert.equal(await refsUnchanged(run, { ...was, localHash: was.remoteHash }), false);
+  assert.equal(await refsUnchanged(run, { ...was, remoteHash: was.localHash }), false);
+  assert.equal(await refsUnchanged(run, { ...was, local: "no-such" }), false);
+  assert.equal(await refsUnchanged(brokenRun(run, (args) => args[0] === "rev-parse", { code: -1, stdout: "", stderr: "x" }), was), false);
+  commitFiles(dir, { "b.txt": numbered({ 1: "1-later" }) }, "later");
+  assert.equal(await refsUnchanged(run, was), false);
+});
+
+// ---- backups of discarded changes ----
+
+const discardManually = (dir, { op = "reset", token = DTOKEN, file = "a.txt", content = numbered({ 10: "10-local" }) } = {}) => {
+  change(dir, { [file]: content });
+  const hash = git(dir, "stash", "create").trim();
+  const ref = discardedRef(op, token);
+  git(dir, "update-ref", ref, hash);
+  git(dir, "reset", "-q", "--hard");
+  return { ref, hash, op, token };
+};
+
+test("readBackupRefs and readDiscarded read their own namespace and report failures instead of returning nothing", async (t) => {
+  const { dir, run } = applyRepo(t);
+  const saved = saveManually(dir, "cherry-pick");
+  const discarded = discardManually(dir, { op: "checkout" });
+  assert.deepEqual(await readDiscarded(run), { ok: true, items: [{ ref: discarded.ref, hash: discarded.hash, op: "checkout", token: DTOKEN }] });
+  assert.deepEqual(await readBackupRefs(run), { ok: true, items: [{ ref: saved.ref, hash: saved.hash, phase: "saved", op: "cherry-pick", token: OP_TOKEN }] });
+  const broken = brokenRun(run, (args) => args[0] === "for-each-ref", { code: -1, stdout: "", stderr: "timeout" });
+  for (const read of [readBackupRefs, readDiscarded]) {
+    const res = await read(broken);
+    assert.equal(res.ok, false);
+    assert.equal(res.failed.result.code, -1);
+    assert.equal("items" in res, false);
+  }
+});
+
+test("restoreDiscarded puts the changes back and leaves no backup, no stash and no other ref", async (t) => {
+  const repo = resetRepo(t);
+  const { dir, run } = repo;
+  write(dir, "a.txt", numbered({ 1: "1-two", 10: "10-local" }));
+  const done = await reset(repo, repo.first, "hard");
+  const backup = (await readDiscarded(run)).items[0];
+  assert.equal(backup.hash, done.backup.hash);
+  git(dir, "switch", "-q", "--detach", repo.third);
+  const res = await restoreDiscarded(run, backup, isDir);
+  assert.equal(res.outcome, "done");
+  assert.equal(read(dir, "a.txt"), numbered({ 1: "1-two", 10: "10-local" }));
+  assert.equal(aideaRefs(dir), "");
+  assert.deepEqual(stashes(dir), []);
+});
+
+test("restoreDiscarded with a staged-only version keeps it in the stash list before the ref goes", async (t) => {
+  const { dir, run } = applyRepo(t);
+  change(dir, { "a.txt": numbered({ 5: "5-staged" }) });
+  git(dir, "add", "a.txt");
+  change(dir, { "a.txt": numbered({ 5: "5-worktree" }) });
+  const hash = git(dir, "stash", "create").trim();
+  git(dir, "update-ref", discardedRef("reset", DTOKEN), hash);
+  git(dir, "reset", "-q", "--hard");
+  const res = await restoreDiscarded(run, { ref: discardedRef("reset", DTOKEN), hash, op: "reset", token: DTOKEN }, isDir);
+  assert.equal(res.outcome, "done");
+  assert.equal(res.storedAs, "stash@{0}");
+  assert.deepEqual(stashes(dir), [hash]);
+  assert.equal(git(dir, "show", `${hash}^2:a.txt`), numbered({ 5: "5-staged" }));
+  assert.equal(read(dir, "a.txt"), numbered({ 5: "5-worktree" }));
+  assert.equal(aideaRefs(dir), "");
+});
+
+test("restoreDiscarded blocked by what is in the working tree goes back to discarded/, never to saved/", async (t) => {
+  const { dir, run } = applyRepo(t);
+  const backup = discardManually(dir);
+  change(dir, { "a.txt": numbered({ 10: "10-other" }) });
+  const res = await restoreDiscarded(run, backup, isDir);
+  assert.equal(res.outcome, "discarded");
+  assert.deepEqual(res.backup, backup);
+  assert.equal(res.failed.command[0], "stash");
+  assert.equal(discardedList(dir), `${backup.ref} ${backup.hash}`);
+  assert.equal(applyList(dir), "");
+  assert.equal(read(dir, "a.txt"), numbered({ 10: "10-other" }));
+});
+
+test("restoreDiscarded with conflicts moves the backup to restoring/", async (t) => {
+  const { dir, run } = applyRepo(t);
+  const backup = discardManually(dir);
+  commitFiles(dir, { "a.txt": numbered({ 10: "10-committed" }) }, "committed");
+  const res = await restoreDiscarded(run, backup, isDir);
+  assert.equal(res.outcome, "restore-conflicts");
+  assert.deepEqual(res.conflicts.map((c) => c.path), ["a.txt"]);
+  assert.equal(res.backup.phase, "restoring");
+  assert.equal(res.backup.ref, backupRef("restoring", "reset", DTOKEN));
+  assert.equal(discardedList(dir), "");
+  assert.equal(applyList(dir), `${res.backup.ref} ${backup.hash}`);
+});
+
+test("restoreDiscarded when removing the discarded/ ref fails stops before applying anything and keeps both refs", async (t) => {
+  const { dir, run } = applyRepo(t);
+  const backup = discardManually(dir);
+  const spy = record(brokenRun(run, (args) => args[0] === "update-ref" && args[1] === "-d" && args[2].startsWith("refs/aidea/discarded/"), { code: 1, stdout: "", stderr: "fatal: simulated" }));
+  const res = await restoreDiscarded(spy, backup, isDir);
+  assert.equal(res.outcome, "discarded");
+  assert.equal(res.failed.result.stderr, "fatal: simulated");
+  assert.equal(hasCall(spy, "apply"), false);
+  assert.equal(git(dir, "rev-parse", backup.ref).trim(), backup.hash);
+  assert.equal(git(dir, "rev-parse", backupRef("applying", "reset", DTOKEN)).trim(), backup.hash);
+  assert.equal(status(dir), "");
+});
+
+test("restoreDiscarded creates the applying/ ref only if it does not exist yet", async (t) => {
+  const { dir, run } = applyRepo(t);
+  const backup = discardManually(dir);
+  git(dir, "update-ref", backupRef("applying", "reset", DTOKEN), headOf(dir));
+  const res = await restoreDiscarded(run, backup, isDir);
+  assert.equal(res.outcome, "discarded");
+  assert.deepEqual(res.failed.command, ["update-ref", backupRef("applying", "reset", DTOKEN), backup.hash, ""]);
+  assert.equal(git(dir, "rev-parse", backupRef("applying", "reset", DTOKEN)).trim(), headOf(dir));
+  assert.equal(git(dir, "rev-parse", backup.ref).trim(), backup.hash);
+  assert.equal(status(dir), "");
+});
+
+test("restoreDiscarded during a merge: not-clean, the backup is where it was", async (t) => {
+  const { dir, run } = applyRepo(t);
+  const backup = discardManually(dir);
+  write(path.join(dir, ".git"), "MERGE_HEAD", `${headOf(dir)}\n`);
+  const res = await restoreDiscarded(run, backup, isDir);
+  assert.equal(res.outcome, "not-clean");
+  assert.equal(discardedList(dir), `${backup.ref} ${backup.hash}`);
+  assert.equal(applyList(dir), "");
+});
+
+test("a discarded/ backup is still there after a merge stops, Abort, and after Continue", async (t) => {
+  const { dir, run } = applyRepo(t);
+  onBranch(dir, "other", { "a.txt": numbered({ 1: "1-other" }) });
+  commitFiles(dir, { "a.txt": numbered({ 1: "1-main" }) }, "main");
+  const backup = discardManually(dir, { file: "b.txt", content: numbered({ 10: "10-local" }) });
+  const listed = `${backup.ref} ${backup.hash}`;
+
+  const stopped = await applyChange(run, merge("other"), isDir);
+  assert.equal(stopped.outcome, "conflicts");
+  assert.equal(discardedList(dir), listed);
+  assert.equal((await endOp(run, "merge", "abort", isDir)).outcome, "done");
+  assert.equal(discardedList(dir), listed);
+  assert.equal(applyList(dir), "");
+
+  const again = await applyChange(run, merge("other"), isDir);
+  await keepSide(run, again.conflicts[0], "theirs", "op");
+  assert.equal((await continueOp(run, "merge", { readFile: reader(dir), isDir })).outcome, "done");
+  assert.equal(discardedList(dir), listed);
+  assert.equal(applyList(dir), "");
+  assert.equal(subject(dir).startsWith("Merge"), true);
+});
+
+test("deleteDiscarded removes the ref only while it still holds the same snapshot", async (t) => {
+  const { dir, run } = applyRepo(t);
+  const backup = discardManually(dir);
+  const swapped = { ...backup, hash: headOf(dir) };
+  const refused = await deleteDiscarded(run, swapped);
+  assert.equal(refused.ok, false);
+  assert.equal(discardedList(dir), `${backup.ref} ${backup.hash}`);
+  assert.equal((await deleteDiscarded(run, backup)).ok, true);
+  assert.equal(discardedList(dir), "");
+});
+
+const pairRepo = (t, { sameHash = true } = {}) => {
+  const repo = applyRepo(t);
+  const { dir } = repo;
+  const backup = discardManually(dir);
+  const applying = backupRef("applying", "reset", DTOKEN);
+  git(dir, "update-ref", applying, sameHash ? backup.hash : headOf(dir));
+  return { ...repo, backup, applying };
+};
+
+test("an interrupted move leaves a pair: reconcileDuplicates finishes it, settleApplying then goes back to a single discarded/ ref", async (t) => {
+  const { dir, run, backup, applying } = pairRepo(t);
+  const classified = classifyBackups((await readBackupRefs(run)).items, (await readDiscarded(run)).items);
+  assert.equal(classified.duplicates.length, 1);
+  assert.deepEqual(classified.backups, []);
+  assert.deepEqual(classified.discarded, []);
+  const res = await reconcileDuplicates(run, classified.duplicates);
+  assert.equal(res.settled.length, 1);
+  assert.deepEqual(res.conflicts, []);
+  assert.equal(discardedList(dir), "");
+  assert.equal(applyList(dir), `${applying} ${backup.hash}`);
+
+  const [found] = (await readBackupRefs(run)).items;
+  const settled = await settleApplying(run, found);
+  assert.equal(settled.outcome, "discarded");
+  assert.deepEqual(settled.backup, backup);
+  assert.equal(discardedList(dir), `${backup.ref} ${backup.hash}`);
+  assert.equal(applyList(dir), "");
+});
+
+test("when the discarded/ ref cannot be deleted the pair is a conflict and nothing changes", async (t) => {
+  const { dir, run, backup, applying } = pairRepo(t);
+  const classified = classifyBackups((await readBackupRefs(run)).items, (await readDiscarded(run)).items);
+  const stuck = brokenRun(run, (args) => args[0] === "update-ref" && args[1] === "-d", { code: 1, stdout: "", stderr: "fatal: simulated" });
+  const res = await reconcileDuplicates(stuck, classified.duplicates);
+  assert.deepEqual(res.settled, []);
+  assert.equal(res.conflicts.length, 1);
+  assert.equal(discardedList(dir), `${backup.ref} ${backup.hash}`);
+  assert.equal(applyList(dir), `${applying} ${backup.hash}`);
+});
+
+test("a pair read before its apply/ ref went away is a conflict: the discarded/ ref, now the only copy, stays", async (t) => {
+  const { dir, run, backup, applying } = pairRepo(t);
+  const classified = classifyBackups((await readBackupRefs(run)).items, (await readDiscarded(run)).items);
+  assert.equal(classified.duplicates.length, 1);
+  git(dir, "update-ref", "-d", applying);
+  const res = await reconcileDuplicates(run, classified.duplicates);
+  assert.deepEqual(res.settled, []);
+  assert.equal(res.conflicts.length, 1);
+  assert.equal(discardedList(dir), `${backup.ref} ${backup.hash}`);
+  assert.equal(applyList(dir), "");
+});
+
+test("a pair with different hashes is a conflict for classifyBackups and both refs are left as they are", async (t) => {
+  const { dir, run, backup, applying } = pairRepo(t, { sameHash: false });
+  const classified = classifyBackups((await readBackupRefs(run)).items, (await readDiscarded(run)).items);
+  assert.equal(classified.duplicates.length, 0);
+  assert.equal(classified.backupConflicts.length, 1);
+  assert.equal(discardedList(dir), `${backup.ref} ${backup.hash}`);
+  assert.equal(applyList(dir), `${applying} ${headOf(dir)}`);
+});
+
+test("settleApplying moves a reset or checkout backup back to discarded/ when the tree is unchanged, keeps it when not", async (t) => {
+  for (const op of ["reset", "checkout"]) {
+    const { dir, run } = applyRepo(t);
+    const backup = discardManually(dir, { op });
+    const applying = backupRef("applying", op, DTOKEN);
+    git(dir, "update-ref", applying, backup.hash);
+    git(dir, "update-ref", "-d", backup.ref, backup.hash);
+    const [found] = (await readBackupRefs(run)).items;
+    const res = await settleApplying(run, found);
+    assert.equal(res.outcome, "discarded", op);
+    assert.deepEqual(res.backup, backup);
+    assert.equal(discardedList(dir), `${backup.ref} ${backup.hash}`);
+    assert.equal(applyList(dir), "");
+    assert.equal(aideaRefs(dir).includes("saved"), false);
+  }
+  const { dir, run } = applyRepo(t);
+  const backup = discardManually(dir);
+  const applying = backupRef("applying", "reset", DTOKEN);
+  git(dir, "update-ref", applying, backup.hash);
+  git(dir, "update-ref", "-d", backup.ref, backup.hash);
+  change(dir, { "b.txt": numbered({ 3: "3-partly" }) });
+  const [found] = (await readBackupRefs(run)).items;
+  const res = await settleApplying(run, found);
+  assert.equal(res.outcome, "uncertain");
+  assert.equal(applyList(dir), `${applying} ${backup.hash}`);
+  assert.equal(discardedList(dir), "");
+});
+
+// ---- Drop Commit ----
+
+function dropRepo(t) {
+  const repo = applyRepo(t);
+  const { dir } = repo;
+  const c1 = commitFiles(dir, { "c1.txt": "1\n" }, "c1");
+  const c2 = commitFiles(dir, { "c2.txt": "2\n" }, "c2");
+  const c3 = commitFiles(dir, { "c3.txt": "3\n" }, "c3");
+  return { ...repo, c1, c2, c3 };
+}
+const dropOf = (hash) => ({ op: "rebase", args: dropArgs(hash), label: hash.slice(0, 7) });
+const subjects = (dir) => git(dir, "log", "--format=%s").split("\n").filter(Boolean);
+
+test("dropChecks passes for a commit in the middle and the old HEAD comes back", async (t) => {
+  const { dir, run, c2, c3 } = dropRepo(t);
+  assert.deepEqual(await dropChecks(run, { branch: "main", hash: c2 }, isDir), { ok: true, oldHead: c3 });
+  const res = await applyChange(run, dropOf(c2), isDir);
+  assert.equal(res.outcome, "done");
+  assert.deepEqual(subjects(dir), ["c3", "c1", "base"]);
+  assert.equal(branchOf(dir), "main");
+});
+
+test("dropping the commit at HEAD works the same way", async (t) => {
+  const { dir, run, c2, c3 } = dropRepo(t);
+  assert.deepEqual(await dropChecks(run, { branch: "main", hash: c3 }, isDir), { ok: true, oldHead: c3 });
+  const res = await applyChange(run, dropOf(c3), isDir);
+  assert.equal(res.outcome, "done");
+  assert.equal(headOf(dir), c2);
+});
+
+test("a drop that stops on a conflict: Abort brings everything back", async (t) => {
+  const repo = applyRepo(t);
+  const { dir, run } = repo;
+  const c1 = commitFiles(dir, { "a.txt": numbered({ 1: "1-c1" }) }, "c1");
+  commitFiles(dir, { "a.txt": numbered({ 1: "1-c1", 2: "2-c2" }) }, "c2");
+  const c3 = commitFiles(dir, { "a.txt": numbered({ 1: "1-c1", 2: "2-c2", 3: "3-c3" }) }, "c3");
+  assert.equal((await dropChecks(run, { branch: "main", hash: c1 }, isDir)).ok, true);
+  const res = await applyChange(run, dropOf(c1), isDir);
+  assert.equal(res.outcome, "conflicts");
+  assert.equal((await endOp(run, "rebase", "abort", isDir)).outcome, "done");
+  assert.equal(headOf(dir), c3);
+  assert.equal(branchOf(dir), "main");
+  assert.equal(status(dir), "");
+});
+
+test("a drop blocked by a local change is redone with the changes saved and they come back", async (t) => {
+  const { dir, run, c2 } = dropRepo(t);
+  commitFiles(dir, { "a.txt": numbered({ 1: "1-c4" }) }, "c4");
+  const c5 = commitFiles(dir, { "c5.txt": "5\n" }, "c5");
+  change(dir, { "a.txt": numbered({ 1: "1-c4", 10: "10-local" }) });
+  const blocked = await applyChange(run, dropOf(c2), isDir);
+  assert.equal(blocked.outcome, "blocked");
+  const res = await applyWithChangesSaved(run, { ...dropOf(c2), token: OP_TOKEN }, isDir);
+  assert.equal(res.outcome, "done-restored");
+  assert.equal(read(dir, "a.txt"), numbered({ 1: "1-c4", 10: "10-local" }));
+  assert.equal(subjects(dir).includes("c2"), false);
+  assert.notEqual(headOf(dir), c5);
+  assert.equal(aideaRefs(dir), "");
+});
+
+test("dropChecks refuses when the branch changed, an operation is in progress, or the commit is not in the history", async (t) => {
+  const { dir, run, c2 } = dropRepo(t);
+  git(dir, "switch", "-q", "-c", "side", "main~2");
+  const other = commitFiles(dir, { "s.txt": "s\n" }, "side");
+  assert.deepEqual(await dropChecks(run, { branch: "main", hash: c2 }, isDir), { ok: false, reason: "moved" });
+  assert.deepEqual(await dropChecks(run, { branch: "side", hash: c2 }, isDir), { ok: false, reason: "not-ancestor" });
+  git(dir, "switch", "-q", "main");
+  assert.deepEqual(await dropChecks(run, { branch: "main", hash: other }, isDir), { ok: false, reason: "not-ancestor" });
+  write(path.join(dir, ".git"), "MERGE_HEAD", `${c2}\n`);
+  assert.deepEqual(await dropChecks(run, { branch: "main", hash: c2 }, isDir), { ok: false, reason: "not-clean" });
+});
+
+test("dropChecks refuses when a merge commit follows, and when a failed query leaves it unknown", async (t) => {
+  const { dir, run, c1, c2 } = dropRepo(t);
+  git(dir, "switch", "-q", "-c", "side", c1);
+  commitFiles(dir, { "s.txt": "s\n" }, "side");
+  git(dir, "switch", "-q", "main");
+  git(dir, "merge", "-q", "--no-ff", "-m", "merge side", "side");
+  assert.deepEqual(await dropChecks(run, { branch: "main", hash: c2 }, isDir), { ok: false, reason: "merges" });
+  const broken = brokenRun(run, (args) => args[0] === "merge-base", { code: 128, stdout: "", stderr: "bad object" });
+  const res = await dropChecks(broken, { branch: "main", hash: c2 }, isDir);
+  assert.equal(res.ok, false);
+  assert.equal(res.reason, "failed");
+  assert.equal(res.failed.result.stderr, "bad object");
+});
+
+test("dropChecks refuses a commit that has meanwhile reached a protected remote branch", async (t) => {
+  const repo = remoteRepo(t);
+  const { dir, run } = repo;
+  const mine = commitFiles(dir, { "m.txt": "m\n" }, "mine");
+  assert.deepEqual(await dropChecks(run, { branch: "main", hash: mine }, isDir), { ok: true, oldHead: mine });
+  git(dir, "push", "-q", "origin", "main");
+  assert.deepEqual(await dropChecks(run, { branch: "main", hash: mine }, isDir), { ok: false, reason: "protected", protectedBy: "origin/main" });
+});
+
+test("a commit that is only on an unprotected remote branch can be dropped", async (t) => {
+  const repo = remoteRepo(t);
+  const { dir, run } = repo;
+  git(dir, "switch", "-q", "-c", "feature");
+  const mine = commitFiles(dir, { "m.txt": "m\n" }, "mine");
+  git(dir, "push", "-q", "origin", "feature");
+  assert.deepEqual(await dropChecks(run, { branch: "feature", hash: mine }, isDir), { ok: true, oldHead: mine });
+});
+
+test("undoDrop restores the old HEAD and keeps unstaged changes", async (t) => {
+  const { dir, run, c2, c3 } = dropRepo(t);
+  const checked = await dropChecks(run, { branch: "main", hash: c2 }, isDir);
+  await applyChange(run, dropOf(c2), isDir);
+  const newHead = headOf(dir);
+  change(dir, { "b.txt": numbered({ 10: "10-local" }) });
+  const res = await undoDrop(run, { oldHead: checked.oldHead, newHead, branch: "main" }, isDir);
+  assert.equal(res.outcome, "done");
+  assert.equal(headOf(dir), c3);
+  assert.equal(subjects(dir).includes("c2"), true);
+  assert.equal(read(dir, "b.txt"), numbered({ 10: "10-local" }));
+});
+
+test("undoDrop after HEAD moved or the branch changed or an operation started: changed, nothing moved", async (t) => {
+  const { dir, run, c2, c3 } = dropRepo(t);
+  await applyChange(run, dropOf(c2), isDir);
+  const newHead = headOf(dir);
+  const request = { oldHead: c3, newHead, branch: "main" };
+
+  write(path.join(dir, ".git"), "MERGE_HEAD", `${c3}\n`);
+  assert.equal((await undoDrop(run, request, isDir)).outcome, "changed");
+  fs.rmSync(path.join(dir, ".git", "MERGE_HEAD"));
+
+  git(dir, "switch", "-q", "-c", "side");
+  assert.equal((await undoDrop(run, request, isDir)).outcome, "changed");
+  git(dir, "switch", "-q", "main");
+
+  commitFiles(dir, { "later.txt": "l\n" }, "later");
+  const moved = headOf(dir);
+  assert.equal((await undoDrop(run, request, isDir)).outcome, "changed");
+  assert.equal(headOf(dir), moved);
+});
+
+test("undoDrop with a change that exists only in the index: staged, and the index is as it was", async (t) => {
+  const { dir, run, c2, c3 } = dropRepo(t);
+  await applyChange(run, dropOf(c2), isDir);
+  const newHead = headOf(dir);
+  change(dir, { "b.txt": numbered({ 5: "5-staged" }) });
+  git(dir, "add", "b.txt");
+  const cached = git(dir, "diff", "--cached");
+  const res = await undoDrop(run, { oldHead: c3, newHead, branch: "main" }, isDir);
+  assert.equal(res.outcome, "staged");
+  assert.equal(headOf(dir), newHead);
+  assert.equal(git(dir, "diff", "--cached"), cached);
+});
+
+test("undoDrop turns submodule recursion off", async (t) => {
+  const { dir, run, c2, c3 } = dropRepo(t);
+  await applyChange(run, dropOf(c2), isDir);
+  const spy = record(run);
+  await undoDrop(spy, { oldHead: c3, newHead: headOf(dir), branch: "main" }, isDir);
+  assert.deepEqual(spy.calls.find((args) => args.includes("--keep")).slice(0, 3), ["-c", "submodule.recurse=false", "reset"]);
+});
+
+// ---- remote branch checkout when the local branch has commits of its own ----
+
+function divergedRepo(t) {
+  const repo = remoteRepo(t);
+  const { dir, other, run } = repo;
+  const mine = commitFiles(dir, { "mine.txt": "m\n" }, "mine");
+  commitFiles(other, { "theirs.txt": "t\n" }, "theirs");
+  git(other, "push", "-q", "origin", "main");
+  git(dir, "fetch", "-q", "origin");
+  git(dir, "branch", "side", "main~1");
+  git(dir, "switch", "-q", "side");
+  return { ...repo, mine, remoteHash: git(dir, "rev-parse", "refs/remotes/origin/main").trim(), run };
+}
+
+test("Rebase onto Remote started from another branch ends on the local branch with the commits on top", async (t) => {
+  const { dir, run, remoteHash } = divergedRepo(t);
+  const res = await applyChange(run, { op: "rebase", args: rebaseOntoArgs(remoteHash, "main"), label: "origin/main" }, isDir);
+  assert.equal(res.outcome, "done");
+  assert.equal(branchOf(dir), "main");
+  assert.deepEqual(subjects(dir).slice(0, 3), ["mine", "theirs", "base"]);
+});
+
+test("Rebase onto Remote that stops on a conflict: Abort is on the local branch and it is back at its commit", async (t) => {
+  const repo = remoteRepo(t);
+  const { dir, other, run } = repo;
+  const mine = commitFiles(dir, { "a.txt": numbered({ 1: "1-mine" }) }, "mine");
+  commitFiles(other, { "a.txt": numbered({ 1: "1-theirs" }) }, "theirs");
+  git(other, "push", "-q", "origin", "main");
+  git(dir, "fetch", "-q", "origin");
+  git(dir, "branch", "side", "main~1");
+  git(dir, "switch", "-q", "side");
+  const remoteHash = git(dir, "rev-parse", "refs/remotes/origin/main").trim();
+  const stopped = await applyChange(run, { op: "rebase", args: rebaseOntoArgs(remoteHash, "main"), label: "origin/main" }, isDir);
+  assert.equal(stopped.outcome, "conflicts");
+  assert.equal((await endOp(run, "rebase", "abort", isDir)).outcome, "done");
+  assert.equal(branchOf(dir), "main");
+  assert.equal(headOf(dir), mine);
+});
+
+test("Rebase onto Remote redone with the changes saved: after Abort they are put back on the local branch", async (t) => {
+  const repo = remoteRepo(t);
+  const { dir, other, run } = repo;
+  const mine = commitFiles(dir, { "a.txt": numbered({ 1: "1-mine" }) }, "mine");
+  commitFiles(other, { "a.txt": numbered({ 1: "1-theirs" }) }, "theirs");
+  git(other, "push", "-q", "origin", "main");
+  git(dir, "fetch", "-q", "origin");
+  git(dir, "branch", "side", "main~1");
+  git(dir, "switch", "-q", "side");
+  change(dir, { "b.txt": numbered({ 10: "10-local" }) });
+  const remoteHash = git(dir, "rev-parse", "refs/remotes/origin/main").trim();
+  const request = { op: "rebase", args: rebaseOntoArgs(remoteHash, "main"), label: "origin/main", token: OP_TOKEN };
+  const waiting = await applyWithChangesSaved(run, request, isDir);
+  assert.equal(waiting.outcome, "waiting");
+  assert.equal((await endOp(run, "rebase", "abort", isDir)).outcome, "done");
+  const restored = await restoreChanges(run, waiting.backup, isDir);
+  assert.equal(restored.outcome, "done");
+  assert.equal(branchOf(dir), "main");
+  assert.equal(headOf(dir), mine);
+  assert.equal(read(dir, "b.txt"), numbered({ 10: "10-local" }));
+});
+
+test("Drop Local Commits run as a plan: the local branch is at the remote commit and the upstream settings did not move", async (t) => {
+  const cases = {
+    "tracks another remote branch": (dir, other) => {
+      git(other, "switch", "-q", "-c", "elsewhere");
+      git(other, "push", "-q", "origin", "elsewhere");
+      git(dir, "fetch", "-q", "origin");
+      git(dir, "branch", "--set-upstream-to=origin/elsewhere", "main");
+    },
+    "has no upstream": (dir) => git(dir, "branch", "--unset-upstream", "main"),
+    "autoSetupMerge is false": (dir) => {
+      git(dir, "branch", "--unset-upstream", "main");
+      git(dir, "config", "branch.autoSetupMerge", "false");
+    },
+  };
+  for (const [name, prepare] of Object.entries(cases)) {
+    const repo = divergedRepo(t);
+    const { dir, other, run, mine, remoteHash } = repo;
+    prepare(dir, other);
+    const keys = ["branch.main.remote", "branch.main.merge"];
+    const was = keys.map((key) => configOf(dir, key));
+    const plan = dropLocalPlan({ local: "main", remote: "origin/main", remoteRef: "refs/remotes/origin/main", localHash: mine, remoteHash });
+    const res = await runPlan(run, plan);
+    assert.equal(res.ok, true, name);
+    assert.equal(git(dir, "rev-parse", "refs/heads/main").trim(), remoteHash, name);
+    assert.equal(branchOf(dir), "main", name);
+    assert.deepEqual(keys.map((key) => configOf(dir, key)), was, name);
+  }
+});
+
+test("Drop Local Commits when the local branch is the current one", async (t) => {
+  const repo = divergedRepo(t);
+  const { dir, run, mine, remoteHash } = repo;
+  git(dir, "switch", "-q", "main");
+  const res = await runPlan(run, dropLocalPlan({ local: "main", remote: "origin/main", remoteRef: "refs/remotes/origin/main", localHash: mine, remoteHash }));
+  assert.equal(res.ok, true);
+  assert.equal(headOf(dir), remoteHash);
+  assert.equal(branchOf(dir), "main");
 });

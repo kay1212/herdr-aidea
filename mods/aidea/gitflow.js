@@ -15,7 +15,10 @@ import {
   blockedFiles,
   changedFilesArgs,
   conflictIdentity,
+  discardedInfo,
+  discardedRef,
   fetchBranchArgs,
+  forcePlan,
   fetchIntoArgs,
   filteredBlobArgs,
   gitPathArgs,
@@ -24,9 +27,13 @@ import {
   indexOnly,
   literal,
   mergeAvailability,
+  outputMayBeCut,
   parseAttrs,
   parseUpstream,
   parseUnmerged,
+  pathClashes,
+  protectedIn,
+  resetArgs,
   resolvable,
   resolveArgs,
   sequenceArgs,
@@ -53,6 +60,11 @@ const sameHead = (a, b) => a.kind === b.kind && a.hash === b.hash && (a.branch ?
 
 const dropBackupArgs = (backup) => ["update-ref", "-d", backup.ref, backup.hash];
 
+// With submodule.recurse=true git also rewrites the submodules' working trees, and the snapshot of the superproject
+// does not contain what is changed inside them.
+const rewritesTree = (step) => step[0] === "switch" && (step.includes("-C") || step.includes("--discard-changes"));
+const noRecurse = (args) => ["-c", "submodule.recurse=false", ...args];
+
 async function findStash(run, hash) {
   const listed = await run(["stash", "list", "--format=%H"]);
   if (failed(listed)) return null;
@@ -63,12 +75,28 @@ async function findStash(run, hash) {
 export async function runPlan(run, plan) {
   let result = null;
   for (let i = 0; i < plan.steps.length; i++) {
-    result = await run(plan.steps[i]);
+    result = await run(rewritesTree(plan.steps[i]) ? noRecurse(plan.steps[i]) : plan.steps[i]);
     if (failed(result)) {
       return { ok: false, failedAt: i, command: plan.steps[i], result, switched: i > 0, head: await readHead(run) };
     }
   }
   return { ok: true, failedAt: null, command: null, result, switched: plan.steps.length > 0, head: await readHead(run) };
+}
+
+// A second snapshot built the same way as the backup: equal trees mean the working tree and the index hold
+// everything the backup holds. `git diff <hash>` cannot tell, because the backup keeps a staged new file that
+// was deleted from the working tree.
+async function sameAsBackup(run, hash) {
+  const snapArgs = ["stash", "create", "aidea: Smart Checkout check"];
+  const snap = await run(snapArgs);
+  if (failed(snap)) return { failed: failure(snapArgs, snap) };
+  const now = snap.stdout.trim();
+  if (!now) return { same: false };
+  const treesArgs = ["rev-parse", `${now}^{tree}`, `${now}^2^{tree}`, `${hash}^{tree}`, `${hash}^2^{tree}`];
+  const trees = await run(treesArgs);
+  if (failed(trees)) return { failed: failure(treesArgs, trees) };
+  const [tree, index, backupTree, backupIndex] = trees.stdout.split("\n");
+  return { same: tree === backupTree && index === backupIndex };
 }
 
 export async function keepChanges(run, backup, { target }) {
@@ -158,21 +186,6 @@ export async function smartCheckout(run, plan, { target, token }) {
     const restored = await run(args);
     return failed(restored) ? failure(args, restored) : null;
   };
-  // A second snapshot built the same way as the backup: equal trees mean the working tree and the index hold
-  // everything the backup holds. `git diff <hash>` cannot tell, because the backup keeps a staged new file that
-  // was deleted from the working tree.
-  const sameAsBackup = async () => {
-    const snapArgs = ["stash", "create", "aidea: Smart Checkout check"];
-    const snap = await run(snapArgs);
-    if (failed(snap)) return { failed: failure(snapArgs, snap) };
-    const now = snap.stdout.trim();
-    if (!now) return { same: false };
-    const treesArgs = ["rev-parse", `${now}^{tree}`, `${now}^2^{tree}`, `${hash}^{tree}`, `${hash}^2^{tree}`];
-    const trees = await run(treesArgs);
-    if (failed(trees)) return { failed: failure(treesArgs, trees) };
-    const [tree, index, backupTree, backupIndex] = trees.stdout.split("\n");
-    return { same: tree === backupTree && index === backupIndex };
-  };
   const abort = async (cause, { indexCleared = false } = {}) => {
     const restoreFailed = indexCleared ? await restoreIndex() : null;
     const dropFailed = restoreFailed ? null : await dropBackup();
@@ -218,7 +231,7 @@ export async function smartCheckout(run, plan, { target, token }) {
     const restoreFailed = indexCleared ? await restoreIndex() : null;
     if (restoreFailed) return notSwitched({ state: "unverified", restoreFailed, backup: withBackup(true) });
     // git resets the working tree before merging the changes back, so a failure can come after files were rewritten.
-    const check = await sameAsBackup();
+    const check = await sameAsBackup(run, hash);
     if (check.failed) return notSwitched({ state: "unverified", checkFailed: check.failed, backup: withBackup(true) });
     if (!check.same) return notSwitched({ state: "changed", backup: withBackup(true) });
     const cleanupFailed = await dropBackup();
@@ -436,6 +449,11 @@ export async function settleApplying(run, backup) {
   const diff = await run(["diff", "--quiet", "HEAD"]);
   const unmerged = await readUnmerged(run);
   if (diff.code === 0 && !unmerged.failed && unmerged.entries.length === 0) {
+    // What the user chose to discard must not come back by itself, so it never waits in saved/.
+    if (backup.op === "reset" || backup.op === "checkout") {
+      const back = await moveToDiscarded(run, backup);
+      return back.failed ? { outcome: "uncertain", backup } : { outcome: "discarded", backup: back.backup };
+    }
     const moved = await moveBackup(run, backup, "saved");
     if (!moved.failed) return { outcome: "saved", backup: moved.backup };
   }
@@ -470,29 +488,31 @@ export async function restoreChanges(run, backup, isDir) {
   const applying = await moveBackup(run, backup, "applying");
   if (applying.failed) return outcomeOf(run, "saved", { backup, failed: applying.failed });
 
-  const stashApplyArgs = ["stash", "apply", backup.hash];
+  return applyStashed(run, applying.backup, (from) => moveBackup(run, from, "saved"), "saved");
+}
+
+// Shared by both Restore Changes flows; they differ only in where a snapshot that git refused to apply waits.
+async function applyStashed(run, applying, moveBack, backOutcome) {
+  const stashApplyArgs = ["stash", "apply", applying.hash];
   const applied = await run(stashApplyArgs);
-  if (applied.code === 0) {
-    const settled = await settleBackup(run, applying.backup);
-    return outcomeOf(run, "done", settled);
-  }
+  if (applied.code === 0) return outcomeOf(run, "done", await settleBackup(run, applying));
   const cause = failure(stashApplyArgs, applied);
   // git checks for files in the way before it writes anything, so the snapshot can go back to waiting.
   if (applied.code !== -1 && blockedBy(applied.stderr) !== "other") {
-    const back = await moveBackup(run, applying.backup, "saved");
-    if (!back.failed) return outcomeOf(run, "saved", { backup: back.backup, failed: cause });
+    const back = await moveBack(applying);
+    if (!back.failed) return outcomeOf(run, backOutcome, { backup: back.backup, failed: cause });
   }
   if (applied.code !== -1) {
     const unmerged = await readUnmerged(run);
     if (!unmerged.failed && unmerged.entries.length > 0) {
-      const restoring = await moveBackup(run, applying.backup, "restoring");
+      const restoring = await moveBackup(run, applying, "restoring");
       if (restoring.failed) {
-        return outcomeOf(run, "uncertain", { conflicts: unmerged.entries, backup: applying.backup, failed: restoring.failed });
+        return outcomeOf(run, "uncertain", { conflicts: unmerged.entries, backup: applying, failed: restoring.failed });
       }
       return outcomeOf(run, "restore-conflicts", { conflicts: unmerged.entries, backup: restoring.backup });
     }
   }
-  const settled = await settleApplying(run, applying.backup);
+  const settled = await settleApplying(run, applying);
   return outcomeOf(run, settled.outcome, { backup: settled.backup, failed: cause });
 }
 
@@ -651,19 +671,309 @@ async function sequence(run, op, action, isDir) {
 
 export const endOp = (run, op, action, isDir) => sequence(run, op, action, isDir);
 
-export async function readBackups(run) {
-  const args = ["for-each-ref", "--sort=-committerdate", "--format=%(refname)%00%(objectname)", "refs/aidea/apply/"];
+// ---- discarding: reset, Force Checkout, drop commit and the backups of discarded changes ----
+
+async function readRefs(run, prefix, parse) {
+  const args = ["for-each-ref", "--sort=-committerdate", "--format=%(refname)%00%(objectname)", prefix];
   const listed = await run(args);
-  if (failed(listed)) return [];
-  return listed.stdout
+  if (failed(listed)) return { ok: false, failed: failure(args, listed) };
+  const items = listed.stdout
     .split("\n")
     .filter(Boolean)
     .map((line) => {
       const [ref, hash] = line.split("\0");
-      const info = backupInfo(ref);
+      const info = parse(ref);
       return info ? { ref, hash, ...info } : null;
     })
     .filter(Boolean);
+  return { ok: true, items };
+}
+
+// A failed read is never an empty list: callers that write must not act on "no backups" they did not see.
+export const readBackupRefs = (run) => readRefs(run, "refs/aidea/apply/", backupInfo);
+export const readDiscarded = (run) => readRefs(run, "refs/aidea/discarded/", discardedInfo);
+
+export async function freshStart(run, head, isDir) {
+  const now = await readHead(run);
+  if (!sameHead(now, head)) return { ok: false, outcome: "moved" };
+  const start = await cleanStart(run, isDir);
+  if (start.failed) return { ok: false, outcome: "failed", failed: start.failed };
+  if (!start.clean) return { ok: false, outcome: "not-clean" };
+  const backups = await readBackupRefs(run);
+  if (!backups.ok) return { ok: false, outcome: "failed", failed: backups.failed };
+  if (backups.items.some((backup) => backup.phase !== "saved")) return { ok: false, outcome: "not-clean" };
+  return { ok: true };
+}
+
+export async function reconcileDuplicates(run, duplicates) {
+  const settled = [];
+  const conflicts = [];
+  for (const pair of duplicates) {
+    // The pair may have been read before an operation that moved the apply/ ref on; then discarded/ is the only copy left.
+    const kept = await run(["rev-parse", "-q", "--verify", pair.apply.ref]);
+    if (failed(kept) || kept.stdout.trim() !== pair.apply.hash) {
+      conflicts.push(pair);
+      continue;
+    }
+    const dropped = await run(dropBackupArgs(pair.discarded));
+    (failed(dropped) ? conflicts : settled).push(pair);
+  }
+  return { settled, conflicts };
+}
+
+// Only the first of the two ref changes carries an old value: moving towards applying/ must never land on a name that is
+// already taken, while moving back has to be able to finish a move that was interrupted.
+async function moveToApplying(run, backup) {
+  const to = makeBackup("applying", backup.op, backup.token, backup.hash);
+  const addArgs = ["update-ref", to.ref, backup.hash, ""];
+  const added = await run(addArgs);
+  if (failed(added)) return { failed: failure(addArgs, added) };
+  const dropArgs = dropBackupArgs(backup);
+  const dropped = await run(dropArgs);
+  if (failed(dropped)) return { failed: failure(dropArgs, dropped) };
+  return { backup: to };
+}
+
+async function moveToDiscarded(run, backup) {
+  const to = { ref: discardedRef(backup.op, backup.token), hash: backup.hash, op: backup.op, token: backup.token };
+  const addArgs = ["update-ref", to.ref, backup.hash];
+  const added = await run(addArgs);
+  if (failed(added)) return { failed: failure(addArgs, added) };
+  const dropArgs = dropBackupArgs(backup);
+  const dropped = await run(dropArgs);
+  if (failed(dropped)) return { failed: failure(dropArgs, dropped) };
+  return { backup: to };
+}
+
+export async function deleteDiscarded(run, backup) {
+  const args = dropBackupArgs(backup);
+  const dropped = await run(args);
+  return { ok: !failed(dropped), failed: failed(dropped) ? failure(args, dropped) : null };
+}
+
+async function readListing(run, args) {
+  const result = await run(args);
+  if (failed(result)) return { ok: false, failed: failure(args, result) };
+  // Herdr's exec has no truncation marker, so a listing this large cannot be trusted to be complete.
+  if (outputMayBeCut(result.stdout)) {
+    return { ok: false, failed: failure(args, { code: -1, stdout: "", stderr: "The output is too large to be sure it is complete" }) };
+  }
+  return { ok: true, stdout: result.stdout };
+}
+
+const treeEntry = (entry) => {
+  const tab = entry.indexOf("\t");
+  return { mode: entry.slice(0, tab).split(" ")[0], path: entry.slice(tab + 1) };
+};
+
+export async function untrackedInTheWay(run, target) {
+  const othersArgs = ["ls-files", "--others", "--directory", "--no-empty-directory", "-z"];
+  const others = await readListing(run, othersArgs);
+  if (!others.ok) return others;
+  const staged = await readListing(run, ["ls-files", "--stage", "-z"]);
+  if (!staged.ok) return staged;
+  // Neither the untracked listing nor `git stash create` sees inside a submodule, so each one counts as a nested repo.
+  const indexLinks = new Set(names(staged.stdout).map(treeEntry).filter((e) => e.mode === "160000").map((e) => `${e.path}/`));
+  const untracked = [...new Set([...names(others.stdout), ...indexLinks])];
+  if (untracked.length === 0) return { ok: true, paths: [] };
+
+  const tree = await readListing(run, ["ls-tree", "-r", "-z", "--full-tree", target]);
+  if (!tree.ok) return tree;
+  const entries = names(tree.stdout).map(treeEntry);
+  const targetPaths = {
+    paths: entries.filter((e) => e.mode !== "160000").map((e) => e.path),
+    gitlinks: entries.filter((e) => e.mode === "160000").map((e) => e.path),
+  };
+
+  const first = pathClashes(untracked, targetPaths);
+  const found = new Set(first.clashes);
+  const expand = [];
+  for (const entry of first.expand) (indexLinks.has(entry) ? found.add(entry) : expand.push(entry));
+  // One round only: git lists a nested repo inside an expanded folder as a folder again, and that is not opened further.
+  for (const dir of expand) {
+    const inside = await readListing(run, ["ls-files", "--others", "-z", "--", literal(dir)]);
+    if (!inside.ok) return inside;
+    const second = pathClashes(names(inside.stdout), targetPaths);
+    for (const entry of [...second.clashes, ...second.expand]) found.add(entry);
+  }
+  return { ok: true, paths: [...found] };
+}
+
+// The command's exit code does not say whether the working tree was touched, so a backup goes only when HEAD and both
+// trees are provably as before.
+export async function settleDiscard(run, backup, head) {
+  const now = await readHead(run);
+  if (!sameHead(now, head)) return { kept: true };
+  const check = await sameAsBackup(run, backup.hash);
+  if (check.failed || !check.same) return { kept: true };
+  const dropped = await run(dropBackupArgs(backup));
+  return { kept: failed(dropped) };
+}
+
+async function keepDiscarded(run, op, token) {
+  const createArgs = ["stash", "create", `aidea: before ${op}`];
+  const created = await run(createArgs);
+  if (failed(created)) return { failed: failure(createArgs, created) };
+  const hash = created.stdout.trim();
+  if (!hash) return { backup: null };
+  const backup = { ref: discardedRef(op, token), hash, op, token };
+  // The empty old value refuses to overwrite a backup that already has this name.
+  const keepArgs = ["update-ref", backup.ref, hash, ""];
+  const kept = await run(keepArgs);
+  if (failed(kept)) return { failed: failure(keepArgs, kept) };
+  return { backup };
+}
+
+const startRefusal = (run, start) => outcomeOf(run, start.outcome, { failed: start.failed ?? null });
+
+export async function resetTo(run, { hash, mode, head, token }, isDir) {
+  const start = await freshStart(run, head, isDir);
+  if (!start.ok) return startRefusal(run, start);
+
+  let backup = null;
+  if (mode === "hard") {
+    const clash = await untrackedInTheWay(run, hash);
+    if (!clash.ok) return outcomeOf(run, "failed", { failed: clash.failed });
+    if (clash.paths.length > 0) return outcomeOf(run, "untracked", { paths: clash.paths });
+    const kept = await keepDiscarded(run, "reset", token);
+    if (kept.failed) return outcomeOf(run, "failed", { failed: kept.failed });
+    backup = kept.backup;
+  }
+
+  const shown = resetArgs(mode, hash);
+  const result = await run(noRecurse(shown));
+  if (result.code === 0) return outcomeOf(run, "done", { was: head.hash, backup: backup && { ...backup, kept: true } });
+
+  let outcome = "failed";
+  const untrackedStop = /Untracked working tree file/.test(result.stderr);
+  if (mode === "keep" && !untrackedStop && /not uptodate|would be overwritten/.test(result.stderr)) outcome = "blocked";
+  let kept = true;
+  if (backup && result.code !== -1) kept = (await settleDiscard(run, backup, head)).kept;
+  return outcomeOf(run, outcome, { failed: failure(shown, result), backup: backup && { ...backup, kept } });
+}
+
+const refName = (name, prefix) => (name.startsWith("refs/") ? name : `${prefix}${name}`);
+
+export async function refsUnchanged(run, { local, remote, localHash, remoteHash }) {
+  const read = async (ref) => {
+    const result = await run(["rev-parse", "-q", "--verify", `${ref}^{commit}`]);
+    return result.code === 0 ? result.stdout.trim() : null;
+  };
+  if ((await read(refName(local, "refs/heads/"))) !== localHash) return false;
+  if (!remote) return false;
+  return (await read(refName(remote, "refs/remotes/"))) === remoteHash;
+}
+
+const validForcePlan = (plan) => Boolean(plan)
+  && Array.isArray(plan.steps)
+  && plan.steps.length > 0
+  && Array.isArray(plan.steps[0])
+  && plan.steps[0].length > 0
+  && Array.isArray(plan.targets)
+  && plan.targets.length > 0;
+
+export async function forceCheckout(run, plan, { head, token }, isDir) {
+  const refuse = (outcome, fields = {}) => outcomeOf(run, outcome, { switched: false, ...fields });
+  // The untracked-file check works from the targets; a plan without them must not get around it.
+  if (!validForcePlan(plan)) {
+    return refuse("failed", { failed: failure(null, thrown(new Error("The checkout plan has no steps or no targets to check"))) });
+  }
+  const start = await freshStart(run, head, isDir);
+  if (!start.ok) return refuse(start.outcome, { failed: start.failed ?? null });
+  if (plan.expect) {
+    // Both refs are checked or nothing is: a half check would let a moved remote branch through unnoticed.
+    if (!plan.expect.remoteRef || !plan.moves) {
+      return refuse("failed", { failed: failure(null, thrown(new Error("The checkout plan lacks the refs to verify"))) });
+    }
+    const same = await refsUnchanged(run, {
+      local: plan.moves,
+      remote: plan.expect.remoteRef,
+      localHash: plan.expect.local,
+      remoteHash: plan.expect.remote,
+    });
+    if (!same) return refuse("changed");
+  }
+
+  const paths = [];
+  for (const target of plan.targets) {
+    const clash = await untrackedInTheWay(run, target);
+    if (!clash.ok) return refuse("failed", { failed: clash.failed });
+    for (const path of clash.paths) if (!paths.includes(path)) paths.push(path);
+  }
+  if (paths.length > 0) return refuse("untracked", { paths });
+
+  const kept = await keepDiscarded(run, "checkout", token);
+  if (kept.failed) return refuse("failed", { failed: kept.failed });
+  const backup = kept.backup;
+
+  const ran = await runPlan(run, forcePlan(plan));
+  if (ran.ok) return outcomeOf(run, "done", { switched: true, backup: backup && { ...backup, kept: true } });
+  const switched = ran.switched || !sameHead(ran.head, head);
+  let stays = true;
+  if (backup && ran.failedAt === 0 && ran.result.code !== -1) stays = (await settleDiscard(run, backup, head)).kept;
+  return outcomeOf(run, "failed", {
+    failed: failure(ran.command, ran.result),
+    failedAt: ran.failedAt,
+    switched,
+    backup: backup && { ...backup, kept: stays },
+  });
+}
+
+export async function restoreDiscarded(run, backup, isDir) {
+  const start = await cleanStart(run, isDir);
+  if (start.failed) return outcomeOf(run, "discarded", { backup, failed: start.failed });
+  if (!start.clean) return outcomeOf(run, "not-clean", { backup });
+  const applying = await moveToApplying(run, backup);
+  if (applying.failed) return outcomeOf(run, "discarded", { backup, failed: applying.failed });
+
+  return applyStashed(run, applying.backup, (from) => moveToDiscarded(run, from), "discarded");
+}
+
+const dropRefusal = (reason, fields = {}) => ({ ok: false, reason, ...fields });
+
+export async function dropChecks(run, { branch, hash }, isDir) {
+  const head = await readHead(run);
+  if (head.kind !== "branch" || head.branch !== branch) return dropRefusal("moved");
+  const start = await freshStart(run, head, isDir);
+  if (!start.ok) return dropRefusal(start.outcome, start.failed ? { failed: start.failed } : {});
+
+  const ancestorArgs = ["merge-base", "--is-ancestor", hash, head.hash];
+  const ancestor = await run(ancestorArgs);
+  if (ancestor.code === 1) return dropRefusal("not-ancestor");
+  if (ancestor.code !== 0) return dropRefusal("failed", { failed: failure(ancestorArgs, ancestor) });
+
+  const containingArgs = ["for-each-ref", "--format=%(refname:lstrip=2)", "--contains", hash, "refs/remotes"];
+  const remotesArgs = ["remote"];
+  const containing = await run(containingArgs);
+  if (failed(containing)) return dropRefusal("failed", { failed: failure(containingArgs, containing) });
+  const remotes = await run(remotesArgs);
+  if (failed(remotes)) return dropRefusal("failed", { failed: failure(remotesArgs, remotes) });
+  const protectedBy = protectedIn(containing.stdout.split("\n").filter(Boolean), remotes.stdout.split("\n").filter(Boolean));
+  if (protectedBy) return dropRefusal("protected", { protectedBy });
+
+  const mergesArgs = ["rev-list", "--count", "--merges", `${hash}..${head.hash}`];
+  const merges = await run(mergesArgs);
+  if (failed(merges)) return dropRefusal("failed", { failed: failure(mergesArgs, merges) });
+  if (Number(merges.stdout.trim()) > 0) return dropRefusal("merges");
+  return { ok: true, oldHead: head.hash };
+}
+
+export async function undoDrop(run, { oldHead, newHead, branch }, isDir) {
+  const head = await readHead(run);
+  if (head.kind !== "branch" || head.branch !== branch || head.hash !== newHead) return outcomeOf(run, "changed");
+  const start = await freshStart(run, head, isDir);
+  if (!start.ok) return outcomeOf(run, start.outcome === "failed" ? "failed" : "changed", { failed: start.failed ?? null });
+
+  const quietArgs = ["diff", "--cached", "--quiet"];
+  const quiet = await run(quietArgs);
+  // `reset --keep` puts the index back to the commit, so a version that exists only in the index would be lost.
+  if (quiet.code === 1) return outcomeOf(run, "staged");
+  if (quiet.code !== 0) return outcomeOf(run, "failed", { failed: failure(quietArgs, quiet) });
+
+  const keepArgs = ["reset", "--keep", oldHead];
+  const kept = await run(noRecurse(keepArgs));
+  if (failed(kept)) return outcomeOf(run, "failed", { failed: failure(keepArgs, kept) });
+  return outcomeOf(run, "done");
 }
 
 // ---- three-way merge window ----

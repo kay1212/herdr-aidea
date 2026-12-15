@@ -5,7 +5,7 @@ import { readTextFile, writeTextFile } from "herdr";
 import * as G from "./git.js";
 import {
   menuItems, chooseMenuItem, noticeButtons, submitBranchName, closeBranchBar, progressPanel, progressButtons, conflictFiles,
-  queryAncestry, ancestryOf,
+  queryAncestry, ancestryOf, answerPending,
 } from "./gitactions.js";
 
 const SCRIPT = ".git/aidea-script.json";
@@ -69,12 +69,21 @@ function press(item, cx) {
   return null;
 }
 
+// While a script runs the menu only records the question; this step gives the answer the window would have sent.
+function answer(view, repo, kinds, reply, cx) {
+  const pending = view.pending;
+  if (!pending || !kinds.includes(pending.kind) || pending.root !== repo.root) return null;
+  view.pending = null;
+  if (reply) answerPending(view, repo, pending, reply, cx);
+  return pending;
+}
+
 // The menu reads the answer from the repo, and a script clicks without the right-click that normally starts the query.
 async function awaitAncestry(view, repo, hash, cx) {
   if (!repo.head?.hash) return null;
   queryAncestry(view, repo, hash, cx);
   const deadline = Date.now() + SETTLE_TIMEOUT;
-  while (ancestryOf(repo, hash) === undefined) {
+  while (ancestryOf(repo, hash)?.ancestor === undefined) {
     if (Date.now() >= deadline) return `timed out after ${SETTLE_TIMEOUT / 1000} s waiting for the check of whether ${hash.slice(0, 7)} is already in HEAD`;
     await cx.sleep(POLL_MS);
   }
@@ -127,6 +136,13 @@ async function runStep(view, repo, step, cx) {
   if ("button" in step) {
     const found = G.pickLabel([...noticeButtons(view, repo), ...progressButtons(view, repo), ...view.headerButtons()], step.button);
     return found.error ? `button: ${found.error}` : press(found.item, cx);
+  }
+  if ("reset" in step) {
+    const reply = step.reset === null ? null : { mode: step.reset };
+    return answer(view, repo, ["reset"], reply, cx) ? null : "no Reset Current Branch to Here… is waiting for an answer";
+  }
+  if ("confirm" in step) {
+    return answer(view, repo, ["drop", "deleteBackup"], step.confirm ? {} : null, cx) ? null : "no Drop Commit or Delete Backup is waiting for an answer";
   }
   if ("conflict" in step) {
     const file = conflictFiles(view, repo).find((f) => f.path === step.conflict);
