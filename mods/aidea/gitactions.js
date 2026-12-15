@@ -380,7 +380,7 @@ function askReset(view, repo, target) {
     kind: "reset", token: id, root: repo.root, hash: target.hash,
     head: { kind: head.kind, branch: head.branch ?? null, hash: head.hash }, at: Date.now(),
   }, {
-    width: 560, height: 520,
+    kind: "window", key: "aidea-reset", width: 560, height: 520,
     props: {
       view: "reset", token: id, branch: head.kind === "branch" ? head.branch : null, head: head.hash,
       hash: target.hash, subject: commit?.subject ?? "", author: commit?.author ?? "", mode: view.resetMode ?? "mixed",

@@ -47,8 +47,23 @@ export class ResetView {
       })
       .child(div().font_semibold().text_color(t.foreground).child(m.name))
       .child(div().text_size(12).text_color(t.muted).child(m.text));
+    // Everything below the title row stops the press, so only the title row drags the window.
+    const title = h_flex().flex_none().items_center().gap(8).px(18).pt(18).pb(6)
+      .child(div().flex_1().min_w(0).truncate().whitespace_nowrap().text_size(15).font_semibold().text_color(t.foreground).child("Git Reset"))
+      .child(div().flex_none().text_size(11).text_color(t.dim).child("Esc"));
+    const body = v_flex().flex_1().min_h(0).px(18).pt(6).pb(18).gap(12)
+      .on_mouse_down("left", (_e, cx) => {
+        this.handle.focus();
+        cx.stop_propagation();
+      })
+      .child(div().min_w(0).truncate().whitespace_nowrap().text_color(t.foreground).child(line))
+      .child(div().text_color(t.muted).child("This will reset the current branch head to the selected commit, and update the working tree and the index according to the selected mode:"))
+      .child(v_flex().flex_1().min_h(0).overflow_hidden().gap(4).children(MODES.map(option)))
+      .child(h_flex().flex_none().justify_end().gap(8).text_size(12)
+        .child(button("aidea-reset-no", "Cancel", t.raised, t.foreground, () => this.cancel()))
+        .child(button("aidea-reset-yes", "Reset", t.solid, t.solid_foreground, () => this.confirm())));
     return v_flex().id("aidea-reset").track_focus(this.handle).size_full().min_h(0).overflow_hidden().rounded(10).border_1().border_color(t.border)
-      .bg(t.popover).p(18).gap(12).text_size(13)
+      .bg(t.popover).text_size(13)
       .on_key_down((e, cx) => {
         const k = e.keystroke;
         const hit = MODES.findIndex((m) => m.key === k);
@@ -61,14 +76,7 @@ export class ResetView {
         cx.stop_propagation();
         cx.notify();
       })
-      .child(h_flex().items_center().gap(8)
-        .child(div().flex_1().min_w(0).truncate().whitespace_nowrap().text_size(15).font_semibold().text_color(t.foreground).child("Git Reset"))
-        .child(div().flex_none().text_size(11).text_color(t.dim).child("Esc")))
-      .child(div().min_w(0).truncate().whitespace_nowrap().text_color(t.foreground).child(line))
-      .child(div().text_color(t.muted).child("This will reset the current branch head to the selected commit, and update the working tree and the index according to the selected mode:"))
-      .child(v_flex().flex_1().min_h(0).overflow_hidden().gap(4).children(MODES.map(option)))
-      .child(h_flex().flex_none().justify_end().gap(8).text_size(12)
-        .child(button("aidea-reset-no", "Cancel", t.raised, t.foreground, () => this.cancel()))
-        .child(button("aidea-reset-yes", "Reset", t.solid, t.solid_foreground, () => this.confirm())));
+      .child(title)
+      .child(body);
   }
 }
