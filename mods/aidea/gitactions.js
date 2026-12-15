@@ -121,8 +121,10 @@ function finish(view, repo, cx) {
 }
 
 // Whatever happens inside, the lock taken by begin() is released, or every operation would stay disabled for good.
-async function guarded(view, repo, cx, body) {
+// With a label the lock is taken inside the try, so even a begin() whose notify fails cannot leave it held.
+async function guarded(view, repo, cx, body, label = null) {
   try {
+    if (label !== null) begin(view, repo, label, cx);
     await body();
   } catch (e) {
     repo.notice = crashNotice(view, repo, e);
@@ -412,16 +414,25 @@ function askDeleteBackup(view, repo, backup) {
 }
 
 // The caller has matched the answer to `view.pending` and cleared it; `repo` is the one the question was asked in.
+// The panel's render is one caller: a spawned task's first step would run inside that render, where begin() notifying
+// left the lock held for good. The sleep moves the flow out of the render, as takeConfirm does.
 export function answerPending(view, repo, pending, answer, cx) {
   if (pending.kind === "reset") {
     if (!RESET_MODES.includes(answer?.mode)) return;
     view.resetMode = answer.mode;
-    cx.spawn(async (cx) => resetFlow(view, cx, repo, { hash: pending.hash, head: pending.head, mode: answer.mode }));
+    afterRender(cx, (cx) => resetFlow(view, cx, repo, { hash: pending.hash, head: pending.head, mode: answer.mode }));
   } else if (pending.kind === "drop") {
-    cx.spawn(async (cx) => dropFlow(view, cx, repo, pending.request));
+    afterRender(cx, (cx) => dropFlow(view, cx, repo, pending.request));
   } else if (pending.kind === "deleteBackup") {
-    cx.spawn(async (cx) => deleteBackupFlow(view, cx, repo, pending.backup));
+    afterRender(cx, (cx) => deleteBackupFlow(view, cx, repo, pending.backup));
   }
+}
+
+function afterRender(cx, flow) {
+  cx.spawn(async (cx) => {
+    await cx.sleep(1);
+    await flow(cx);
+  });
 }
 
 // An answer can arrive long after its window opened; whatever started since must not be run over without a word.
@@ -535,12 +546,11 @@ async function runSteps(view, cx, repo, plan, label, { changed = null } = {}) {
 
 async function force(view, cx, repo, req) {
   if (locked(view, repo)) return;
-  begin(view, repo, `Force Checkout to ${req.label}`, cx);
   await guarded(view, repo, cx, async () => {
     // A new backup name on every press: gitflow refuses to reuse one, so a retry cannot overwrite an earlier backup.
     const res = await forceCheckout(gitRunner(repo.root), req.plan, { head: req.head, token: token() }, isDir(repo.root));
     showForced(repo, req, res);
-  });
+  }, `Force Checkout to ${req.label}`);
 }
 
 function showForced(repo, req, res) {
@@ -593,7 +603,6 @@ function chooseNotice(view, repo, choice) {
 async function rebaseOntoFlow(view, cx, repo, choice, { saved = false } = {}) {
   if (locked(view, repo)) return;
   const req = { op: "rebase", args: rebaseOntoArgs(choice.remoteHash, choice.local), label: choice.remote };
-  begin(view, repo, commandText(req.args), cx);
   await guarded(view, repo, cx, async () => {
     const run = gitRunner(repo.root);
     if (!(await sameRefs(run, choice))) {
@@ -608,20 +617,19 @@ async function rebaseOntoFlow(view, cx, repo, choice, { saved = false } = {}) {
       retry: (cx) => cx.spawn(async (cx) => rebaseOntoFlow(view, cx, repo, choice, { saved: true })),
       retryTooltip: elsewhere ? `Your changes will be put back on ${choice.local}.` : null,
     });
-  });
+  }, commandText(req.args));
 }
 
 async function dropLocalFlow(view, cx, repo, choice) {
   if (locked(view, repo)) return;
   const plan = dropLocalPlan(choice);
-  begin(view, repo, commandText(plan.steps[0]), cx);
   await guarded(view, repo, cx, async () => {
     if (!(await sameRefs(gitRunner(repo.root), choice))) {
       repo.notice = notice("error", changedText(choice));
       return;
     }
     await runSteps(view, cx, repo, plan, choice.local, { changed: changedText(choice) });
-  });
+  }, commandText(plan.steps[0]));
 }
 
 function token() {
@@ -859,7 +867,6 @@ function dropRefusalLines(request, checked) {
 async function dropFlow(view, cx, repo, request, { saved = false } = {}) {
   if (refusedWhileLocked(view, repo, "Could not Drop Commit", [NOT_CLEAN])) return;
   const req = { op: "rebase", args: dropArgs(request.hash), label: short(request.hash) };
-  begin(view, repo, commandText(req.args), cx);
   await guarded(view, repo, cx, async () => {
     const run = gitRunner(repo.root);
     const checked = await dropChecks(run, request, isDir(repo.root));
@@ -869,7 +876,7 @@ async function dropFlow(view, cx, repo, request, { saved = false } = {}) {
     }
     const res = await executeApply(repo, run, req, { saved });
     showDropped(view, repo, request, req, res, checked.oldHead);
-  });
+  }, commandText(req.args));
 }
 
 // Undo is offered only when the drop finished in one go and nothing is left waiting in a backup.
@@ -899,14 +906,13 @@ function showDropped(view, repo, request, req, res, oldHead) {
 
 async function undoFlow(view, cx, repo, args) {
   if (locked(view, repo)) return;
-  begin(view, repo, "Undo", cx);
   await guarded(view, repo, cx, async () => {
     const res = await undoDrop(gitRunner(repo.root), args, isDir(repo.root));
     if (res.outcome === "done") repo.status = "Drop undone";
     else if (res.outcome === "changed") repo.notice = notice("error", "Cannot undo drop", ["Repository has already been changed"]);
     else if (res.outcome === "staged") repo.notice = notice("error", "Cannot undo drop", ["Unstage or commit the staged changes first"]);
     else repo.notice = notice("error", "Undo drop failed", res.failed ? failureLines(res.failed) : []);
-  });
+  }, "Undo");
 }
 
 async function applyFlow(view, cx, repo, req, { saved = false } = {}) {
@@ -1207,12 +1213,11 @@ const headName = (head) => (head.kind === "branch" ? head.branch : "HEAD");
 
 async function resetFlow(view, cx, repo, req) {
   if (refusedWhileLocked(view, repo, NOT_CLEAN)) return;
-  begin(view, repo, commandText(resetArgs(req.mode, req.hash)), cx);
   await guarded(view, repo, cx, async () => {
     // A new backup name on every attempt: gitflow refuses to reuse one, so a retry cannot overwrite an earlier backup.
     const res = await resetTo(gitRunner(repo.root), { ...req, token: token() }, isDir(repo.root));
     showReset(view, repo, req, res);
-  });
+  }, commandText(resetArgs(req.mode, req.hash)));
 }
 
 function showReset(view, repo, req, res) {
@@ -1250,20 +1255,18 @@ const currentDiscarded = (repo, backup) => !backupsBlocked(repo)
 
 async function restoreDiscardedFlow(view, cx, repo, backup) {
   if (locked(view, repo) || !currentDiscarded(repo, backup)) return;
-  begin(view, repo, "Restore Changes", cx);
   await guarded(view, repo, cx, async () => {
     showRestored(repo, asRestored(await restoreDiscarded(gitRunner(repo.root), backup, isDir(repo.root))));
-  });
+  }, "Restore Changes");
 }
 
 async function deleteBackupFlow(view, cx, repo, backup) {
   if (refusedWhileLocked(view, repo, NOT_CLEAN) || !currentDiscarded(repo, backup)) return;
-  begin(view, repo, "Delete Backup", cx);
   await guarded(view, repo, cx, async () => {
     // The hash goes along, so a backup replaced since the question was asked stays.
     const res = await deleteDiscarded(gitRunner(repo.root), backup);
     if (!res.ok) repo.notice = notice("error", "Delete Backup failed.", failureLines(res.failed));
-  });
+  }, "Delete Backup");
 }
 
 async function readEntries(run, root) {
