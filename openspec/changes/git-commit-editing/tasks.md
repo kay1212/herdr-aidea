@@ -1,9 +1,9 @@
 ## 1. 探針：修飾鍵與多行輸入（實機，其餘任務建在它的結果上）
 
-- [ ] 1.1 在 `gitview.js` 暫時加探針：清單外層容器的 `on_mouse_down("left")` 記下 `modifiers` 與時間，`on_item_click` 與 `on_item_secondary_click` 各記一筆，三者的先後與修飾鍵寫進狀態列；安裝前先問 Kay，在丟棄式 repo 上請 Kay 一般點、cmd-點、shift-點、cmd-shift-點、右鍵各幾次（design D1）
-- [ ] 1.2 依 1.1 的結果選定主案、備案 A 或備案 B（design D1）；都不行就停下來回報 Kay，這次只做 `Edit Commit Message…`（跳過第 2、3 組的多選部分、5.3 的多選部分、5.5 與 5.6 的多選部分；5.3 的單選部分照做，否則 `Edit Commit Message…` 沒有入口）
-- [ ] 1.3 暫時的 `messageview.js` 探針：`TextareaState` 在 `init` 建立、`focus()`、`set_selected_range({ start: 0, end: 0 })`，記下 `Enter`、`Shift+Enter`、`Cmd+Enter`、`Esc` 各自觸發的是 `submit`（帶哪些修飾鍵）、換行還是根節點的 `on_key_down`；以 200 KiB 的預設訊息開一次確認 props 傳得過去（design D8）
-- [ ] 1.4 拿掉探針，結果（事件順序、選定的做法、`Textarea` 的按鍵）寫進 `docs/internals.md`
+- [x] 1.1 在 `gitview.js` 暫時加探針：清單外層容器的 `on_mouse_down("left")` 記下 `modifiers` 與時間，`on_item_click` 與 `on_item_secondary_click` 各記一筆，三者的先後與修飾鍵寫進狀態列；安裝前先問 Kay，在丟棄式 repo 上請 Kay 一般點、cmd-點、shift-點、cmd-shift-點、右鍵各幾次（design D1）
+- [x] 1.2 依 1.1 的結果選定主案、備案 A 或備案 B（design D1）；都不行就停下來回報 Kay，這次只做 `Edit Commit Message…`（跳過第 2、3 組的多選部分、5.3 的多選部分、5.5 與 5.6 的多選部分；5.3 的單選部分照做，否則 `Edit Commit Message…` 沒有入口）
+- [x] 1.3 暫時的 `messageview.js` 探針：`TextareaState` 在 `init` 建立、`focus()`、`set_selected_range({ start: 0, end: 0 })`，記下 `Enter`、`Shift+Enter`、`Cmd+Enter`、`Esc` 各自觸發的是 `submit`（帶哪些修飾鍵）、換行還是根節點的 `on_key_down`；以 200 KiB 的預設訊息開一次確認 props 傳得過去（design D8）
+- [x] 1.4 拿掉探針，結果（事件順序、選定的做法、`Textarea` 的按鍵）寫進 `docs/internals.md`
 
 ## 2. 純邏輯（`mods/aidea/git.js`、`tests/git.test.mjs`、`tests/gitscript.test.mjs`）
 
