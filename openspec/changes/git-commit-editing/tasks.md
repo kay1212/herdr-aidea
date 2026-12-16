@@ -7,8 +7,8 @@
 
 ## 2. 純邏輯（`mods/aidea/git.js`、`tests/git.test.mjs`、`tests/gitscript.test.mjs`）
 
-- [ ] 2.1 先寫測試：`pickClick`、`pickRetain`、`pickedOf`；`commitMenuState` 的 `reword` 與多選時前五項停用；`selectionShape`（以已載入的父提交同步算，不相鄰時 `oldest`／`newest` 是 `null`）、`parseParents`、`selectionMenuState`（D2 兩張表每一列與順序）；`parseCommitObject`、`rewriteBlock`（含作者行不是 UTF-8）；`cleanMessage`（只去空格、`\t`、`\r`）；`squashMessage`；`messageSweep`（含 `message: null`）與 `clearIfSame`（含接到答案後、清除前另一份答案寫入的交錯，過期清理對再讀的值重跑 `messageSweep`，接到的答案缺字串的 `token` 或數字的 `at` 時不清）；`withoutAction`（去掉 `reopen`、其餘不變、不改動傳入的物件）；`repoKeep`（含 `draft`；以 `dock.js` 的 `touch`／`pickEviction` 切換十個 repo，有草稿的不被淘汰，清掉後可以）；`rewriteMap`；`parseGitVersion` 與 `versionAtLeast`（`git version 2.50.1 (Apple Git-155)`、`2.39.5`、`2.40.0.windows.1`、讀不出）；UTF-8 位元組計數（與 `outputMayBeCut` 共用）；`dropArgs(hashes, oldest)` 與 `DROP_EDITOR`；完成訊息的主旨行（1、10、11 個）；`parseScript` 的 `with` 與 `message`（`null` 是 `{ message: null }`）；`scriptSnapshot` 的 `picked`、`question` 與傳入的 `notice`（design D1、D2、D3、D5、D6、D8、D9、D10、D11）
-- [ ] 2.2 實作，`node --test tests/git.test.mjs tests/gitscript.test.mjs` 全過
+- [x] 2.1 先寫測試：`pickClick`、`pickRetain`、`pickedOf`；`commitMenuState` 的 `reword` 與多選時前五項停用；`selectionShape`（以已載入的父提交同步算，不相鄰時 `oldest`／`newest` 是 `null`）、`parseParents`、`selectionMenuState`（D2 兩張表每一列與順序）；`parseCommitObject`、`rewriteBlock`（含作者行不是 UTF-8）；`cleanMessage`（只去空格、`\t`、`\r`）；`squashMessage`；`messageSweep`（含 `message: null`）與 `clearIfSame`（含接到答案後、清除前另一份答案寫入的交錯，過期清理對再讀的值重跑 `messageSweep`，接到的答案缺字串的 `token` 或數字的 `at` 時不清）；`withoutAction`（去掉 `reopen`、其餘不變、不改動傳入的物件）；`repoKeep`（含 `draft`；以 `dock.js` 的 `touch`／`pickEviction` 切換十個 repo，有草稿的不被淘汰，清掉後可以）；`rewriteMap`；`parseGitVersion` 與 `versionAtLeast`（`git version 2.50.1 (Apple Git-155)`、`2.39.5`、`2.40.0.windows.1`、讀不出）；UTF-8 位元組計數（與 `outputMayBeCut` 共用）；`dropArgs(hashes, oldest)` 與 `DROP_EDITOR`；完成訊息的主旨行（1、10、11 個）；`parseScript` 的 `with` 與 `message`（`null` 是 `{ message: null }`）；`scriptSnapshot` 的 `picked`、`question` 與傳入的 `notice`（design D1、D2、D3、D5、D6、D8、D9、D10、D11）
+- [x] 2.2 實作，`node --test tests/git.test.mjs tests/gitscript.test.mjs` 全過
 
 ## 3. 流程（`mods/aidea/gitflow.js`、`tests/gitflow.test.mjs`）
 
