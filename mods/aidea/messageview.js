@@ -9,6 +9,8 @@ export class MessageView {
     const initial = typeof p.message === "string" ? p.message : "";
     this.state = TextareaState.new({ value: initial });
     this.state.set_soft_wrap(true);
+    // Without a focusable root, a press on the title row focuses the pane behind the window.
+    this.handle = cx.focus_handle();
     this.state.focus();
     this.state.set_selected_range({ start: 0, end: 0 });
     cx.timer.after(120, () => this.state.focus());
@@ -84,7 +86,7 @@ export class MessageView {
         .child(button("aidea-message-no", "Cancel", t.raised, t.foreground, () => this.cancel()))
         .child(button("aidea-message-yes", "OK", t.solid, t.solid_foreground, () => this.confirm(this.current))
           .when(!ok, (el) => el.opacity(0.4).cursor_default())));
-    return v_flex().id("aidea-message").size_full().min_h(0).overflow_hidden().rounded(10).border_1().border_color(t.border)
+    return v_flex().id("aidea-message").track_focus(this.handle).size_full().min_h(0).overflow_hidden().rounded(10).border_1().border_color(t.border)
       .bg(t.popover).text_size(13)
       // Not stopped: Herdr drags the window by a press that reaches it.
       .on_mouse_down("left", (_e, cx2) => this.keepFocus(cx2))
