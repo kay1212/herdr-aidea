@@ -1,9 +1,11 @@
 // The flows that change the user's repository: plain checkout plans, Smart Checkout, Keep Changes, Roll Back,
-// cherry-pick, revert and merge with putting saved changes back, and reading and writing back a three-way merge.
+// cherry-pick, revert and merge with putting saved changes back, rewriting commits from git objects, and reading and
+// writing back a three-way merge.
 // `run(args, opts?)` executes git with the given arguments and resolves { code, stdout, stderr } without throwing.
 // Free of Herdr imports so it runs under `node --test`.
 import {
   FILE_MAX_LINES,
+  MESSAGE_LIMIT,
   acceptSteps,
   attrArgs,
   backupInfo,
@@ -14,6 +16,7 @@ import {
   blockedBy,
   blockedFiles,
   changedFilesArgs,
+  cleanMessage,
   conflictIdentity,
   discardedInfo,
   discardedRef,
@@ -29,6 +32,9 @@ import {
   mergeAvailability,
   outputMayBeCut,
   parseAttrs,
+  parseCommitObject,
+  parseGitVersion,
+  parseParents,
   parseUpstream,
   parseUnmerged,
   pathClashes,
@@ -36,9 +42,14 @@ import {
   resetArgs,
   resolvable,
   resolveArgs,
+  rewriteBlock,
+  rewriteMap,
+  selectionShape,
   sequenceArgs,
   unmergedPathArgs,
   upstreamConfigArgs,
+  utf8Length,
+  versionAtLeast,
 } from "./git.js";
 
 const BACKUP_PREFIX = "refs/aidea/smart-checkout/";
@@ -348,8 +359,9 @@ export async function inRebase(run, isDir) {
 
 const alreadyCurrent = (op, result) => (op === "rebase" ? /is up to date/ : /Already up to date/).test(`${result.stdout}\n${result.stderr}`);
 
-async function attempt(run, op, args, isDir) {
-  const result = await run(args);
+// `env` reaches the operation's own git call, so a retry after saving changes runs with the same variables.
+async function attempt(run, op, args, isDir, env = null) {
+  const result = await run(args, env ? { env } : undefined);
   if (result.code === 0) return { outcome: "done", upToDate: alreadyCurrent(op, result) };
   const cause = failure(args, result);
   if (result.code === -1) return { outcome: "failed", failed: cause };
@@ -376,8 +388,8 @@ async function attempt(run, op, args, isDir) {
   return { outcome: "failed", failed: cause };
 }
 
-export async function applyChange(run, { op, args, label }, isDir) {
-  const { outcome, ...fields } = await attempt(run, op, args, isDir);
+export async function applyChange(run, { op, args, label, env = null }, isDir) {
+  const { outcome, ...fields } = await attempt(run, op, args, isDir, env);
   return outcomeOf(run, outcome, { label, ...fields });
 }
 
@@ -516,12 +528,12 @@ async function applyStashed(run, applying, moveBack, backOutcome) {
   return outcomeOf(run, settled.outcome, { backup: settled.backup, failed: cause });
 }
 
-export async function applyWithChangesSaved(run, { op, args, label, token }, isDir) {
+export async function applyWithChangesSaved(run, { op, args, label, token, env = null }, isDir) {
   const createArgs = ["stash", "create", `aidea: before ${op} ${label}`];
   const created = await run(createArgs);
   if (failed(created)) return outcomeOf(run, "failed", { label, failed: failure(createArgs, created) });
   const hash = created.stdout.trim();
-  if (!hash) return applyChange(run, { op, args, label }, isDir);
+  if (!hash) return applyChange(run, { op, args, label, env }, isDir);
 
   const backup = makeBackup("saved", op, token, hash);
   const keepArgs = ["update-ref", backup.ref, hash];
@@ -544,7 +556,7 @@ export async function applyWithChangesSaved(run, { op, args, label, token }, isD
   // From here on a failure leaves the working tree alone: the backup in saved/ is the way back.
   if (failed(reset)) return outcomeOf(run, "failed", { label, backup, failed: failure(resetArgs, reset) });
 
-  const { outcome, ...fields } = await attempt(run, op, args, isDir);
+  const { outcome, ...fields } = await attempt(run, op, args, isDir, env);
   if (outcome === "conflicts" || outcome === "stopped") {
     return outcomeOf(run, "waiting", { label, conflicts: fields.conflicts ?? [], backup, failed: fields.failed ?? null });
   }
@@ -929,40 +941,332 @@ export async function restoreDiscarded(run, backup, isDir) {
   return applyStashed(run, applying.backup, (from) => moveToDiscarded(run, from), "discarded");
 }
 
-const dropRefusal = (reason, fields = {}) => ({ ok: false, reason, ...fields });
+// ---- editing commits: Edit Commit Message, Squash Commits, Drop Commits ----
 
-export async function dropChecks(run, { branch, hash }, isDir) {
-  const head = await readHead(run);
-  if (head.kind !== "branch" || head.branch !== branch) return dropRefusal("moved");
-  const start = await freshStart(run, head, isDir);
-  if (!start.ok) return dropRefusal(start.outcome, start.failed ? { failed: start.failed } : {});
+const refusal = (reason, fields = {}) => ({ ok: false, reason, ...fields });
+const linesOf = (stdout) => stdout.split("\n").filter(Boolean);
 
-  const ancestorArgs = ["merge-base", "--is-ancestor", hash, head.hash];
-  const ancestor = await run(ancestorArgs);
-  if (ancestor.code === 1) return dropRefusal("not-ancestor");
-  if (ancestor.code !== 0) return dropRefusal("failed", { failed: failure(ancestorArgs, ancestor) });
-
+async function protectedContaining(run, hash) {
   const containingArgs = ["for-each-ref", "--format=%(refname:lstrip=2)", "--contains", hash, "refs/remotes"];
-  const remotesArgs = ["remote"];
   const containing = await run(containingArgs);
-  if (failed(containing)) return dropRefusal("failed", { failed: failure(containingArgs, containing) });
+  if (failed(containing)) return { failed: failure(containingArgs, containing) };
+  const remotesArgs = ["remote"];
   const remotes = await run(remotesArgs);
-  if (failed(remotes)) return dropRefusal("failed", { failed: failure(remotesArgs, remotes) });
-  const protectedBy = protectedIn(containing.stdout.split("\n").filter(Boolean), remotes.stdout.split("\n").filter(Boolean));
-  if (protectedBy) return dropRefusal("protected", { protectedBy });
-
-  const mergesArgs = ["rev-list", "--count", "--merges", `${hash}..${head.hash}`];
-  const merges = await run(mergesArgs);
-  if (failed(merges)) return dropRefusal("failed", { failed: failure(mergesArgs, merges) });
-  if (Number(merges.stdout.trim()) > 0) return dropRefusal("merges");
-  return { ok: true, oldHead: head.hash };
+  if (failed(remotes)) return { failed: failure(remotesArgs, remotes) };
+  return { protectedBy: protectedIn(linesOf(containing.stdout), linesOf(remotes.stdout)) };
 }
 
-export async function undoDrop(run, { oldHead, newHead, branch }, isDir) {
+// Only the oldest rewritten commit is looked up: anything newer on a protected branch would have brought it along.
+async function rewrittenProtected(run, base, newHead) {
+  const args = ["rev-list", "--reverse", "--first-parent", base ? `${base}..${newHead}` : newHead];
+  const listed = await run(args);
+  if (failed(listed)) return { failed: failure(args, listed) };
+  const [oldest] = linesOf(listed.stdout);
+  return oldest ? protectedContaining(run, oldest) : { protectedBy: null };
+}
+
+// `head` left out (a drop) compares only the branch name, as Drop Commit always has.
+async function startsFrom(run, { branch, head }, isDir, changed) {
+  const now = await readHead(run);
+  if (now.kind !== "branch" || now.branch !== branch) return refusal(changed);
+  if (head !== undefined && now.hash !== head) return refusal(changed);
+  const start = await freshStart(run, now, isDir);
+  if (start.ok) return { ok: true, head: now };
+  if (start.outcome === "failed") return refusal("failed", { failed: start.failed });
+  return refusal(start.outcome === "moved" ? changed : start.outcome);
+}
+
+export async function editChecks(run, { branch, head, hashes, kind }, isDir) {
+  const changed = kind === "drop" ? "moved" : "changed";
+  if (kind !== "drop" && (head === null || head === undefined)) return refusal(changed);
+  const start = await startsFrom(run, { branch, head }, isDir, changed);
+  if (!start.ok) return start;
+  const tip = start.head.hash;
+  const single = hashes.length === 1;
+
+  const parentsArgs = ["rev-list", "--no-walk", "--parents", ...hashes];
+  const listed = await run(parentsArgs);
+  if (failed(listed)) return refusal("failed", { failed: failure(parentsArgs, listed) });
+  const shape = selectionShape(parseParents(listed.stdout), hashes);
+  // Only the message of a merge commit at HEAD can change: nothing after it has to be redone on top of two parents.
+  const merge = shape.merges.find((c) => !(kind === "reword" && c.hash === tip));
+  if (merge) return refusal("merge-commit", { hash: merge.hash, parents: merge.parents.length });
+  if (kind !== "reword" && shape.roots.length) return refusal("root", { hash: shape.roots[0].hash, parents: 0 });
+
+  let oldest = hashes[0];
+  if (single) {
+    const ancestorArgs = ["merge-base", "--is-ancestor", oldest, tip];
+    const ancestor = await run(ancestorArgs);
+    if (ancestor.code === 1) return refusal("not-ancestor");
+    if (ancestor.code !== 0) return refusal("failed", { failed: failure(ancestorArgs, ancestor) });
+  } else {
+    const outsideArgs = ["rev-list", "--count", ...hashes, `^${tip}`];
+    const outside = await run(outsideArgs);
+    if (failed(outside)) return refusal("failed", { failed: failure(outsideArgs, outside) });
+    if (Number(outside.stdout.trim()) > 0) return refusal("not-ancestor");
+    // On one line the octopus base is the oldest selected commit; off it, the fork point, which is not selected.
+    const octopusArgs = ["merge-base", "--octopus", ...hashes];
+    const octopus = await run(octopusArgs);
+    if (failed(octopus)) return refusal("failed", { failed: failure(octopusArgs, octopus) });
+    const found = octopus.stdout.trim();
+    if (!hashes.includes(found)) return refusal("merges");
+    oldest = shape.adjacent ? shape.oldest : found;
+  }
+
+  const guard = await protectedContaining(run, oldest);
+  if (guard.failed) return refusal("failed", { failed: guard.failed });
+  if (guard.protectedBy) return refusal("protected", { protectedBy: guard.protectedBy });
+
+  const mergesArgs = ["rev-list", "--count", "--merges", `${oldest}..${tip}`];
+  const merges = await run(mergesArgs);
+  if (failed(merges)) return refusal("failed", { failed: failure(mergesArgs, merges) });
+  if (Number(merges.stdout.trim()) > 0) return refusal("merges");
+  if (kind === "squash" && !shape.adjacent) return refusal("not-adjacent");
+  // A drop needs no chain: the rebase from the parent of the oldest replays the rest itself.
+  if (kind === "drop") return { ok: true, oldHead: tip, oldest };
+
+  const newest = single ? hashes[0] : shape.newest;
+  const chainArgs = ["rev-list", "--first-parent", "--reverse", `${newest}..${tip}`];
+  const chain = await run(chainArgs);
+  if (failed(chain)) return refusal("failed", { failed: failure(chainArgs, chain) });
+  return { ok: true, oldHead: tip, oldest, newest, chain: linesOf(chain.stdout) };
+}
+
+export const dropChecks = (run, { branch, hashes }, isDir) => editChecks(run, { branch, hashes, kind: "drop" }, isDir);
+
+// Decided only from the branch as read back: a non-zero exit can come after the swap took effect (a killed git, or a
+// reference-transaction hook that moved the branch on), so the exit code says nothing either way.
+async function swapBranch(run, branch, from, to, reflog) {
+  const args = ["update-ref", "-m", reflog, `refs/heads/${branch}`, to, from];
+  const result = await run(args);
+  if (result.code === 0) return { outcome: "done", updateRef: null };
+  const cause = failure(args, result);
+  const readArgs = ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`];
+  const reread = await run(readArgs);
+  const current = reread.code === 0 ? reread.stdout.trim() : "";
+  if (!current) return { outcome: "uncertain", current: null, failed: cause, rereadFailed: failure(readArgs, reread) };
+  // Compared with `from` first: when the rewrite came out identical, a branch that is still there did not move.
+  if (current === from) return { outcome: "failed", failed: cause };
+  if (current === to) return { outcome: "done", updateRef: cause };
+  return { outcome: "uncertain", current, failed: cause, rereadFailed: null };
+}
+
+const HOOK_STDIN_GIT = [2, 40, 0];
+const MISMATCH = "A rewritten commit did not come out as expected. Nothing was changed.";
+
+const blocked = (text) => ({ outcome: "refused", reason: "blocked", text });
+const failedWith = (cause, fields = {}) => ({ outcome: "failed", failed: cause, ...fields });
+const shFailure = (args, result) => failure(["sh", ...args], result);
+const withoutNewline = (stdout) => stdout.replace(/\n$/, "");
+
+async function rewriteSettings(run, io) {
+  const signArgs = ["config", "--type=bool", "--get", "commit.gpgSign"];
+  const sign = await run(signArgs);
+  if (sign.code !== 0 && sign.code !== 1) return { failed: failure(signArgs, sign) };
+
+  const encodingArgs = ["config", "--get", "i18n.commitEncoding"];
+  const encoding = await run(encodingArgs);
+  if (encoding.code !== 0 && encoding.code !== 1) return { failed: failure(encodingArgs, encoding) };
+  const value = encoding.code === 0 ? encoding.stdout.trim() : "";
+  // commit-tree writes an encoding header from this setting although the message it gets is UTF-8.
+  if (value && !/^utf-?8$/i.test(value)) return { text: `i18n.commitEncoding is ${value}; only UTF-8 is supported here.` };
+
+  const versionArgs = ["version"];
+  const version = await run(versionArgs);
+  if (failed(version)) return { failed: failure(versionArgs, version) };
+  const parsed = parseGitVersion(version.stdout);
+  let runHook = true;
+  // `git hook run --to-stdin` came with 2.40; before that a hook that would run must not be skipped silently.
+  if (!parsed || !versionAtLeast(parsed, HOOK_STDIN_GIT)) {
+    const pathArgs = ["rev-parse", "--git-path", "hooks/post-rewrite"];
+    const located = await run(pathArgs);
+    if (failed(located)) return { failed: failure(pathArgs, located) };
+    const checkArgs = ["-c", 'test -f "$1" && test -x "$1"', "sh", withoutNewline(located.stdout)];
+    const check = await io.sh(checkArgs);
+    if (check.code === 0) {
+      const found = version.stdout.trim().replace(/^git version /, "");
+      return { text: `This repository has a post-rewrite hook; running it here needs git 2.40 or later (found ${found}).` };
+    }
+    // Only a clear "no such executable file" counts as no hook; a check that could not run says nothing.
+    if (check.code !== 1) return { failed: shFailure(checkArgs, check) };
+    runHook = false;
+  }
+  return { sign: sign.code === 0 && sign.stdout.trim() === "true", runHook };
+}
+
+async function readCommit(run, hash) {
+  const args = ["cat-file", "commit", hash];
+  const result = await run(args);
+  if (failed(result)) return { failed: failure(args, result) };
+  const parsed = parseCommitObject(result.stdout);
+  const block = rewriteBlock(parsed, hash);
+  return block ? { text: block } : { commit: { hash, ...parsed } };
+}
+
+// Read back and compared because git may quietly change what it was given, such as spaces around an author name.
+async function writeCommit(run, spec, sign) {
+  const args = ["commit-tree", spec.tree, ...spec.parents.flatMap((p) => ["-p", p]), "-m", spec.message, ...(sign ? ["-S"] : [])];
+  const env = [`GIT_AUTHOR_NAME=${spec.author.name}`, `GIT_AUTHOR_EMAIL=${spec.author.email}`, `GIT_AUTHOR_DATE=@${spec.author.when}`];
+  const made = await run(args, { env });
+  if (failed(made)) return { failed: failure(args, made) };
+  const readArgs = ["cat-file", "commit", made.stdout.trim()];
+  const back = await run(readArgs);
+  if (failed(back)) return { failed: failure(readArgs, back) };
+  const got = parseCommitObject(back.stdout);
+  const same = got.tree === spec.tree
+    && sameList(got.parents, spec.parents)
+    && got.authorLine === spec.authorLine
+    && got.message === spec.message;
+  return same ? { hash: made.stdout.trim() } : { failed: failure(readArgs, back), mismatch: true };
+}
+
+const redo = (commit, parents, message = commit.message) => ({
+  tree: commit.tree,
+  parents,
+  author: commit.author,
+  authorLine: commit.authorLine,
+  message,
+});
+
+async function readAll(run, hashes) {
+  const commits = [];
+  for (const hash of hashes) {
+    const read = await readCommit(run, hash);
+    if (!read.commit) return read;
+    commits.push(read.commit);
+  }
+  return { commits };
+}
+
+const removeMap = (io, file) => io.sh(["-c", 'exec rm -f -- "$1"', "sh", file]);
+
+async function afterMove(run, io, file, runHook) {
+  const notesArgs = ["-c", 'exec git notes copy --for-rewrite=rebase --stdin < "$1"', "sh", file];
+  const notes = await io.sh(notesArgs);
+  let hook = null;
+  if (runHook) {
+    const hookArgs = ["hook", "run", "--ignore-missing", `--to-stdin=${file}`, "post-rewrite", "--", "rebase"];
+    const ran = await run(hookArgs);
+    if (failed(ran)) hook = failure(hookArgs, ran);
+  }
+  return { notes: failed(notes) ? shFailure(notesArgs, notes) : null, hook };
+}
+
+async function rewrite(run, { branch, head, hashes, message: typed, token }, io, kind) {
+  const message = cleanMessage(typed);
+  if (!message) return { outcome: "refused", reason: "empty" };
+  if (utf8Length(message, MESSAGE_LIMIT + 1) > MESSAGE_LIMIT) return blocked("The message is longer than 256 KB.");
+
+  const checks = await editChecks(run, { branch, head, hashes, kind }, io.isDir);
+  if (!checks.ok) {
+    const { ok, reason, ...fields } = checks;
+    return reason === "failed" ? failedWith(fields.failed) : { outcome: "refused", reason, ...fields };
+  }
+  const settings = await rewriteSettings(run, io);
+  if (settings.failed) return failedWith(settings.failed);
+  if (settings.text) return blocked(settings.text);
+
+  const picked = await readAll(run, hashes);
+  if (picked.failed) return failedWith(picked.failed);
+  if (picked.text) return blocked(picked.text);
+  const later = await readAll(run, checks.chain);
+  if (later.failed) return failedWith(later.failed);
+  if (later.text) return blocked(later.text);
+
+  const byHash = new Map(picked.commits.map((c) => [c.hash, c]));
+  const ordered = [];
+  for (let c = byHash.get(checks.newest); c && !ordered.includes(c); c = byHash.get(c.parents[0])) ordered.unshift(c);
+  const [oldest, newest] = [ordered[0], ordered[ordered.length - 1]];
+
+  const sign = settings.sign;
+  const replaced = await writeCommit(run, { ...redo(oldest, oldest.parents, message), tree: newest.tree }, sign);
+  if (replaced.failed) return replaced.mismatch ? failedWith(replaced.failed, { text: MISMATCH, commit: oldest.hash }) : failedWith(replaced.failed);
+  const pairs = [];
+  let tip = replaced.hash;
+  for (const commit of later.commits) {
+    const made = await writeCommit(run, redo(commit, [tip]), sign);
+    if (made.failed) return made.mismatch ? failedWith(made.failed, { text: MISMATCH, commit: commit.hash }) : failedWith(made.failed);
+    pairs.push([commit.hash, made.hash]);
+    tip = made.hash;
+  }
+  const oldHead = checks.oldHead;
+  const newHead = tip;
+
+  const treesArgs = ["rev-parse", `${newHead}^{tree}`, `${oldHead}^{tree}`];
+  const trees = await run(treesArgs);
+  if (failed(trees)) return failedWith(failure(treesArgs, trees));
+  const [newTree, oldTree] = linesOf(trees.stdout);
+  if (!newTree || newTree !== oldTree) return failedWith(failure(treesArgs, trees), { text: MISMATCH, commit: oldHead });
+
+  // exec has no stdin, so the old-to-new list reaches notes and the hook as a file inside this worktree's git folder.
+  const dirArgs = ["rev-parse", "--absolute-git-dir"];
+  const located = await run(dirArgs);
+  if (failed(located)) return failedWith(failure(dirArgs, located));
+  const file = `${withoutNewline(located.stdout)}/aidea-rewritten-${token}`;
+  try {
+    await io.write(file, rewriteMap(ordered.map((c) => c.hash), replaced.hash, pairs));
+  } catch (error) {
+    const reason = String(error?.message ?? error);
+    return failedWith(failure(null, thrown(error)), { text: `Could not write the list of rewritten commits: ${reason}` });
+  }
+
+  try {
+    // update-ref compares only the branch's own hash, not which branch is checked out or whether a merge started.
+    const again = await startsFrom(run, { branch, head: oldHead }, io.isDir, "changed");
+    if (!again.ok) return again.reason === "failed" ? failedWith(again.failed) : { outcome: "refused", reason: "changed" };
+    const reflog = kind === "reword" ? "agita: Edit Commit Message" : "agita: Squash Commits";
+    const moved = await swapBranch(run, branch, oldHead, newHead, reflog);
+    if (moved.outcome === "failed") return failedWith(moved.failed);
+    if (moved.outcome === "uncertain") {
+      return { outcome: "uncertain", oldHead, newHead, current: moved.current, failed: moved.failed, rereadFailed: moved.rereadFailed };
+    }
+    const { notes, hook } = await afterMove(run, io, file, settings.runHook);
+    return { outcome: "done", oldHead, newHead, base: oldest.parents[0] ?? null, notes, hook, updateRef: moved.updateRef };
+  } finally {
+    await removeMap(io, file);
+  }
+}
+
+export const rewordCommit = (run, { branch, head, hash, message, token }, io) => rewrite(
+  run, { branch, head, hashes: [hash], message, token }, io, "reword",
+);
+
+export const squashCommits = (run, { branch, head, hashes, message, token }, io) => rewrite(
+  run, { branch, head, hashes, message, token }, io, "squash",
+);
+
+// Moves only the branch: `reset --keep` would also put the index back and lose what exists only there.
+export async function undoRewrite(run, { branch, oldHead, newHead, base }, isDir) {
+  const refused = (check) => (check.reason === "failed" ? { outcome: "failed", failed: check.failed } : { outcome: "changed" });
+  const start = await startsFrom(run, { branch, head: newHead }, isDir, "changed");
+  if (!start.ok) return refused(start);
+  const guard = await rewrittenProtected(run, base, newHead);
+  if (guard.failed) return { outcome: "failed", failed: guard.failed };
+  if (guard.protectedBy) return { outcome: "pushed", protectedBy: guard.protectedBy };
+
+  const treesArgs = ["rev-parse", `${oldHead}^{tree}`, `${newHead}^{tree}`];
+  const trees = await run(treesArgs);
+  if (failed(trees)) return { outcome: "failed", failed: failure(treesArgs, trees) };
+  const [oldTree, newTree] = linesOf(trees.stdout);
+  if (!oldTree || oldTree !== newTree) return { outcome: "failed", failed: failure(treesArgs, trees) };
+
+  const again = await startsFrom(run, { branch, head: newHead }, isDir, "changed");
+  if (!again.ok) return refused(again);
+  const moved = await swapBranch(run, branch, newHead, oldHead, "agita: Undo");
+  if (moved.outcome === "done") return { outcome: "done" };
+  if (moved.outcome === "failed") return { outcome: "failed", failed: moved.failed };
+  return { outcome: "uncertain", current: moved.current, failed: moved.failed, rereadFailed: moved.rereadFailed };
+}
+
+export async function undoDrop(run, { oldHead, newHead, branch, base = null }, isDir) {
   const head = await readHead(run);
   if (head.kind !== "branch" || head.branch !== branch || head.hash !== newHead) return outcomeOf(run, "changed");
   const start = await freshStart(run, head, isDir);
   if (!start.ok) return outcomeOf(run, start.outcome === "failed" ? "failed" : "changed", { failed: start.failed ?? null });
+
+  const guard = await rewrittenProtected(run, base, newHead);
+  if (guard.failed) return outcomeOf(run, "failed", { failed: guard.failed });
+  if (guard.protectedBy) return outcomeOf(run, "pushed", { protectedBy: guard.protectedBy });
 
   const quietArgs = ["diff", "--cached", "--quiet"];
   const quiet = await run(quietArgs);
