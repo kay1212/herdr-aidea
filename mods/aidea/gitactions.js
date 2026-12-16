@@ -1,16 +1,19 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Input } from "gpui-base";
-import { exec, settings, readTextFile, openOverlay } from "herdr";
+import { exec, settings, readTextFile, writeTextFile, openOverlay, shared, setShared } from "herdr";
 import {
   checkoutPlan, newBranchPlan, aheadArgs, fetchArgs, blockedBy, applyArgs, mergeArgs, commitMenuState, mergeMenuState,
   progressArgs, progressState, parseUnmerged, mergeAvailability, syncMenuState, menuWidth, rebaseProgress, rebaseTitle,
   REBASE_FILES, gitPathArgs, mergeOidArgs, rebaseArgs, splitRemote, refsArgs, parseRefs, resetArgs, dropArgs, rebaseOntoArgs,
-  dropLocalPlan, protectedIn, clip, classifyBackups, backupsBlocked, backupsFingerprint, pickAutoRestore, discardedPanel, noticeDisabled,
+  dropLocalPlan, protectedIn, classifyBackups, backupsBlocked, backupsFingerprint, pickAutoRestore, discardedPanel, noticeDisabled,
+  pickedOf, selectionShape, selectionMenuState, parseCommitObject, rewriteBlock, squashMessage, MESSAGE_LIMIT, utf8Length,
+  dropNoticeLines, clearIfSame, withoutAction, headArgs, headState,
 } from "./git.js";
 import {
   runPlan, smartCheckout, keepChanges, rollBack, applyChange, applyWithChangesSaved, restoreChanges, finishRestore, keepSide,
   continueOp, endOp, settleApplying, stashBackup, onBranch, readUpstream, fetchBranch, updateOther, readBackupRefs, readDiscarded,
   reconcileDuplicates, resetTo, forceCheckout, restoreDiscarded, deleteDiscarded, dropChecks, undoDrop, refsUnchanged,
+  rewordCommit, squashCommits, undoRewrite,
 } from "./gitflow.js";
 import { menuPosition } from "./tree.js";
 import { openFile } from "./lib.js";
@@ -37,6 +40,15 @@ export function gitRunner(root, { env = [], timeout = OP_TIMEOUT } = {}) {
     }
   };
 }
+
+// The rewrite flows reach notes and the post-rewrite hook through sh, since exec has no stdin to feed them.
+const shRunner = (root) => async (args) => {
+  try {
+    return await exec("env", ["LC_ALL=C", "sh", ...args], { cwd: root, timeout: OP_TIMEOUT });
+  } catch (e) {
+    return { code: -1, stdout: "", stderr: String(e?.message ?? e) };
+  }
+};
 
 export const netRunner = (root) => gitRunner(root, { env: ["GIT_TERMINAL_PROMPT=0"], timeout: FETCH_TIMEOUT });
 
@@ -70,8 +82,8 @@ export function button(t, id, label, onClick, { disabled = false, active = false
     .child(h_flex().h_full().items_center().child(label));
 }
 
-function outputLines(command, result) {
-  const lines = command ? [`$ ${commandText(command)}`] : [];
+function outputLines(command, result, shown = commandText) {
+  const lines = command ? [`$ ${shown(command)}`] : [];
   for (const stream of [result.stderr, result.stdout]) {
     const text = (stream ?? "").replace(/\s+$/, "");
     if (text) lines.push(...text.split("\n"));
@@ -81,6 +93,11 @@ function outputLines(command, result) {
 }
 
 export const failureLines = (failure) => outputLines(failure.command, failure.result ?? {});
+
+// commit-tree gets the whole message as an argument (up to 256 KiB), and the notes step runs through sh, not git.
+const shownArg = (arg) => (arg.length > 80 || arg.includes("\n") ? `${arg.split("\n")[0].slice(0, 60)}…` : arg);
+const rewriteCommandText = (args) => `${args[0] === "sh" ? "" : "git "}${args.map(shownArg).join(" ")}`;
+const rewriteFailureLines = (failure) => outputLines(failure.command, failure.result ?? {}, rewriteCommandText);
 
 const backupLines = (backup) => [
   `Your changes are backed up in ${backup.ref} (${backup.hash}).`,
@@ -169,20 +186,55 @@ export function openGitMenu(view, event, cx) {
   const menu = { target, root: view.repo.root, x: event.local_position.x / zoom, y: event.local_position.y / zoom };
   view.menu = menu;
   view.handle.focus();
-  if (target.kind === "commit") queryAncestry(view, view.repo, target.hash, cx, menu);
+  if (target.kind === "commit") queryAncestry(view, view.repo, target.hashes ?? target.hash, cx, menu);
 }
 
-const ancestryKey = (repo, hash) => `${repo.head.hash}:${hash}`;
+const hashesOf = (hashOrHashes) => (Array.isArray(hashOrHashes) ? hashOrHashes : [hashOrHashes]);
+// One hash and a one-element array share a key, so the single-commit answer is the same whichever way it was asked.
+const ancestryKey = (repo, hashOrHashes) => `${repo.head.hash}:${hashesOf(hashOrHashes).join(",")}`;
+
+// The selection in list order, which is also the order the menu's query key is made in.
+export function pickedInOrder(repo) {
+  const order = repo.log.commits.map((c) => c.hash);
+  const position = (hash) => (order.includes(hash) ? order.indexOf(hash) : order.length);
+  return [...pickedOf(repo)].sort((a, b) => position(a) - position(b));
+}
 
 // undefined while the answer is still on its way; { failed: true, ancestor } when this round's check failed.
-export function ancestryOf(repo, hash) {
+export function ancestryOf(repo, hashOrHashes) {
   if (!repo.head?.hash) return undefined;
-  const key = ancestryKey(repo, hash);
+  const key = ancestryKey(repo, hashOrHashes);
   return repo.ancestry[key] ?? repo.ancestryMiss[key];
 }
 
+// Four commands however many are selected. Off one line the octopus base is a fork point outside the selection, and
+// the flow refuses that before it looks at protected branches, so the menu stops there too.
+async function askSelection(repo, hashes, head) {
+  const run = gitRunner(repo.root);
+  const read = (args) => run(args, { timeout: READ_TIMEOUT });
+  const outside = await read(["rev-list", "--count", ...hashes, `^${head}`]);
+  const count = outside.stdout.trim();
+  if (outside.code !== 0 || !/^\d+$/.test(count)) return { failed: true, ancestor: false };
+  if (Number(count) > 0) return { ancestor: false, sameLine: false, oldest: null, protectedBy: null, mergesAfter: 0 };
+  const octopus = await read(["merge-base", "--octopus", ...hashes]);
+  if (octopus.code !== 0) return { failed: true, ancestor: true };
+  const oldest = octopus.stdout.trim();
+  if (!hashes.includes(oldest)) return { ancestor: true, sameLine: false, oldest, protectedBy: null, mergesAfter: 0 };
+  const [containing, merges] = await Promise.all([
+    read(["for-each-ref", "--format=%(refname:lstrip=2)", "--contains", oldest, "refs/remotes"]),
+    read(["rev-list", "--count", "--merges", `${oldest}..${head}`]),
+  ]);
+  const mergeCount = merges.stdout.trim();
+  if (containing.code !== 0 || merges.code !== 0 || !/^\d+$/.test(mergeCount)) return { failed: true, ancestor: true };
+  const names = containing.stdout.split("\n").filter(Boolean);
+  return { ancestor: true, sameLine: true, oldest, protectedBy: protectedIn(names, repo.remotes), mergesAfter: Number(mergeCount) };
+}
+
 // The hash the key was made from, not the name HEAD, which may point elsewhere by the time git runs.
-async function askAncestry(repo, hash, head) {
+async function askAncestry(repo, hashOrHashes, head) {
+  const hashes = hashesOf(hashOrHashes);
+  if (hashes.length > 1) return askSelection(repo, hashes, head);
+  const hash = hashes[0];
   const run = gitRunner(repo.root);
   const read = (args) => run(args, { timeout: READ_TIMEOUT });
   const is = await read(["merge-base", "--is-ancestor", hash, head]);
@@ -200,9 +252,9 @@ async function askAncestry(repo, hash, head) {
 }
 
 // The menu is only redrawn for the menu that asked: a later one, or none, must not be disturbed by a late answer.
-export function queryAncestry(view, repo, hash, cx, menu = null) {
+export function queryAncestry(view, repo, hashOrHashes, cx, menu = null) {
   if (!repo.head?.hash) return;
-  const key = ancestryKey(repo, hash);
+  const key = ancestryKey(repo, hashOrHashes);
   if (key in repo.ancestry || repo.ancestryPending.has(key)) return;
   // A failure is never cached, so every new menu asks again.
   delete repo.ancestryMiss[key];
@@ -210,11 +262,11 @@ export function queryAncestry(view, repo, hash, cx, menu = null) {
   const generation = repo.ancestryGen;
   const head = repo.head.hash;
   cx.spawn(async (cx) => {
-    const answer = await askAncestry(repo, hash, head);
+    const answer = await askAncestry(repo, hashOrHashes, head);
     repo.ancestryPending.delete(key);
     // The refs changed while git was answering: a protected branch may contain the commit by now.
     if (repo.ancestryGen !== generation) {
-      queryAncestry(view, repo, hash, cx, menu);
+      queryAncestry(view, repo, hashOrHashes, cx, menu);
       return;
     }
     if (answer.failed) {
@@ -252,18 +304,34 @@ export function menuItems(view, repo, target) {
   const stopped = busy || inProgress(repo);
   const why = busy ? BUSY_REASON : PROGRESS_REASON;
   if (target.kind === "commit") {
+    const hashes = target.hashes ?? [target.hash];
+    const many = hashes.length > 1;
     const commit = repo.log.commits.find((c) => c.hash === target.hash) ?? { hash: target.hash, parents: [] };
     const answer = ancestryOf(repo, target.hash);
     const state = commitMenuState(commit, {
-      ancestor: answer?.ancestor, blocked: busy, inProgress: inProgress(repo), head: repo.head, drop: answer,
+      ancestor: answer?.ancestor, blocked: busy, inProgress: inProgress(repo), head: repo.head, drop: answer, many,
+    });
+    const common = [
+      { id: "reset", label: "Reset Current Branch to Here…", ...state.reset },
+      { id: "revision", label: "Checkout Revision", ...state.revision },
+      { id: "newBranch", label: `New Branch from ${short(target.hash)}…`, ...state.newBranch },
+      { id: "cherryPick", label: "Cherry-Pick", ...state.cherryPick },
+      { id: "revert", label: "Revert Commit", ...state.revert },
+    ];
+    if (!many) {
+      return [
+        ...common,
+        { id: "reword", label: "Edit Commit Message…", ...state.reword },
+        { id: "drop", label: "Drop Commit", ...state.drop },
+      ];
+    }
+    const selection = selectionMenuState(selectionShape(repo.log.commits, hashes), ancestryOf(repo, hashes), {
+      blocked: busy, inProgress: inProgress(repo), head: repo.head,
     });
     return [
-      { id: "reset", label: "Reset Current Branch to Here…", disabled: state.reset.disabled, reason: state.reset.reason },
-      { id: "revision", label: "Checkout Revision", disabled: stopped, reason: stopped ? why : null },
-      { id: "newBranch", label: `New Branch from ${short(target.hash)}…`, disabled: stopped, reason: stopped ? why : null },
-      { id: "cherryPick", label: "Cherry-Pick", disabled: state.cherryPick.disabled, reason: state.cherryPick.reason },
-      { id: "revert", label: "Revert Commit", disabled: state.revert.disabled, reason: state.revert.reason },
-      { id: "drop", label: "Drop Commit", disabled: state.drop.disabled, reason: state.drop.reason },
+      ...common,
+      { id: "drop", label: "Drop Commits", ...selection.drop },
+      { id: "squash", label: "Squash Commits…", ...selection.squash },
     ];
   }
   const ref = currentRef(repo, target.ref);
@@ -331,6 +399,15 @@ function act(view, repo, id, target, cx) {
     askDrop(view, repo, target);
     return;
   }
+  if (id === "reword") {
+    askReword(view, repo, target, cx);
+    return;
+  }
+  if (id === "squash") {
+    const seq = beginPrepare(view);
+    cx.spawn(async (cx) => prepareSquash(view, repo, target.hashes, seq, cx));
+    return;
+  }
   if (id === "cherryPick" || id === "revert") {
     const op = id === "revert" ? "revert" : "cherry-pick";
     const request = { op, args: applyArgs(op, target.hash), label: short(target.hash) };
@@ -366,6 +443,8 @@ const NOT_CLEAN = "An operation is in progress. Nothing was changed.";
 // Only one question is open at a time: a newer one replaces it, and the old window's answer no longer matches the token.
 function ask(view, pending, overlay) {
   view.pending = pending;
+  // A message still being read must not open its window over this question.
+  view.prepareSeq += 1;
   // A script answers with its next step; a window nobody looks at would just stay open.
   if (view.scripting) return;
   openOverlay({ mod: "aidea", kind: "dialog", frame: "none", ...overlay });
@@ -391,14 +470,181 @@ function askReset(view, repo, target) {
 function askDrop(view, repo, target) {
   if (repo.head?.kind !== "branch") return;
   const branch = repo.head.branch;
-  const commit = repo.log.commits.find((c) => c.hash === target.hash);
+  const hashes = target.hashes ?? [target.hash];
+  const subjects = hashes.map((hash) => repo.log.commits.find((c) => c.hash === hash)?.subject ?? "");
+  const many = hashes.length > 1;
   const id = token();
   ask(view, {
-    kind: "drop", token: id, root: repo.root, request: { branch, hash: target.hash, subject: commit?.subject ?? "" }, at: Date.now(),
+    kind: "drop", token: id, root: repo.root, request: { branch, hashes, subjects }, at: Date.now(),
   }, {
     width: 420, height: 200,
-    props: { view: "confirm", token: id, yes: "Drop", wrap: true, title: "Drop Commit", detail: `Do you want to drop 1 commit from the ${branch} branch?` },
+    props: {
+      view: "confirm", token: id, yes: "Drop", wrap: true, title: many ? "Drop Commits" : "Drop Commit",
+      detail: `Do you want to drop ${many ? `${hashes.length} commits` : "1 commit"} from the ${branch} branch?`,
+    },
   });
+}
+
+// ---- the commit message window --------------------------------------
+
+const REWRITE = {
+  reword: {
+    running: "Rewording",
+    failed: "Could not Edit Commit Message",
+    done: "Commit message changed",
+    changed: "Cannot edit selected commit: repository state was changed",
+    undone: "Commit message edit undone",
+    cannotUndo: "Cannot undo commit message edit",
+    undoFailed: "Undo commit message edit failed",
+  },
+  squash: {
+    running: "Squashing",
+    failed: "Could not Squash Commits",
+    done: "Commits Squashed",
+    changed: "Cannot edit selected commits: repository state was changed",
+    undone: "Squash undone",
+    cannotUndo: "Cannot Undo Squash",
+    undoFailed: "Undo Squash Failed",
+  },
+};
+
+function beginPrepare(view) {
+  view.prepareSeq += 1;
+  view.preparing = view.prepareSeq;
+  return view.prepareSeq;
+}
+
+// Only this read's own mark is cleared: a later read may have taken over `preparing` meanwhile.
+async function preparing(view, seq, cx, body) {
+  try {
+    await body();
+  } finally {
+    if (view.preparing === seq) view.preparing = null;
+    cx.notify();
+  }
+}
+
+async function readMessages(repo, hashes) {
+  const run = gitRunner(repo.root);
+  const commits = [];
+  for (const hash of hashes) {
+    const args = ["cat-file", "commit", hash];
+    const r = await run(args, { timeout: READ_TIMEOUT });
+    if (r.code !== 0) return { lines: outputLines(args, r) };
+    const parsed = parseCommitObject(r.stdout);
+    const block = rewriteBlock(parsed, hash);
+    if (block) return { lines: [block] };
+    commits.push({ hash, ...parsed });
+  }
+  return { commits };
+}
+
+// The script answers with its next step, so the window is only opened when nobody is replaying clicks.
+function askMessage(view, pending) {
+  ask(view, pending, {
+    kind: "window", key: "aidea-message", width: 600, height: 420,
+    props: { view: "message", token: pending.token, title: pending.title, label: pending.label, message: pending.message },
+  });
+}
+
+function askReword(view, repo, target, cx) {
+  if (repo.head?.kind !== "branch") return;
+  const commit = repo.log.commits.find((c) => c.hash === target.hash);
+  if (commit && commit.parents.length === 0) {
+    const id = token();
+    ask(view, { kind: "rewordRoot", token: id, root: repo.root, hash: target.hash, at: Date.now() }, {
+      width: 420, height: 200,
+      props: {
+        view: "confirm", token: id, yes: "Continue", wrap: true, title: "Editing Initial Commit",
+        detail: "Are you sure you want to edit the initial commit?",
+      },
+    });
+    return;
+  }
+  const seq = beginPrepare(view);
+  cx.spawn(async (cx) => prepareReword(view, repo, target.hash, seq, cx));
+}
+
+// Reading takes no lock; the window opens only if nothing was clicked or asked meanwhile and nothing holds the repo.
+async function prepareReword(view, repo, hash, seq, cx) {
+  await preparing(view, seq, cx, async () => {
+    const read = await readMessages(repo, [hash]);
+    if (read.lines) {
+      repo.notice = notice("error", REWRITE.reword.failed, read.lines);
+      return;
+    }
+    const head = repo.head;
+    if (view.prepareSeq !== seq || view.pending || locked(view, repo) || head?.kind !== "branch") return;
+    const [commit] = read.commits;
+    const subject = repo.log.commits.find((c) => c.hash === hash)?.subject ?? commit.message.split("\n")[0];
+    askMessage(view, {
+      kind: "reword", token: token(), root: repo.root, request: { branch: head.branch, head: head.hash, hash, subject },
+      message: commit.message, title: "Edit Commit Message", label: `Edit message for commit ${short(hash)} by ${commit.author.name}`,
+      at: Date.now(),
+    });
+  });
+}
+
+async function prepareSquash(view, repo, hashes, seq, cx) {
+  await preparing(view, seq, cx, async () => {
+    const read = await readMessages(repo, hashes);
+    if (read.lines) {
+      repo.notice = notice("error", REWRITE.squash.failed, read.lines);
+      return;
+    }
+    const head = repo.head;
+    if (view.prepareSeq !== seq || view.pending || locked(view, repo) || head?.kind !== "branch") return;
+    askMessage(view, {
+      kind: "squash", token: token(), root: repo.root, request: { branch: head.branch, head: head.hash, hashes },
+      message: squashMessage(read.commits.map((c) => c.message)), title: "Squashed Commit Message", label: "Edit message for squashed commit",
+      at: Date.now(),
+    });
+  });
+}
+
+// ---- message drafts -------------------------------------------------
+
+const DRAFT_TITLE = "Commit message not applied";
+
+// The button keeps the view it was made with, so the row drawn from the draft alone can still run it.
+function keepDraft(view, repo, pending, message) {
+  const draft = { kind: pending.kind, message, request: pending.request, title: pending.title, label: pending.label };
+  draft.action = { id: "reopen", label: "Reopen Message…", safe: true, run: (cx) => reopenMessage(view, repo, cx) };
+  repo.draft = draft;
+  return draft.action;
+}
+
+export function clearDraft(repo) {
+  repo.draft = null;
+  repo.notice = withoutAction(repo.notice, "reopen");
+}
+
+// Not stored in repo.notice: a ✕ there would clear nothing, since the row comes straight back from the draft.
+function draftNotice(repo) {
+  if (!repo?.draft) return null;
+  return { tone: "info", title: DRAFT_TITLE, lines: [], actions: [repo.draft.action], closable: false };
+}
+
+export const shownNotice = (repo) => repo?.notice ?? draftNotice(repo);
+
+// Only reads HEAD and opens the window, so it works while an operation is in progress: the draft can always be copied
+// or dropped. OK still goes through every check, against the HEAD read here.
+function reopenMessage(view, repo, cx) {
+  if (!repo.draft) return;
+  const seq = beginPrepare(view);
+  cx.spawn(async (cx) => preparing(view, seq, cx, async () => {
+    const run = gitRunner(repo.root);
+    const [symrefArgs, revparseArgs] = headArgs();
+    const [symref, revparse] = await Promise.all([run(symrefArgs, { timeout: READ_TIMEOUT }), run(revparseArgs, { timeout: READ_TIMEOUT })]);
+    const draft = repo.draft;
+    if (!draft || view.prepareSeq !== seq || view.pending || view.busy) return;
+    const readable = (symref.code === 0 || symref.code === 1) && revparse.code === 0;
+    const now = readable ? headState(symref, revparse) : null;
+    askMessage(view, {
+      kind: draft.kind, token: token(), root: repo.root, request: { ...draft.request, head: now?.kind === "branch" ? now.hash : null },
+      message: draft.message, title: draft.title, label: draft.label, reopened: true, at: Date.now(),
+    });
+  }));
 }
 
 function askDeleteBackup(view, repo, backup) {
@@ -423,6 +669,22 @@ export function answerPending(view, repo, pending, answer, cx) {
     afterRender(cx, (cx) => resetFlow(view, cx, repo, { hash: pending.hash, head: pending.head, mode: answer.mode }));
   } else if (pending.kind === "drop") {
     afterRender(cx, (cx) => dropFlow(view, cx, repo, pending.request));
+  } else if (pending.kind === "rewordRoot") {
+    const seq = beginPrepare(view);
+    afterRender(cx, (cx) => prepareReword(view, repo, pending.hash, seq, cx));
+  } else if (pending.kind === "reword" || pending.kind === "squash") {
+    afterRender(cx, async (cx) => {
+      // Cleared only if shared still holds this very answer; another window may have written its own meanwhile.
+      if (clearIfSame(shared("aidea.message"), answer)) setShared("aidea.message", null);
+      const message = answer?.message;
+      if (message === null) {
+        if (pending.reopened) clearDraft(repo);
+        cx.notify();
+        return;
+      }
+      if (typeof message !== "string" || utf8Length(message, MESSAGE_LIMIT + 1) > MESSAGE_LIMIT) return;
+      await rewriteFlow(view, cx, repo, pending, message);
+    });
   } else if (pending.kind === "deleteBackup") {
     afterRender(cx, (cx) => deleteBackupFlow(view, cx, repo, pending.backup));
   }
@@ -436,14 +698,15 @@ function afterRender(cx, flow) {
 }
 
 // An answer can arrive long after its window opened; whatever started since must not be run over without a word.
-function refusedWhileLocked(view, repo, title, lines = []) {
+// `actions` go only on a notice of its own; a status line has no buttons.
+function refusedWhileLocked(view, repo, title, lines = [], actions = []) {
   if (!locked(view, repo)) return false;
   // A pending conflict choice keeps its message, or Keep Changes and Roll Back would be gone with it. A running
   // operation writes its own notice when it ends, which would hide that the confirmed action never ran.
   const text = [title, ...lines].join(" ");
   if (view.busy?.root === repo.root) view.busy.refused = [...(view.busy.refused ?? []), text];
   if (repo.smart || view.busy) repo.status = text;
-  else repo.notice = notice("error", title, lines);
+  else repo.notice = notice("error", title, lines, actions);
   return true;
 }
 
@@ -852,6 +1115,8 @@ async function runApply(view, repo, run, req, { saved }) {
 
 // ---- dropping a commit ----------------------------------------------
 
+const PUSHED = (name) => `Commits from current branch have already been pushed to protected branch ${name}`;
+
 function dropRefusalLines(request, checked) {
   switch (checked.reason) {
     case "moved": return [`${request.branch} is no longer checked out. Nothing was changed.`];
@@ -859,44 +1124,59 @@ function dropRefusalLines(request, checked) {
     case "not-ancestor": return ["The commit is not in the current branch"];
     case "protected": return [`The commit is already pushed to protected branch '${checked.protectedBy}'`];
     case "merges": return ["There are merge commits after this commit"];
-    default: return ["Could not check the commit", ...(checked.failed ? failureLines(checked.failed) : [])];
+    case "merge-commit": return [`Selected commit has ${checked.parents} parents`];
+    case "root": return ["The initial commit cannot be dropped here"];
+    default: return [request.hashes.length > 1 ? "Could not check the commits" : "Could not check the commit", ...(checked.failed ? failureLines(checked.failed) : [])];
   }
+}
+
+// Undo asks whether the oldest dropped commit reached a protected branch, starting from its parent.
+async function parentOf(repo, run, hash) {
+  const loaded = repo.log.commits.find((c) => c.hash === hash);
+  if (loaded) return loaded.parents[0] ?? null;
+  const r = await run(["rev-parse", "--verify", "--quiet", `${hash}^`], { timeout: READ_TIMEOUT });
+  return r.code === 0 ? r.stdout.trim() || null : null;
 }
 
 // Every attempt checks again: the menu's answer, or the one before a Stash Changes and Retry, may be out of date.
 async function dropFlow(view, cx, repo, request, { saved = false } = {}) {
-  if (refusedWhileLocked(view, repo, "Could not Drop Commit", [NOT_CLEAN])) return;
-  const req = { op: "rebase", args: dropArgs(request.hash), label: short(request.hash) };
+  const count = request.hashes.length;
+  const title = count > 1 ? "Could not Drop Commits" : "Could not Drop Commit";
+  if (refusedWhileLocked(view, repo, title, [NOT_CLEAN])) return;
   await guarded(view, repo, cx, async () => {
     const run = gitRunner(repo.root);
-    const checked = await dropChecks(run, request, isDir(repo.root));
+    const checked = await dropChecks(run, { branch: request.branch, hashes: request.hashes }, isDir(repo.root));
     if (!checked.ok) {
-      repo.notice = notice("error", "Could not Drop Commit", dropRefusalLines(request, checked));
+      repo.notice = notice("error", title, dropRefusalLines(request, checked));
       return;
     }
+    const req = { op: "rebase", ...dropArgs(request.hashes, checked.oldest), label: count > 1 ? `${count} commits` : short(request.hashes[0]) };
+    const base = await parentOf(repo, run, checked.oldest);
     const res = await executeApply(repo, run, req, { saved });
-    showDropped(view, repo, request, req, res, checked.oldHead);
-  }, commandText(req.args));
+    showDropped(view, repo, request, req, res, { oldHead: checked.oldHead, base });
+  }, count > 1 ? "Dropping commits" : "Dropping commit");
 }
 
 // Undo is offered only when the drop finished in one go and nothing is left waiting in a backup.
-function showDropped(view, repo, request, req, res, oldHead) {
-  const subject = `"${clip(request.subject, 40)}"`;
+function showDropped(view, repo, request, req, res, { oldHead, base }) {
+  const count = request.hashes.length;
+  const title = count > 1 ? `Dropped ${count} commits` : "Dropped 1 commit";
+  const subjects = dropNoticeLines(request.subjects);
   const undo = {
     id: "undo", label: "Undo",
-    run: (cx) => cx.spawn(async (cx) => undoFlow(view, cx, repo, { oldHead, newHead: res.head?.hash, branch: request.branch })),
+    run: (cx) => cx.spawn(async (cx) => undoFlow(view, cx, repo, { oldHead, newHead: res.head?.hash, branch: request.branch, base })),
   };
   if (res.outcome === "done") {
-    repo.notice = notice("info", "Dropped 1 commit", [subject], [undo]);
+    repo.notice = notice("info", title, subjects, [undo]);
     return;
   }
   if (res.outcome === "done-restored" && !res.backup?.kept) {
-    repo.notice = notice("info", "Dropped 1 commit",
-      [subject, `Your changes are back on ${where(res.head)}.`, ...indexOnlyLines(res), ...cleanupLines(res)], [undo]);
+    repo.notice = notice("info", title,
+      [...subjects, `Your changes are back on ${where(res.head)}.`, ...indexOnlyLines(res), ...cleanupLines(res)], [undo]);
     return;
   }
   if (["done-restored", "restore-conflicts", "saved", "uncertain"].includes(res.outcome) || (res.outcome === "not-clean" && res.applied)) {
-    showRestored(repo, res, "Dropped 1 commit.");
+    showRestored(repo, res, `${title}.`);
     return;
   }
   showApplied(view, repo, res, req, {
@@ -911,7 +1191,105 @@ async function undoFlow(view, cx, repo, args) {
     if (res.outcome === "done") repo.status = "Drop undone";
     else if (res.outcome === "changed") repo.notice = notice("error", "Cannot undo drop", ["Repository has already been changed"]);
     else if (res.outcome === "staged") repo.notice = notice("error", "Cannot undo drop", ["Unstage or commit the staged changes first"]);
+    else if (res.outcome === "pushed") repo.notice = notice("error", "Cannot undo drop", [PUSHED(res.protectedBy)]);
     else repo.notice = notice("error", "Undo drop failed", res.failed ? failureLines(res.failed) : []);
+  }, "Undo");
+}
+
+// ---- editing a commit message and squashing --------------------------
+
+function rewriteRefusalLines(kind, res) {
+  const words = REWRITE[kind];
+  switch (res.reason) {
+    case "changed": return [words.changed];
+    case "not-clean": return [NOT_CLEAN];
+    case "not-ancestor": return ["The commit is not in the current branch"];
+    case "protected": return [`The commit is already pushed to protected branch '${res.protectedBy}'`];
+    case "merges": return ["There are merge commits after this commit"];
+    case "not-adjacent": return ["Only adjacent commits can be squashed here"];
+    case "merge-commit": return [`Selected commit has ${res.parents} parents`];
+    case "root": return [`Commit ${short(res.hash)} has 0 parents`];
+    case "blocked": return [res.text];
+    // Nothing to say beyond the title: the window does not let an empty message through, only a script can send one.
+    case "empty": return [];
+    default: return [res.text ?? res.reason];
+  }
+}
+
+function uncertainLine(branch, from, to, current) {
+  const now = current ? `it now points to ${short(current)}.` : "its current position could not be read.";
+  return `Could not confirm that ${branch} was moved. It was at ${short(from)}; the rewritten history ends at ${short(to)}; ${now}`;
+}
+
+const rereadLines = (res) => [...rewriteFailureLines(res.failed), ...(res.rereadFailed ? rewriteFailureLines(res.rereadFailed) : [])];
+
+// Anything but `done` keeps what the window sent back, untouched, behind Reopen Message….
+async function rewriteFlow(view, cx, repo, pending, message) {
+  const kind = pending.kind;
+  const words = REWRITE[kind];
+  if (locked(view, repo)) {
+    refusedWhileLocked(view, repo, words.failed, [NOT_CLEAN], [keepDraft(view, repo, pending, message)]);
+    return;
+  }
+  await guarded(view, repo, cx, async () => {
+    const run = gitRunner(repo.root);
+    const io = { isDir: isDir(repo.root), sh: shRunner(repo.root), write: (path, text) => writeTextFile(path, text, null) };
+    const { branch, head } = pending.request;
+    let res;
+    try {
+      res = kind === "reword"
+        ? await rewordCommit(run, { branch, head, hash: pending.request.hash, message, token: pending.token }, io)
+        : await squashCommits(run, { branch, head, hashes: pending.request.hashes, message, token: pending.token }, io);
+    } catch (e) {
+      keepDraft(view, repo, pending, message);
+      throw e;
+    }
+    showRewritten(view, repo, pending, message, res);
+  }, words.running);
+}
+
+function showRewritten(view, repo, pending, message, res) {
+  const kind = pending.kind;
+  const words = REWRITE[kind];
+  const branch = pending.request.branch;
+  if (res.outcome === "done") {
+    const lines = res.updateRef ? rewriteFailureLines(res.updateRef) : [];
+    if (res.notes) lines.push("Copying notes to the rewritten commits failed.", ...rewriteFailureLines(res.notes));
+    if (res.hook) lines.push("The post-rewrite hook failed.", ...rewriteFailureLines(res.hook));
+    const undo = {
+      id: "undo", label: "Undo",
+      run: (cx) => cx.spawn(async (cx) => undoRewriteFlow(view, cx, repo, kind, { branch, oldHead: res.oldHead, newHead: res.newHead, base: res.base })),
+    };
+    // A first attempt that succeeds leaves an older draft alone; only the reopened one is done with.
+    if (pending.reopened) clearDraft(repo);
+    repo.notice = notice(res.notes || res.hook ? "error" : "info", words.done, lines, [undo]);
+    return;
+  }
+  const reopen = keepDraft(view, repo, pending, message);
+  let lines;
+  if (res.outcome === "refused") {
+    lines = rewriteRefusalLines(kind, res);
+  } else if (res.outcome === "uncertain") {
+    lines = [uncertainLine(branch, res.oldHead, res.newHead, res.current), "Notes were not copied and the post-rewrite hook was not run.", ...rereadLines(res)];
+  } else {
+    lines = [...(res.text ? [res.text] : []), ...(res.commit ? [`Commit ${short(res.commit)}`] : []), ...(res.failed ? rewriteFailureLines(res.failed) : [])];
+  }
+  repo.notice = notice("error", words.failed, lines, [reopen]);
+}
+
+async function undoRewriteFlow(view, cx, repo, kind, args) {
+  if (locked(view, repo)) return;
+  const words = REWRITE[kind];
+  await guarded(view, repo, cx, async () => {
+    const res = await undoRewrite(gitRunner(repo.root), args, isDir(repo.root));
+    if (res.outcome === "done") repo.status = words.undone;
+    else if (res.outcome === "changed") repo.notice = notice("error", words.cannotUndo, ["Repository has already been changed"]);
+    else if (res.outcome === "pushed") repo.notice = notice("error", words.cannotUndo, [PUSHED(res.protectedBy)]);
+    else if (res.outcome === "uncertain") {
+      repo.notice = notice("error", words.undoFailed, [uncertainLine(args.branch, args.newHead, args.oldHead, res.current), ...rereadLines(res)]);
+    } else {
+      repo.notice = notice("error", words.undoFailed, res.failed ? rewriteFailureLines(res.failed) : []);
+    }
   }, "Undo");
 }
 
@@ -1659,7 +2037,7 @@ export function closeNotice(repo) {
 }
 
 export function noticeButtons(view, repo) {
-  const n = repo?.notice;
+  const n = shownNotice(repo);
   if (!n) return [];
   // The notice can outlive the moment it was made: only buttons marked safe stay live once an operation has started since.
   const state = { busy: Boolean(view.busy), inProgress: inProgress(repo), backupsBlocked: backupsBlocked(repo) };
@@ -1672,7 +2050,7 @@ export function noticeButtons(view, repo) {
 
 export function renderNotice(view, t, mono) {
   const repo = view.repo;
-  const n = repo?.notice;
+  const n = shownNotice(repo);
   if (!n) return null;
   return v_flex().flex_none().px(10).py(6).gap(4).border_b(1).border_color(t.border).bg(t.surface).text_size(11)
     .child(h_flex().gap(6).items_center()
