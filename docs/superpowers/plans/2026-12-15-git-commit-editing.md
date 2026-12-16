@@ -68,12 +68,12 @@ tasks.md 的 7.1（全部測試通過、`herdr-app check`）不是 Task：每個
 
 **滿足**：tasks 1.1–1.4；design D1「修飾鍵怎麼拿到」、D8「輸入用 gpui-kit 的 `TextareaState`」。
 
-- [ ] **Step 1: 寫探針**。`gitview.js`：`renderLog` 外層容器加 `on_mouse_down("left", (e) => …)` 記 `e.modifiers`、`e.click_count`、`Date.now()`；`on_item_click` 與 `on_item_secondary_click` 各記一筆；根節點加 `on_modifiers_changed` 記一筆（備案 B 用）；三者依先後寫進 `repo.status`。提交選單暫時加一項 `Probe Message Window`，以 200 KiB 的預設訊息開 `view: "message"`。探針版 `messageview.js`：`init` 裡 `TextareaState.new({ value })`、`set_soft_wrap(true)`、`focus()`、`set_selected_range({ start: 0, end: 0 })`；`on("submit")` 記修飾鍵（`secondary`、`shift`）、`on("change")`、根節點 `on_key_down` 與 `capture_key_down`（有就加）各記一筆，顯示在視窗裡。`main.js` 接 `view: "message"`。`git add mods/aidea/messageview.js`（安裝只裝 git 追蹤的檔案）。
-- [ ] **Step 2: 安裝（先問 Kay）**。安裝會讓開著的編輯器重新載入：`scripts/install.sh --dry-run` 給 Kay 看，Kay 同意後 `scripts/install.sh`；結束碼 2 先看 Herdr 那邊改了什麼，不直接 `--force`。
-- [ ] **Step 3: Kay 實機操作**。在 `os.tmpdir()` 底下建丟棄式 repo（五個提交），開一個 cwd 在那裡的窗格讓面板跟過去。請 Kay 在提交列上一般點、cmd-點、shift-點、cmd-shift-點、右鍵各幾次，回報狀態列（或 `herdr-app shot` 存到 repo 外）；再按 `Probe Message Window`，在輸入區按 `Enter`、`Shift+Enter`、`Cmd+Enter`、`Esc`，回報各自觸發什麼，並確認 200 KiB 的內容有出現。
-- [ ] **Step 4: 決定（design D1、tasks 1.2、D8）**。外層 `on_mouse_down` 對列上的按下會觸發、在 `on_item_click` 之前、帶得到 `platform`／`shift`，而且 cmd／shift 點擊沒被清單或 Herdr 拿去做別的事 → 主案；`on_item_click` 先到 → 備案 A；外層收不到列上的按下 → 備案 B（`on_modifiers_changed` 要真的帶得到修飾鍵，限制寫成 KI）；都不行 → 停下來回報 Kay，照 tasks 1.2 降級（只交 `Edit Commit Message…`）。`Textarea`：`submit` 帶 `secondary` → 以它當 `OK`；否則根節點 `on_key_down` 收 `cmd-enter`／`escape`；`Esc` 被吃掉 → `capture_key_down`，沒有就只留 `Cancel` 按鈕。
-- [ ] **Step 5: 拿掉探針**。`git checkout -- mods/aidea/gitview.js mods/aidea/main.js`、`git rm --cached -q mods/aidea/messageview.js` 並刪掉檔案，`git status` 是乾淨的。Herdr 那邊的探針留到 Task 7 的安裝蓋掉（不為了拿掉探針再裝一次）。
-- [ ] **Step 6: 記進 SDD ledger**：事件順序與每種點法的 `modifiers` 原文、選定的做法、`Textarea` 每個鍵的結果、200 KiB 是否傳得過去、`capture_key_down` 有沒有。Task 6 照它寫 `docs/internals.md`。
+- [x] **Step 1: 寫探針**。`gitview.js`：`renderLog` 外層容器加 `on_mouse_down("left", (e) => …)` 記 `e.modifiers`、`e.click_count`、`Date.now()`；`on_item_click` 與 `on_item_secondary_click` 各記一筆；根節點加 `on_modifiers_changed` 記一筆（備案 B 用）；三者依先後寫進 `repo.status`。提交選單暫時加一項 `Probe Message Window`，以 200 KiB 的預設訊息開 `view: "message"`。探針版 `messageview.js`：`init` 裡 `TextareaState.new({ value })`、`set_soft_wrap(true)`、`focus()`、`set_selected_range({ start: 0, end: 0 })`；`on("submit")` 記修飾鍵（`secondary`、`shift`）、`on("change")`、根節點 `on_key_down` 與 `capture_key_down`（有就加）各記一筆，顯示在視窗裡。`main.js` 接 `view: "message"`。`git add mods/aidea/messageview.js`（安裝只裝 git 追蹤的檔案）。
+- [x] **Step 2: 安裝（先問 Kay）**。安裝會讓開著的編輯器重新載入：`scripts/install.sh --dry-run` 給 Kay 看，Kay 同意後 `scripts/install.sh`；結束碼 2 先看 Herdr 那邊改了什麼，不直接 `--force`。
+- [x] **Step 3: Kay 實機操作**。在 `os.tmpdir()` 底下建丟棄式 repo（五個提交），開一個 cwd 在那裡的窗格讓面板跟過去。請 Kay 在提交列上一般點、cmd-點、shift-點、cmd-shift-點、右鍵各幾次，回報狀態列（或 `herdr-app shot` 存到 repo 外）；再按 `Probe Message Window`，在輸入區按 `Enter`、`Shift+Enter`、`Cmd+Enter`、`Esc`，回報各自觸發什麼，並確認 200 KiB 的內容有出現。
+- [x] **Step 4: 決定（design D1、tasks 1.2、D8）**。外層 `on_mouse_down` 對列上的按下會觸發、在 `on_item_click` 之前、帶得到 `platform`／`shift`，而且 cmd／shift 點擊沒被清單或 Herdr 拿去做別的事 → 主案；`on_item_click` 先到 → 備案 A；外層收不到列上的按下 → 備案 B（`on_modifiers_changed` 要真的帶得到修飾鍵，限制寫成 KI）；都不行 → 停下來回報 Kay，照 tasks 1.2 降級（只交 `Edit Commit Message…`）。`Textarea`：`submit` 帶 `secondary` → 以它當 `OK`；否則根節點 `on_key_down` 收 `cmd-enter`／`escape`；`Esc` 被吃掉 → `capture_key_down`，沒有就只留 `Cancel` 按鈕。
+- [x] **Step 5: 拿掉探針**。`git checkout -- mods/aidea/gitview.js mods/aidea/main.js`、`git rm --cached -q mods/aidea/messageview.js` 並刪掉檔案，`git status` 是乾淨的。Herdr 那邊的探針留到 Task 7 的安裝蓋掉（不為了拿掉探針再裝一次）。
+- [x] **Step 6: 記進 SDD ledger**：事件順序與每種點法的 `modifiers` 原文、選定的做法、`Textarea` 每個鍵的結果、200 KiB 是否傳得過去、`capture_key_down` 有沒有。Task 6 照它寫 `docs/internals.md`。
 
 ---
 
@@ -118,7 +118,7 @@ export function repoKeep(repos, { busyRoot, pendingRoot });        // → Set<ro
 
 既有的改動：`parseScript` 的 `commit` 步驟接受 `with: "cmd" | "shift" | "cmd-shift"`，新增 `{ "message": <字串> | null }`；`scriptSnapshot` 多收 `notice`（不再讀 `repo.notice`）與 `pending`，多輸出 `picked`（`pickedOf` 依清單順序）與 `question`（D9）。
 
-- [ ] **Step 1: 寫失敗的測試（`tests/git.test.mjs`）**，照 design D10 第一項的清單，每一項一個 `test`。必須有的斷言：
+- [x] **Step 1: 寫失敗的測試（`tests/git.test.mjs`）**，照 design D10 第一項的清單，每一項一個 `test`。必須有的斷言：
   - `pickClick`（`order = [A, B, C, D, E]`）：一般點 C → `{ picked: [C], anchor: C, focus: C }`；`[B]` 再 cmd-點 D → `[B, D]`、焦點 D；`[B, D]` cmd-點 D → `[B]`、焦點 B；`[B]` cmd-點 B → `[]`、焦點 `null`；anchor B shift-點 E → `[B, C, D, E]`、anchor 仍 B；anchor D shift-點 B → `D, C, B` 且 B 在最後；anchor 不在 `order` 時 shift-點 = 一般點；cmd-shift 在 `[A]`、anchor C 點 D → `[A, C, D]`，已有的不重複。
   - `pickRetain`：拿掉不在 `order` 的；焦點不在了 → `picked: []`。`pickedOf`：`picked: []`、`commit: X` → `[X]`。
   - `commitMenuState`：`reword` 照 D2 表格每一列一例、優先順序兩例（合併提交而非 HEAD 且 HEAD 分離 → 第一列；`drop: { failed: true }` → `Could not check the commit`），HEAD 是合併提交時可用；`many: true` 時五項都是 `Select a single commit`；`many` 為假時既有欄位與原因不變。
@@ -136,11 +136,11 @@ export function repoKeep(repos, { busyRoot, pendingRoot });        // → Set<ro
   - `dropArgs([B, D], B)`：`args` 逐項等於 D6 的那串（四個 `-c` 後接 `rebase -i --empty=drop --no-autosquash --no-rebase-merges --no-update-refs --no-autostash <B>^`）；`env` 等於 `[`AIDEA_DROP=${B} ${D}`, "GIT_EDITOR=true", `GIT_SEQUENCE_EDITOR=${DROP_EDITOR}`]`；`DROP_EDITOR` 以 `"f() { awk -v drop=\"$AIDEA_DROP\""` 開頭、`"; f"` 結尾。
   - `dropNoticeLines`：1、10、11 個（第 11 行是 `...`），41 字的主旨截成 40 字加 `…`。
   - `parseScript`：`{ commit: "abc1234", with: "cmd-shift" }` 合法、`with: "alt"` 錯誤；`{ message: "x" }`、`{ message: null }` 合法、`{ message: 1 }` 錯誤。
-- [ ] **Step 2: 寫失敗的測試（`tests/gitscript.test.mjs`）**：`scriptSnapshot` 的 `picked` 依清單順序；`question` 在 `pending.root` 相符時是 `{ kind, message }`（`reword`／`squash` 帶 `pending.message`，其他 `null`），不相符是 `null`；`notice` 以傳入的為準（`repo.notice` 是 `null` 而傳入 `Commit message not applied` 那一列時快照照樣有它）。D10 列的「沒有等著的問題時的錯誤」是 `gitscript.js` 的 `runStep` 產生的，這個測試檔只匯入 `git.js` 測不到，改由 Task 7 的 git-script 確認句子。
-- [ ] **Step 3: 跑測試確認失敗**：`node --test tests/git.test.mjs tests/gitscript.test.mjs`，新測試因為找不到匯出而失敗。
-- [ ] **Step 4: 實作**。`messageSweep` 用 git.js 自己的 `const MESSAGE_TTL = 20000`（不能匯入 `tree.js`），註解說明要與 `CONFIRM_TTL` 相同。`selectionShape` 的相鄰條件照 D2：每個選取恰好一個父提交、父提交彼此不同、恰好一個選取的父提交不在選取裡。`DROP_EDITOR` 逐字照 D6。
-- [ ] **Step 5: 跑測試確認通過**：同一個指令全過；`node --check mods/aidea/git.js`。
-- [ ] **Step 6: Commit**：`git add mods/aidea/git.js tests/git.test.mjs tests/gitscript.test.mjs`，訊息 `feat(git): 多選、改寫提交的判斷與提交訊息的整理`。
+- [x] **Step 2: 寫失敗的測試（`tests/gitscript.test.mjs`）**：`scriptSnapshot` 的 `picked` 依清單順序；`question` 在 `pending.root` 相符時是 `{ kind, message }`（`reword`／`squash` 帶 `pending.message`，其他 `null`），不相符是 `null`；`notice` 以傳入的為準（`repo.notice` 是 `null` 而傳入 `Commit message not applied` 那一列時快照照樣有它）。D10 列的「沒有等著的問題時的錯誤」是 `gitscript.js` 的 `runStep` 產生的，這個測試檔只匯入 `git.js` 測不到，改由 Task 7 的 git-script 確認句子。
+- [x] **Step 3: 跑測試確認失敗**：`node --test tests/git.test.mjs tests/gitscript.test.mjs`，新測試因為找不到匯出而失敗。
+- [x] **Step 4: 實作**。`messageSweep` 用 git.js 自己的 `const MESSAGE_TTL = 20000`（不能匯入 `tree.js`），註解說明要與 `CONFIRM_TTL` 相同。`selectionShape` 的相鄰條件照 D2：每個選取恰好一個父提交、父提交彼此不同、恰好一個選取的父提交不在選取裡。`DROP_EDITOR` 逐字照 D6。
+- [x] **Step 5: 跑測試確認通過**：同一個指令全過；`node --check mods/aidea/git.js`。
+- [x] **Step 6: Commit**：`git add mods/aidea/git.js tests/git.test.mjs tests/gitscript.test.mjs`，訊息 `feat(git): 多選、改寫提交的判斷與提交訊息的整理`。
 
 ---
 
@@ -175,7 +175,7 @@ export async function undoDrop(run, { oldHead, newHead, branch, base }, isDir); 
 
 既有的改動：`attempt`、`applyChange`、`applyWithChangesSaved` 收 `req.env` 並傳給每次 `run(args, { env })`（重試帶同一份）。`dropChecks` 原本的 `{ branch, hash }` 改成 `{ branch, hashes }`，回傳多 `oldest`；既有測試的呼叫與 `deepEqual` 跟著改，案例本身全部保留。
 
-- [ ] **Step 1: 寫失敗的測試**，照 design D10 `tests/gitflow.test.mjs` 的清單逐項，每一項都要有。沿用 `makeRun`、`git`、`write`、`read`、`commitAll`、`before`、`record`；加一個 `makeSh(cwd)`（`execFile("sh", args, { cwd, env: { ...ENV, GIT_AUTHOR_NAME: "t", … } })`，不丟例外）與 `io = { isDir, sh: makeSh(dir), write: (p, text) => fs.writeFileSync(p, text) }`。分組：
+- [x] **Step 1: 寫失敗的測試**，照 design D10 `tests/gitflow.test.mjs` 的清單逐項，每一項都要有。沿用 `makeRun`、`git`、`write`、`read`、`commitAll`、`before`、`record`；加一個 `makeSh(cwd)`（`execFile("sh", args, { cwd, env: { ...ENV, GIT_AUTHOR_NAME: "t", … } })`，不丟例外）與 `io = { isDir, sh: makeSh(dir), write: (p, text) => fs.writeFileSync(p, text) }`。分組：
   - `editChecks`：每個 `reason`；`head: null` → `changed`；`kind: "drop"` 不傳 `head` 只比分支名稱。
   - `rewordCommit`：D10 第一項全部，含中間、HEAD、第一個提交、HEAD 是合併提交（兩個父提交不變）；未暫存、已暫存、只在索引、未追蹤的修改前後 `git diff`、`git diff --cached` 逐位元組相同；`update-ref` 的四種重讀結果（測試用的 `run` 對 `update-ref` 不執行回 -1 → `failed`、執行後回 -1 → `done` 且 `updateRef` 不是 `null`、回 -1 而重讀也失敗 → `uncertain` 且 `current: null`、執行後移到第三個提交並回 1 → `uncertain` 且 `current` 是第三個）；給 `commit-tree` 相同的 `GIT_COMMITTER_DATE` 使新 HEAD 等於原本的 HEAD 再回 -1 → `failed`；`reference-transaction` hook 的反例（`before` 在 `update-ref` 前才放 hook）；名字前後空白、Latin-1 作者（`hash-object -t commit -w`）、`encoding`、`\r\n` 原樣、不以換行結尾、超過 256 KiB；`commit.gpgSign=true` 配假 `gpg.program`（成功有 `-S`、失敗分支不變）；`i18n.commitEncoding=ISO-8859-1`；`commit-tree` 中途失敗。
   - `squashCommits`：相鄰兩個與三個、含與不含 HEAD；作者與作者時間是最舊的、樹是最新的；`squashMessage` 預設訊息經 `squashCommits` 到 `cat-file` 只剩一個空行；不相鄰、含第一個、含合併 → `refused`；未提交的修改不變。
@@ -183,10 +183,10 @@ export async function undoDrop(run, { oldHead, newHead, branch, base }, isDir); 
   - `undoRewrite`：成功（已暫存的修改還在）、HEAD 已移動、有操作進行中、推到 bare 遠端 `main` → `pushed` 帶 `origin/main`、推到別的名稱可以復原、`update-ref` 回 -1 的三種、被移到第三個提交 → `uncertain`；不跑 hook。
   - `cleanMessage` 對 `git stripspace` 逐字比對一組固定輸入。
   - 丟提交：把 `dropOf(hash)` 改成 `{ op: "rebase", ...dropArgs([hash], hash), label }`，單選既有案例全部照過；多選不相鄰兩個、含 HEAD 的全部（`noop`）、停在衝突時 `rebaseProgress` 的 `controls` 為真並能 `Continue`；D6 所有設定全開（含 `saved` 重試）；之後變空的提交略過、原本空的保留；雜湊對不到什麼都沒變；`rebase.updateRefs=true` 其他分支不動；`undoDrop` 多選、推送後 `pushed`、只丟 HEAD 後推送照常復原。
-- [ ] **Step 2: 跑測試確認失敗**：`node --test tests/gitflow.test.mjs`。
-- [ ] **Step 3: 實作**，照 design D3 的順序：設定（`commit.gpgSign`、`i18n.commitEncoding`、`git version` 與舊版的 hook 檢查）→ 讀提交與 `rewriteBlock` → `commit-tree`（作者三個變數、`-S`）→ 逐一 `cat-file` 比對 → 樹相同 → 寫暫存檔 → 再確認起點 → `update-ref -m <reflog> refs/heads/<分支> <新> <舊>` → 非 0 時只看重讀（先比原本 HEAD 再比新 HEAD；`undoRewrite` 先比 `newHead`）→ `done` 才 notes（`sh -c 'exec git notes copy --for-rewrite=rebase --stdin < "$1"' sh <檔案>`）再 hook（`git hook run --ignore-missing --to-stdin=<檔案> post-rewrite -- rebase`）→ `rm -f --` 暫存檔。`base` 取目標（壓縮是最舊的選取）的 `parents[0]`，第一個提交是 `null`。`dropChecks` 呼叫 `editChecks`，`undoDrop` 與 `undoRewrite` 共用 D7 第 2 步的受保護分支檢查。
-- [ ] **Step 4: 跑測試確認通過**：`node --test tests/gitflow.test.mjs`，既有測試全過；`node --check mods/aidea/gitflow.js`。
-- [ ] **Step 5: Commit**：`git add mods/aidea/gitflow.js tests/gitflow.test.mjs`，訊息 `feat(gitflow): 用 git 物件改訊息與壓縮、多個提交的丟棄與復原`。
+- [x] **Step 2: 跑測試確認失敗**：`node --test tests/gitflow.test.mjs`。
+- [x] **Step 3: 實作**，照 design D3 的順序：設定（`commit.gpgSign`、`i18n.commitEncoding`、`git version` 與舊版的 hook 檢查）→ 讀提交與 `rewriteBlock` → `commit-tree`（作者三個變數、`-S`）→ 逐一 `cat-file` 比對 → 樹相同 → 寫暫存檔 → 再確認起點 → `update-ref -m <reflog> refs/heads/<分支> <新> <舊>` → 非 0 時只看重讀（先比原本 HEAD 再比新 HEAD；`undoRewrite` 先比 `newHead`）→ `done` 才 notes（`sh -c 'exec git notes copy --for-rewrite=rebase --stdin < "$1"' sh <檔案>`）再 hook（`git hook run --ignore-missing --to-stdin=<檔案> post-rewrite -- rebase`）→ `rm -f --` 暫存檔。`base` 取目標（壓縮是最舊的選取）的 `parents[0]`，第一個提交是 `null`。`dropChecks` 呼叫 `editChecks`，`undoDrop` 與 `undoRewrite` 共用 D7 第 2 步的受保護分支檢查。
+- [x] **Step 4: 跑測試確認通過**：`node --test tests/gitflow.test.mjs`，既有測試全過；`node --check mods/aidea/gitflow.js`。
+- [x] **Step 5: Commit**：`git add mods/aidea/gitflow.js tests/gitflow.test.mjs`，訊息 `feat(gitflow): 用 git 物件改訊息與壓縮、多個提交的丟棄與復原`。
 
 ---
 
@@ -202,10 +202,10 @@ export async function undoDrop(run, { oldHead, newHead, branch, base }, isDir); 
 
 Brief 必須附上：Task 1 ledger 裡 `Textarea` 的按鍵結果與選定的那一條路（D8 按鍵那一點的三種做法之一）。
 
-- [ ] **Step 1: 寫視窗**，以 `mods/aidea/resetview.js` 為範本。內容由上到下照 D8：標題列（標題與右上的 `Esc`，只有它能拖）、標籤、`Textarea`（`.flex_1()`）、右下 `Cancel`／`OK`。`init` 裡建 `TextareaState`、`set_soft_wrap(true)`、`focus()`、`set_selected_range({ start: 0, end: 0 })`，`cx.timer.after(120, …)` 再取一次焦點；`on("change")` 時 `cx.notify()`。標題列以下的內容 `on_mouse_down("left")` 只 `stop_propagation()`，不呼叫 `this.handle.focus()`。`OK` 停用：`cleanMessage(value) === ""`，或 `utf8Length(value, MESSAGE_LIMIT + 1) > MESSAGE_LIMIT`（後者在輸入下方顯示 `The message is longer than 256 KB.`）。`OK`：`setShared("aidea.message", { token, message: state.value(), at: Date.now() })` 後關閉；`Cancel`／`Esc`：寫 `message: null` 後關閉。關閉時 `state.release()`。視窗不執行 git。
-- [ ] **Step 2: 接上 `main.js`**。
-- [ ] **Step 3: 驗證**：`node --check mods/aidea/messageview.js mods/aidea/main.js`；`git add` 新檔後照 Global Constraints 裝到暫存 home 跑 `herdr-app check`。
-- [ ] **Step 4: Commit**：`git add mods/aidea/messageview.js mods/aidea/main.js`，訊息 `feat(agita): 提交訊息視窗`。
+- [x] **Step 1: 寫視窗**，以 `mods/aidea/resetview.js` 為範本。內容由上到下照 D8：標題列（標題與右上的 `Esc`，只有它能拖）、標籤、`Textarea`（`.flex_1()`）、右下 `Cancel`／`OK`。`init` 裡建 `TextareaState`、`set_soft_wrap(true)`、`focus()`、`set_selected_range({ start: 0, end: 0 })`，`cx.timer.after(120, …)` 再取一次焦點；`on("change")` 時 `cx.notify()`。標題列以下的內容 `on_mouse_down("left")` 只 `stop_propagation()`，不呼叫 `this.handle.focus()`。`OK` 停用：`cleanMessage(value) === ""`，或 `utf8Length(value, MESSAGE_LIMIT + 1) > MESSAGE_LIMIT`（後者在輸入下方顯示 `The message is longer than 256 KB.`）。`OK`：`setShared("aidea.message", { token, message: state.value(), at: Date.now() })` 後關閉；`Cancel`／`Esc`：寫 `message: null` 後關閉。關閉時 `state.release()`。視窗不執行 git。
+- [x] **Step 2: 接上 `main.js`**。
+- [x] **Step 3: 驗證**：`node --check mods/aidea/messageview.js mods/aidea/main.js`；`git add` 新檔後照 Global Constraints 裝到暫存 home 跑 `herdr-app check`。
+- [x] **Step 4: Commit**：`git add mods/aidea/messageview.js mods/aidea/main.js`，訊息 `feat(agita): 提交訊息視窗`。
 
 ---
 
@@ -231,16 +231,16 @@ export function queryAncestry(view, repo, hashOrHashes, cx, menu = null);
 // repo.draft = { kind, message, request, title, label } | null；repo.picked = []；repo.anchor = null
 ```
 
-- [ ] **Step 1: 多選（tasks 5.1，D1）**。`newRepo` 加 `picked: []`、`anchor: null`、`draft: null`。照 Task 1 選定的做法取得修飾鍵，`clickCommit(repo, hash, cx, mods)` 經 `pickClick`，焦點變了才 `selectCommit`；焦點是 `null` 時清掉 `repo.commit`、`repo.detail`、`repo.file`。`commitRow` 的底色改成「在 `pickedOf(repo)` 裡」；hover 只給沒選的列。`renderDetail` 在 `pickedOf(repo).length >= 2` 時最上面加 `<n> commits selected`（`t.dim`）。`loadLog(…, true)` 的結果回來時套 `pickRetain`。
-- [ ] **Step 2: 右鍵與查詢（tasks 5.2，D1、D2）**。`on_item_secondary_click`：在選取裡 → `menuTarget = { kind: "commit", hash, hashes: pickedOf(repo) 依清單順序 }`；不在 → 先照一般點擊改選那一列，`hashes = [hash]`。`queryAncestry` 接受陣列：鍵 `<HEAD 雜湊>:<逗號連接>`，兩個以上時跑 D2 的四個指令，答案 `{ ancestor, sameLine, oldest, protectedBy, mergesAfter }`；快取、失敗不快取、`ancestryGen` 照舊。
-- [ ] **Step 3: 選單（tasks 5.3，D2）**。`menuItems` 照 D2 的順序：單選 6 `Edit Commit Message…`、7 `Drop Commit`；多選 6 `Drop Commits`、7 `Squash Commits…`，前五項 `many: true`。多選的 `drop`／`squash` 由 `selectionShape(repo.log.commits, hashes)` 與 `selectionMenuState` 算。降級時只做單選部分。
-- [ ] **Step 4: `Edit Commit Message…`（tasks 5.4，D4、D7、D8）**。第一個提交先 `ask` 確認（`rewordRoot`：標題 `Editing Initial Commit`、內容 `Are you sure you want to edit the initial commit?`、`yes: "Continue"`）。讀原訊息照 D4 第 2 步的 `view.prepareSeq`／`view.preparing` 序號規則與開窗條件（`locked` 為假）。`takeAnswers` 依 `pending.kind` 選 shared 鍵（`reset` → `aidea.reset`；`reword`、`squash` → `aidea.message`；其餘 `aidea.confirm`）；`message` 不是字串也不是 `null`、或超過 `MESSAGE_LIMIT` → 當作沒有答案。`answerPending` 的 `afterRender` 裡再讀 `aidea.message`，`clearIfSame(現在, 接到的)` 才 `setShared("aidea.message", null)`。`GitView.init` 與 `tick` 讀 `aidea.message`，`messageSweep` 為真時再讀一次、對再讀的值重跑，仍為真才清。`rewordFlow`：第 0 步 `refusedWhileLocked(view, repo, "Could not Edit Commit Message", [NOT_CLEAN], [reopen])`（新的 `actions` 參數只用在寫進 `repo.notice` 的那一種），`guarded(…, "Rewording")`，`io` 由這裡組（`sh` 照 Global Constraints、`write: writeTextFile`、`isDir(repo.root)`）；結果的訊息照 D4 的表；`Undo` 呼叫 `undoRewrite`，訊息照 D7 的表。
-- [ ] **Step 5: `Squash Commits…`（tasks 5.5，D5、D7）**。讀每個選取的 `cat-file commit`（同一套序號規則），`squashMessage` 依清單順序，開視窗（`Squashed Commit Message`／`Edit message for squashed commit`）；`squashFlow`（`guarded(…, "Squashing")`）與訊息照 D5 的「顯示」，`Undo` 照 D7 右欄。
-- [ ] **Step 6: `Drop Commits`（tasks 5.6，D6、D7）**。`askDrop` 的 `request` 改成 `hashes`、`subjects`；多選的確認標題 `Drop Commits`、內容 `Do you want to drop <n> commits from the <分支> branch?`。`dropFlow` 用 `dropChecks(run, { branch, hashes })` 的 `oldest` 組 `{ op: "rebase", ...dropArgs(hashes, oldest), label }`，`label` 單選短雜湊、多選 `<n> commits`；`guarded` 的狀態列說明 `Dropping commit`／`Dropping commits`。`showDropped` 的標題 `Dropped 1 commit`／`Dropped <n> commits`、內文 `dropNoticeLines`；多選的拒絕標題 `Could not Drop Commits`。`Undo` 的資料帶 `base`（最舊的丟掉的提交的 `parents[0]`），`pushed` 時 `Cannot undo drop`，下一行 `Commits from current branch have already been pushed to protected branch <名稱>`。單選的字串與行為不變。
-- [ ] **Step 7: git-script（tasks 5.7，D9）**。`commit` 步驟的 `with` 轉成 `{ platform, shift }` 交給 `clickCommit`；`menu: "commit"` 的目標是 `pickedOf(repo)`（`hash` 是焦點），多選等到 `ancestryOf(repo, hashes) !== undefined`（100ms、最多 30 秒）；`message` 步驟回答 `reword`／`squash`，交給 `answerPending` 的是 `{ message }`；`confirm` 加上 `rewordRoot` 與新的錯誤句；`idle` 多看 `view.preparing === null`；`snapshot` 傳 `notice: shownNotice(repo)` 與 `pending: view.pending`。
-- [ ] **Step 8: 草稿（tasks 5.8，D11）**。`rewordFlow`／`squashFlow` 的結果不是 `done` 就存 `repo.draft`（視窗交回來的原文）並在訊息加 `Reopen Message…`；`noticeButtons`、`renderNotice` 改用 `shownNotice(repo)`。`Reopen Message…` 的處理函式：`repo.draft` 是 `null` 就返回；共用序號規則，開窗條件只看 `view.busy`；讀目前 HEAD，分支 → `request.head` 是它，分離或讀不到 → `null`；`pending.reopened = true`。`clearDraft(repo)`：`repo.draft = null`、`repo.notice = withoutAction(repo.notice, "reopen")`；在重新打開後成功、重新打開的視窗 `message: null` 時呼叫。`GitView.show` 的保留集合改用 `repoKeep([...this.repos.values()], { busyRoot: this.busy?.root, pendingRoot: this.pending?.root })`。
-- [ ] **Step 9: 驗證**：`node --check` 三個檔；照 Global Constraints 裝到暫存 home 跑 `herdr-app check`；Global Constraints 的測試指令全過。
-- [ ] **Step 10: Commit**：`git add mods/aidea/gitview.js mods/aidea/gitactions.js mods/aidea/gitscript.js`，訊息 `feat(agita): 多選、Edit Commit Message…、Squash Commits… 與 Drop Commits`。
+- [x] **Step 1: 多選（tasks 5.1，D1）**。`newRepo` 加 `picked: []`、`anchor: null`、`draft: null`。照 Task 1 選定的做法取得修飾鍵，`clickCommit(repo, hash, cx, mods)` 經 `pickClick`，焦點變了才 `selectCommit`；焦點是 `null` 時清掉 `repo.commit`、`repo.detail`、`repo.file`。`commitRow` 的底色改成「在 `pickedOf(repo)` 裡」；hover 只給沒選的列。`renderDetail` 在 `pickedOf(repo).length >= 2` 時最上面加 `<n> commits selected`（`t.dim`）。`loadLog(…, true)` 的結果回來時套 `pickRetain`。
+- [x] **Step 2: 右鍵與查詢（tasks 5.2，D1、D2）**。`on_item_secondary_click`：在選取裡 → `menuTarget = { kind: "commit", hash, hashes: pickedOf(repo) 依清單順序 }`；不在 → 先照一般點擊改選那一列，`hashes = [hash]`。`queryAncestry` 接受陣列：鍵 `<HEAD 雜湊>:<逗號連接>`，兩個以上時跑 D2 的四個指令，答案 `{ ancestor, sameLine, oldest, protectedBy, mergesAfter }`；快取、失敗不快取、`ancestryGen` 照舊。
+- [x] **Step 3: 選單（tasks 5.3，D2）**。`menuItems` 照 D2 的順序：單選 6 `Edit Commit Message…`、7 `Drop Commit`；多選 6 `Drop Commits`、7 `Squash Commits…`，前五項 `many: true`。多選的 `drop`／`squash` 由 `selectionShape(repo.log.commits, hashes)` 與 `selectionMenuState` 算。降級時只做單選部分。
+- [x] **Step 4: `Edit Commit Message…`（tasks 5.4，D4、D7、D8）**。第一個提交先 `ask` 確認（`rewordRoot`：標題 `Editing Initial Commit`、內容 `Are you sure you want to edit the initial commit?`、`yes: "Continue"`）。讀原訊息照 D4 第 2 步的 `view.prepareSeq`／`view.preparing` 序號規則與開窗條件（`locked` 為假）。`takeAnswers` 依 `pending.kind` 選 shared 鍵（`reset` → `aidea.reset`；`reword`、`squash` → `aidea.message`；其餘 `aidea.confirm`）；`message` 不是字串也不是 `null`、或超過 `MESSAGE_LIMIT` → 當作沒有答案。`answerPending` 的 `afterRender` 裡再讀 `aidea.message`，`clearIfSame(現在, 接到的)` 才 `setShared("aidea.message", null)`。`GitView.init` 與 `tick` 讀 `aidea.message`，`messageSweep` 為真時再讀一次、對再讀的值重跑，仍為真才清。`rewordFlow`：第 0 步 `refusedWhileLocked(view, repo, "Could not Edit Commit Message", [NOT_CLEAN], [reopen])`（新的 `actions` 參數只用在寫進 `repo.notice` 的那一種），`guarded(…, "Rewording")`，`io` 由這裡組（`sh` 照 Global Constraints、`write: writeTextFile`、`isDir(repo.root)`）；結果的訊息照 D4 的表；`Undo` 呼叫 `undoRewrite`，訊息照 D7 的表。
+- [x] **Step 5: `Squash Commits…`（tasks 5.5，D5、D7）**。讀每個選取的 `cat-file commit`（同一套序號規則），`squashMessage` 依清單順序，開視窗（`Squashed Commit Message`／`Edit message for squashed commit`）；`squashFlow`（`guarded(…, "Squashing")`）與訊息照 D5 的「顯示」，`Undo` 照 D7 右欄。
+- [x] **Step 6: `Drop Commits`（tasks 5.6，D6、D7）**。`askDrop` 的 `request` 改成 `hashes`、`subjects`；多選的確認標題 `Drop Commits`、內容 `Do you want to drop <n> commits from the <分支> branch?`。`dropFlow` 用 `dropChecks(run, { branch, hashes })` 的 `oldest` 組 `{ op: "rebase", ...dropArgs(hashes, oldest), label }`，`label` 單選短雜湊、多選 `<n> commits`；`guarded` 的狀態列說明 `Dropping commit`／`Dropping commits`。`showDropped` 的標題 `Dropped 1 commit`／`Dropped <n> commits`、內文 `dropNoticeLines`；多選的拒絕標題 `Could not Drop Commits`。`Undo` 的資料帶 `base`（最舊的丟掉的提交的 `parents[0]`），`pushed` 時 `Cannot undo drop`，下一行 `Commits from current branch have already been pushed to protected branch <名稱>`。單選的字串與行為不變。
+- [x] **Step 7: git-script（tasks 5.7，D9）**。`commit` 步驟的 `with` 轉成 `{ platform, shift }` 交給 `clickCommit`；`menu: "commit"` 的目標是 `pickedOf(repo)`（`hash` 是焦點），多選等到 `ancestryOf(repo, hashes) !== undefined`（100ms、最多 30 秒）；`message` 步驟回答 `reword`／`squash`，交給 `answerPending` 的是 `{ message }`；`confirm` 加上 `rewordRoot` 與新的錯誤句；`idle` 多看 `view.preparing === null`；`snapshot` 傳 `notice: shownNotice(repo)` 與 `pending: view.pending`。
+- [x] **Step 8: 草稿（tasks 5.8，D11）**。`rewordFlow`／`squashFlow` 的結果不是 `done` 就存 `repo.draft`（視窗交回來的原文）並在訊息加 `Reopen Message…`；`noticeButtons`、`renderNotice` 改用 `shownNotice(repo)`。`Reopen Message…` 的處理函式：`repo.draft` 是 `null` 就返回；共用序號規則，開窗條件只看 `view.busy`；讀目前 HEAD，分支 → `request.head` 是它，分離或讀不到 → `null`；`pending.reopened = true`。`clearDraft(repo)`：`repo.draft = null`、`repo.notice = withoutAction(repo.notice, "reopen")`；在重新打開後成功、重新打開的視窗 `message: null` 時呼叫。`GitView.show` 的保留集合改用 `repoKeep([...this.repos.values()], { busyRoot: this.busy?.root, pendingRoot: this.pending?.root })`。
+- [x] **Step 9: 驗證**：`node --check` 三個檔；照 Global Constraints 裝到暫存 home 跑 `herdr-app check`；Global Constraints 的測試指令全過。
+- [x] **Step 10: Commit**：`git add mods/aidea/gitview.js mods/aidea/gitactions.js mods/aidea/gitscript.js`，訊息 `feat(agita): 多選、Edit Commit Message…、Squash Commits… 與 Drop Commits`。
 
 ---
 
@@ -251,10 +251,10 @@ export function queryAncestry(view, repo, hashOrHashes, cx, menu = null);
 
 **滿足**：tasks 6.1、6.2；AGENTS.md「改動時要同步的地方」；Task 1 的偏離。
 
-- [ ] **Step 1: `docs/spec.md`**，照 tasks 6.1 逐項：新條目接在現有 GP 編號之後、標〔未驗證〕；改寫 GP-35、GP-111、GP-112、GP-129、GP-130、GP-131（`Undo` 加受保護分支）；KI-58 移掉多選、`Squash Commits…`、改提交訊息並補上 Non-Goals；tasks 6.1 列的每一條新 KI（用了備案 B 才加修飾鍵的那一條）；SC-02 加 `"message"`、SC-05 加三個操作、SC-06 加 `awk`、`mv`、`sh`。
-- [ ] **Step 2: `docs/internals.md`**：新小節（多選與 Task 1 的探針結果、用 git 物件改寫與實測的 git 行為、丟提交的 sequence editor 與每個 `-c` 的理由、提交訊息視窗與 `Textarea` 的按鍵、`aidea.message` 的清理）；12.12 的 `with`、`message` 步驟與 `picked`、`question` 欄位；12.28 的差異表（design D0）；12.31 的 `Drop Commit`。
-- [ ] **Step 3: 其餘**。`RECIPE.md`：模組清單加 `messageview.js`、`view: "message"` 的 props。`README.md` 的 git 面板一節：多選、三個新項目、草稿。`AGENTS.md`：`gitflow.js` 涵蓋範圍那一句補上改訊息、壓縮、改寫的 `Undo`；`tests/gitflow.test.mjs` 的時間有明顯變長才改。
-- [ ] **Step 4: Commit**：訊息 `docs: git-commit-editing 的規格、內部說明與使用說明`。
+- [x] **Step 1: `docs/spec.md`**，照 tasks 6.1 逐項：新條目接在現有 GP 編號之後、標〔未驗證〕；改寫 GP-35、GP-111、GP-112、GP-129、GP-130、GP-131（`Undo` 加受保護分支）；KI-58 移掉多選、`Squash Commits…`、改提交訊息並補上 Non-Goals；tasks 6.1 列的每一條新 KI（用了備案 B 才加修飾鍵的那一條）；SC-02 加 `"message"`、SC-05 加三個操作、SC-06 加 `awk`、`mv`、`sh`。
+- [x] **Step 2: `docs/internals.md`**：新小節（多選與 Task 1 的探針結果、用 git 物件改寫與實測的 git 行為、丟提交的 sequence editor 與每個 `-c` 的理由、提交訊息視窗與 `Textarea` 的按鍵、`aidea.message` 的清理）；12.12 的 `with`、`message` 步驟與 `picked`、`question` 欄位；12.28 的差異表（design D0）；12.31 的 `Drop Commit`。
+- [x] **Step 3: 其餘**。`RECIPE.md`：模組清單加 `messageview.js`、`view: "message"` 的 props。`README.md` 的 git 面板一節：多選、三個新項目、草稿。`AGENTS.md`：`gitflow.js` 涵蓋範圍那一句補上改訊息、壓縮、改寫的 `Undo`；`tests/gitflow.test.mjs` 的時間有明顯變長才改。
+- [x] **Step 4: Commit**：訊息 `docs: git-commit-editing 的規格、內部說明與使用說明`。
 
 ---
 
@@ -264,8 +264,8 @@ export function queryAncestry(view, repo, hashOrHashes, cx, menu = null);
 
 開始前停下來問 Kay：安裝會讓開著的編輯器重新載入，未存檔的內容會消失。
 
-- [ ] **Step 1**：`scripts/install.sh --dry-run` 給 Kay 看，Kay 同意後 `scripts/install.sh`；結束碼 2 先看 Herdr 那邊改了什麼（Task 1 的探針是上次安裝寫的，不算被改過），不直接 `--force`。`herdr-app status` 的 `errors` 是空的。
-- [ ] **Step 2**：在 `os.tmpdir()` 底下建丟棄式 repo 與 bare 遠端，用 `herdr-app do aidea.git-script` 走 tasks 7.2 的每一項，`.git/aidea-script.out.json` 對照 design 的字串（含 `picked`、`question`、草稿的兩種取消、有 merge 停在衝突時 `Reopen Message…` 照樣開窗、`post-rewrite` hook 的輸出與 note）。
-- [ ] **Step 3**：請 Kay 手動確認 tasks 7.3：cmd／shift 點擊、視窗的打字、換行、`Cmd+Enter`、`Esc`、拖曳與記住位置、`OK` 的停用。
-- [ ] **Step 4**：複製 `pixel-hq` 的 layout（先備份到 repo 外、在 `~/.config/herdr-app/AGENTS.local.md` 記一筆），在複製品上確認多選、選單與提交訊息視窗的位置與大小；用完刪掉複製品。在 Herdr 預設的 `main` layout 上開一次提交訊息視窗。切換 layout 之前先問 Kay；測完關掉測試窗格並把焦點還給 Kay。
-- [ ] **Step 5**：驗證過的 `docs/spec.md` 條目改成〔已驗證〕，沒驗到的維持〔未驗證〕並說明；Commit：訊息 `docs: git-commit-editing 的實機驗證結果`。
+- [x] **Step 1**：`scripts/install.sh --dry-run` 給 Kay 看，Kay 同意後 `scripts/install.sh`；結束碼 2 先看 Herdr 那邊改了什麼（Task 1 的探針是上次安裝寫的，不算被改過），不直接 `--force`。`herdr-app status` 的 `errors` 是空的。
+- [x] **Step 2**：在 `os.tmpdir()` 底下建丟棄式 repo 與 bare 遠端，用 `herdr-app do aidea.git-script` 走 tasks 7.2 的每一項，`.git/aidea-script.out.json` 對照 design 的字串（含 `picked`、`question`、草稿的兩種取消、有 merge 停在衝突時 `Reopen Message…` 照樣開窗、`post-rewrite` hook 的輸出與 note）。
+- [x] **Step 3**：請 Kay 手動確認 tasks 7.3：cmd／shift 點擊、視窗的打字、換行、`Cmd+Enter`、`Esc`、拖曳與記住位置、`OK` 的停用。
+- [x] **Step 4**：複製 `pixel-hq` 的 layout（先備份到 repo 外、在 `~/.config/herdr-app/AGENTS.local.md` 記一筆），在複製品上確認多選、選單與提交訊息視窗的位置與大小；用完刪掉複製品。在 Herdr 預設的 `main` layout 上開一次提交訊息視窗。切換 layout 之前先問 Kay；測完關掉測試窗格並把焦點還給 Kay。
+- [x] **Step 5**：驗證過的 `docs/spec.md` 條目改成〔已驗證〕，沒驗到的維持〔未驗證〕並說明；Commit：訊息 `docs: git-commit-editing 的實機驗證結果`。
