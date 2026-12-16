@@ -11,6 +11,7 @@ import {
   backupRef,
   blockedBy,
   classifyBackups,
+  cleanMessage,
   conflictIdentity,
   discardedRef,
   dropArgs,
@@ -18,10 +19,13 @@ import {
   gitPathArgs,
   mergeArgs,
   mergeOidArgs,
+  parseCommitObject,
   parseUnmerged,
   rebaseArgs,
   rebaseOntoArgs,
   rebaseProgress,
+  rewriteMap,
+  squashMessage,
 } from "../mods/aidea/git.js";
 import { splitLines, toWorktree, worktreeForm } from "../mods/aidea/merge3.js";
 import {
@@ -48,6 +52,7 @@ import {
   updateOther,
   deleteDiscarded,
   dropChecks,
+  editChecks,
   forceCheckout,
   freshStart,
   readBackupRefs,
@@ -56,8 +61,11 @@ import {
   refsUnchanged,
   resetTo,
   restoreDiscarded,
+  rewordCommit,
   settleDiscard,
+  squashCommits,
   undoDrop,
+  undoRewrite,
   untrackedInTheWay,
 } from "../mods/aidea/gitflow.js";
 
@@ -3711,12 +3719,12 @@ function dropRepo(t) {
   const c3 = commitFiles(dir, { "c3.txt": "3\n" }, "c3");
   return { ...repo, c1, c2, c3 };
 }
-const dropOf = (hash) => ({ op: "rebase", args: dropArgs(hash), label: hash.slice(0, 7) });
+const dropOf = (hash) => ({ op: "rebase", ...dropArgs([hash], hash), label: hash.slice(0, 7) });
 const subjects = (dir) => git(dir, "log", "--format=%s").split("\n").filter(Boolean);
 
 test("dropChecks passes for a commit in the middle and the old HEAD comes back", async (t) => {
   const { dir, run, c2, c3 } = dropRepo(t);
-  assert.deepEqual(await dropChecks(run, { branch: "main", hash: c2 }, isDir), { ok: true, oldHead: c3 });
+  assert.deepEqual(await dropChecks(run, { branch: "main", hashes: [c2] }, isDir), { ok: true, oldHead: c3, oldest: c2 });
   const res = await applyChange(run, dropOf(c2), isDir);
   assert.equal(res.outcome, "done");
   assert.deepEqual(subjects(dir), ["c3", "c1", "base"]);
@@ -3725,7 +3733,7 @@ test("dropChecks passes for a commit in the middle and the old HEAD comes back",
 
 test("dropping the commit at HEAD works the same way", async (t) => {
   const { dir, run, c2, c3 } = dropRepo(t);
-  assert.deepEqual(await dropChecks(run, { branch: "main", hash: c3 }, isDir), { ok: true, oldHead: c3 });
+  assert.deepEqual(await dropChecks(run, { branch: "main", hashes: [c3] }, isDir), { ok: true, oldHead: c3, oldest: c3 });
   const res = await applyChange(run, dropOf(c3), isDir);
   assert.equal(res.outcome, "done");
   assert.equal(headOf(dir), c2);
@@ -3737,7 +3745,7 @@ test("a drop that stops on a conflict: Abort brings everything back", async (t) 
   const c1 = commitFiles(dir, { "a.txt": numbered({ 1: "1-c1" }) }, "c1");
   commitFiles(dir, { "a.txt": numbered({ 1: "1-c1", 2: "2-c2" }) }, "c2");
   const c3 = commitFiles(dir, { "a.txt": numbered({ 1: "1-c1", 2: "2-c2", 3: "3-c3" }) }, "c3");
-  assert.equal((await dropChecks(run, { branch: "main", hash: c1 }, isDir)).ok, true);
+  assert.equal((await dropChecks(run, { branch: "main", hashes: [c1] }, isDir)).ok, true);
   const res = await applyChange(run, dropOf(c1), isDir);
   assert.equal(res.outcome, "conflicts");
   assert.equal((await endOp(run, "rebase", "abort", isDir)).outcome, "done");
@@ -3765,12 +3773,12 @@ test("dropChecks refuses when the branch changed, an operation is in progress, o
   const { dir, run, c2 } = dropRepo(t);
   git(dir, "switch", "-q", "-c", "side", "main~2");
   const other = commitFiles(dir, { "s.txt": "s\n" }, "side");
-  assert.deepEqual(await dropChecks(run, { branch: "main", hash: c2 }, isDir), { ok: false, reason: "moved" });
-  assert.deepEqual(await dropChecks(run, { branch: "side", hash: c2 }, isDir), { ok: false, reason: "not-ancestor" });
+  assert.deepEqual(await dropChecks(run, { branch: "main", hashes: [c2] }, isDir), { ok: false, reason: "moved" });
+  assert.deepEqual(await dropChecks(run, { branch: "side", hashes: [c2] }, isDir), { ok: false, reason: "not-ancestor" });
   git(dir, "switch", "-q", "main");
-  assert.deepEqual(await dropChecks(run, { branch: "main", hash: other }, isDir), { ok: false, reason: "not-ancestor" });
+  assert.deepEqual(await dropChecks(run, { branch: "main", hashes: [other] }, isDir), { ok: false, reason: "not-ancestor" });
   write(path.join(dir, ".git"), "MERGE_HEAD", `${c2}\n`);
-  assert.deepEqual(await dropChecks(run, { branch: "main", hash: c2 }, isDir), { ok: false, reason: "not-clean" });
+  assert.deepEqual(await dropChecks(run, { branch: "main", hashes: [c2] }, isDir), { ok: false, reason: "not-clean" });
 });
 
 test("dropChecks refuses when a merge commit follows, and when a failed query leaves it unknown", async (t) => {
@@ -3779,9 +3787,9 @@ test("dropChecks refuses when a merge commit follows, and when a failed query le
   commitFiles(dir, { "s.txt": "s\n" }, "side");
   git(dir, "switch", "-q", "main");
   git(dir, "merge", "-q", "--no-ff", "-m", "merge side", "side");
-  assert.deepEqual(await dropChecks(run, { branch: "main", hash: c2 }, isDir), { ok: false, reason: "merges" });
+  assert.deepEqual(await dropChecks(run, { branch: "main", hashes: [c2] }, isDir), { ok: false, reason: "merges" });
   const broken = brokenRun(run, (args) => args[0] === "merge-base", { code: 128, stdout: "", stderr: "bad object" });
-  const res = await dropChecks(broken, { branch: "main", hash: c2 }, isDir);
+  const res = await dropChecks(broken, { branch: "main", hashes: [c2] }, isDir);
   assert.equal(res.ok, false);
   assert.equal(res.reason, "failed");
   assert.equal(res.failed.result.stderr, "bad object");
@@ -3791,9 +3799,9 @@ test("dropChecks refuses a commit that has meanwhile reached a protected remote 
   const repo = remoteRepo(t);
   const { dir, run } = repo;
   const mine = commitFiles(dir, { "m.txt": "m\n" }, "mine");
-  assert.deepEqual(await dropChecks(run, { branch: "main", hash: mine }, isDir), { ok: true, oldHead: mine });
+  assert.deepEqual(await dropChecks(run, { branch: "main", hashes: [mine] }, isDir), { ok: true, oldHead: mine, oldest: mine });
   git(dir, "push", "-q", "origin", "main");
-  assert.deepEqual(await dropChecks(run, { branch: "main", hash: mine }, isDir), { ok: false, reason: "protected", protectedBy: "origin/main" });
+  assert.deepEqual(await dropChecks(run, { branch: "main", hashes: [mine] }, isDir), { ok: false, reason: "protected", protectedBy: "origin/main" });
 });
 
 test("a commit that is only on an unprotected remote branch can be dropped", async (t) => {
@@ -3802,16 +3810,16 @@ test("a commit that is only on an unprotected remote branch can be dropped", asy
   git(dir, "switch", "-q", "-c", "feature");
   const mine = commitFiles(dir, { "m.txt": "m\n" }, "mine");
   git(dir, "push", "-q", "origin", "feature");
-  assert.deepEqual(await dropChecks(run, { branch: "feature", hash: mine }, isDir), { ok: true, oldHead: mine });
+  assert.deepEqual(await dropChecks(run, { branch: "feature", hashes: [mine] }, isDir), { ok: true, oldHead: mine, oldest: mine });
 });
 
 test("undoDrop restores the old HEAD and keeps unstaged changes", async (t) => {
-  const { dir, run, c2, c3 } = dropRepo(t);
-  const checked = await dropChecks(run, { branch: "main", hash: c2 }, isDir);
+  const { dir, run, c1, c2, c3 } = dropRepo(t);
+  const checked = await dropChecks(run, { branch: "main", hashes: [c2] }, isDir);
   await applyChange(run, dropOf(c2), isDir);
   const newHead = headOf(dir);
   change(dir, { "b.txt": numbered({ 10: "10-local" }) });
-  const res = await undoDrop(run, { oldHead: checked.oldHead, newHead, branch: "main" }, isDir);
+  const res = await undoDrop(run, { oldHead: checked.oldHead, newHead, branch: "main", base: c1 }, isDir);
   assert.equal(res.outcome, "done");
   assert.equal(headOf(dir), c3);
   assert.equal(subjects(dir).includes("c2"), true);
@@ -3819,10 +3827,10 @@ test("undoDrop restores the old HEAD and keeps unstaged changes", async (t) => {
 });
 
 test("undoDrop after HEAD moved or the branch changed or an operation started: changed, nothing moved", async (t) => {
-  const { dir, run, c2, c3 } = dropRepo(t);
+  const { dir, run, c1, c2, c3 } = dropRepo(t);
   await applyChange(run, dropOf(c2), isDir);
   const newHead = headOf(dir);
-  const request = { oldHead: c3, newHead, branch: "main" };
+  const request = { oldHead: c3, newHead, branch: "main", base: c1 };
 
   write(path.join(dir, ".git"), "MERGE_HEAD", `${c3}\n`);
   assert.equal((await undoDrop(run, request, isDir)).outcome, "changed");
@@ -3838,25 +3846,206 @@ test("undoDrop after HEAD moved or the branch changed or an operation started: c
   assert.equal(headOf(dir), moved);
 });
 
-test("undoDrop with a change that exists only in the index: staged, and the index is as it was", async (t) => {
+test("undoDrop without a base: failed, nothing checked, nothing moved", async (t) => {
   const { dir, run, c2, c3 } = dropRepo(t);
+  await applyChange(run, dropOf(c2), isDir);
+  const newHead = headOf(dir);
+  for (const base of [undefined, null]) {
+    const spy = record(run);
+    const res = await undoDrop(spy, { oldHead: c3, newHead, branch: "main", base }, isDir);
+    assert.equal(res.outcome, "failed");
+    assert.equal(spy.calls.some((args) => ["rev-list", "for-each-ref", "reset", "diff"].includes(args.find((a) => !a.startsWith("-") && !a.includes("=")))), false);
+    assert.equal(headOf(dir), newHead);
+  }
+});
+
+test("undoDrop with a change that exists only in the index: staged, and the index is as it was", async (t) => {
+  const { dir, run, c1, c2, c3 } = dropRepo(t);
   await applyChange(run, dropOf(c2), isDir);
   const newHead = headOf(dir);
   change(dir, { "b.txt": numbered({ 5: "5-staged" }) });
   git(dir, "add", "b.txt");
   const cached = git(dir, "diff", "--cached");
-  const res = await undoDrop(run, { oldHead: c3, newHead, branch: "main" }, isDir);
+  const res = await undoDrop(run, { oldHead: c3, newHead, branch: "main", base: c1 }, isDir);
   assert.equal(res.outcome, "staged");
   assert.equal(headOf(dir), newHead);
   assert.equal(git(dir, "diff", "--cached"), cached);
 });
 
 test("undoDrop turns submodule recursion off", async (t) => {
-  const { dir, run, c2, c3 } = dropRepo(t);
+  const { dir, run, c1, c2, c3 } = dropRepo(t);
   await applyChange(run, dropOf(c2), isDir);
   const spy = record(run);
-  await undoDrop(spy, { oldHead: c3, newHead: headOf(dir), branch: "main" }, isDir);
+  await undoDrop(spy, { oldHead: c3, newHead: headOf(dir), branch: "main", base: c1 }, isDir);
   assert.deepEqual(spy.calls.find((args) => args.includes("--keep")).slice(0, 3), ["-c", "submodule.recurse=false", "reset"]);
+});
+
+const dropMany = (hashes, oldest, label = `${hashes.length} commits`) => ({ op: "rebase", ...dropArgs(hashes, oldest), label });
+const rebaseDirGone = (dir) => !fs.existsSync(path.join(dir, ".git", "rebase-merge"));
+
+test("dropping two commits that are not next to each other leaves the rest in order", async (t) => {
+  const { dir, run, c1, c3 } = dropRepo(t);
+  commitFiles(dir, { "c4.txt": "4\n" }, "c4");
+  const checked = await dropChecks(run, { branch: "main", hashes: [c3, c1] }, isDir);
+  assert.equal(checked.ok, true);
+  assert.equal(checked.oldest, c1);
+  const res = await applyChange(run, dropMany([c3, c1], checked.oldest), isDir);
+  assert.equal(res.outcome, "done");
+  assert.deepEqual(subjects(dir), ["c4", "c2", "base"]);
+  assert.equal(branchOf(dir), "main");
+  assert.equal(rebaseDirGone(dir), true);
+});
+
+test("dropping every commit up to HEAD ends on the parent of the oldest", async (t) => {
+  const { dir, run, c1, c2, c3 } = dropRepo(t);
+  const base = git(dir, "rev-parse", `${c1}^`).trim();
+  const res = await applyChange(run, dropMany([c3, c2, c1], c1), isDir);
+  assert.equal(res.outcome, "done");
+  assert.equal(headOf(dir), base);
+  assert.equal(branchOf(dir), "main");
+});
+
+test("a multi-commit drop that stops on a conflict has the panel's controls and finishes with Continue", async (t) => {
+  const { dir, run } = applyRepo(t);
+  const c1 = commitFiles(dir, { "a.txt": numbered({ 1: "1-c1" }) }, "c1");
+  commitFiles(dir, { "a.txt": numbered({ 1: "1-c1", 2: "2-c2" }) }, "c2");
+  const c3 = commitFiles(dir, { "x.txt": "x\n" }, "c3");
+  const res = await applyChange(run, dropMany([c3, c1], c1), isDir);
+  assert.equal(res.outcome, "conflicts");
+  assert.equal(rebaseProgress(rebaseFiles(dir), []).controls, true);
+  write(dir, "a.txt", numbered({ 2: "2-c2" }));
+  const done = await continueOp(run, "rebase", { readFile: reader(dir), isDir });
+  assert.equal(done.outcome, "done");
+  assert.deepEqual(subjects(dir), ["c2", "base"]);
+  assert.equal(read(dir, "a.txt"), numbered({ 2: "2-c2" }));
+  assert.equal(branchOf(dir), "main");
+});
+
+const hostileRebaseConfig = (dir) => {
+  git(dir, "config", "core.commentChar", ";");
+  git(dir, "config", "rebase.abbreviateCommands", "true");
+  git(dir, "config", "rebase.autoSquash", "true");
+  git(dir, "config", "rebase.updateRefs", "true");
+  git(dir, "config", "rebase.missingCommitsCheck", "error");
+  git(dir, "config", "sequence.editor", "false");
+  git(dir, "config", "rebase.rebaseMerges", "true");
+  git(dir, "config", "rebase.instructionFormat", "%s%nexec printf RAN > marker");
+};
+
+test("a drop with every interfering rebase setting turned on drops exactly the chosen commits and runs no exec", async (t) => {
+  const { dir, run, c2, c3 } = dropRepo(t);
+  commitFiles(dir, { "c1.txt": "1b\n" }, "fixup! c1");
+  const c5 = commitFiles(dir, { "c5.txt": "5\n" }, "c5");
+  git(dir, "branch", "other", c3);
+  hostileRebaseConfig(dir);
+  const res = await applyChange(run, dropMany([c5, c2], c2), isDir);
+  assert.equal(res.outcome, "done");
+  assert.deepEqual(subjects(dir), ["fixup! c1", "c3", "c1", "base"]);
+  assert.equal(exists(dir, "marker"), false);
+  assert.equal(git(dir, "rev-parse", "other").trim(), c3);
+  assert.equal(rebaseDirGone(dir), true);
+});
+
+test("the same hostile settings on the saved-changes retry: done, changes back, no exec", async (t) => {
+  const { dir, run, c2 } = dropRepo(t);
+  commitFiles(dir, { "a.txt": numbered({ 1: "1-c4" }) }, "c4");
+  hostileRebaseConfig(dir);
+  change(dir, { "a.txt": numbered({ 1: "1-c4", 10: "10-local" }) });
+  const blocked = await applyChange(run, dropMany([c2], c2, c2.slice(0, 7)), isDir);
+  assert.equal(blocked.outcome, "blocked");
+  const res = await applyWithChangesSaved(run, { ...dropMany([c2], c2, c2.slice(0, 7)), token: OP_TOKEN }, isDir);
+  assert.equal(res.outcome, "done-restored");
+  assert.deepEqual(subjects(dir), ["c4", "c3", "c1", "base"]);
+  assert.equal(read(dir, "a.txt"), numbered({ 1: "1-c4", 10: "10-local" }));
+  assert.equal(exists(dir, "marker"), false);
+  assert.equal(aideaRefs(dir), "");
+});
+
+function emptyAfterRepo(t) {
+  const repo = applyRepo(t);
+  const { dir } = repo;
+  const a = commitFiles(dir, { "x.txt": "x\n" }, "A");
+  const b = commitFiles(dir, { "x.txt": null }, "B");
+  const c = commitFiles(dir, { "x.txt": "x\n" }, "C");
+  git(dir, "commit", "-q", "--allow-empty", "-m", "E");
+  const d = commitFiles(dir, { "y.txt": "y\n" }, "D");
+  return { ...repo, a, b, c, d };
+}
+
+test("a commit that becomes empty after a single drop is skipped; one that was empty from the start stays", async (t) => {
+  const { dir, run, b } = emptyAfterRepo(t);
+  const res = await applyChange(run, dropOf(b), isDir);
+  assert.equal(res.outcome, "done");
+  assert.deepEqual(subjects(dir), ["D", "E", "A", "base"]);
+  assert.equal(rebaseDirGone(dir), true);
+});
+
+test("a commit that becomes empty after a multi-commit drop is skipped as well", async (t) => {
+  const { dir, run, b, d } = emptyAfterRepo(t);
+  const res = await applyChange(run, dropMany([d, b], b), isDir);
+  assert.equal(res.outcome, "done");
+  assert.deepEqual(subjects(dir), ["E", "A", "base"]);
+  assert.equal(rebaseDirGone(dir), true);
+});
+
+test("a drop whose hashes are not all in the todo list changes nothing", async (t) => {
+  const { dir, run, c2 } = dropRepo(t);
+  const side = onBranch(dir, "side", { "s.txt": "s\n" });
+  const head = headOf(dir);
+  const res = await applyChange(run, dropMany([c2, side], c2), isDir);
+  assert.equal(res.outcome, "failed");
+  assert.equal(headOf(dir), head);
+  assert.equal(branchOf(dir), "main");
+  assert.equal(status(dir), "");
+  assert.equal(rebaseDirGone(dir), true);
+});
+
+test("with rebase.updateRefs=true a single drop leaves other branches where they were", async (t) => {
+  const { dir, run, c1, c2 } = dropRepo(t);
+  git(dir, "branch", "keep", c2);
+  git(dir, "config", "rebase.updateRefs", "true");
+  const res = await applyChange(run, dropOf(c1), isDir);
+  assert.equal(res.outcome, "done");
+  assert.equal(git(dir, "rev-parse", "keep").trim(), c2);
+  assert.deepEqual(subjects(dir), ["c3", "c2", "base"]);
+});
+
+test("undoDrop after a multi-commit drop brings every dropped commit back", async (t) => {
+  const { dir, run, c1, c3 } = dropRepo(t);
+  const base = git(dir, "rev-parse", `${c1}^`).trim();
+  const c4 = commitFiles(dir, { "c4.txt": "4\n" }, "c4");
+  const checked = await dropChecks(run, { branch: "main", hashes: [c3, c1] }, isDir);
+  await applyChange(run, dropMany([c3, c1], checked.oldest), isDir);
+  const res = await undoDrop(run, { oldHead: checked.oldHead, newHead: headOf(dir), branch: "main", base }, isDir);
+  assert.equal(res.outcome, "done");
+  assert.equal(headOf(dir), c4);
+  assert.deepEqual(subjects(dir), ["c4", "c3", "c2", "c1", "base"]);
+});
+
+test("undoDrop after the rewritten commits reached a protected remote branch: pushed, nothing moved", async (t) => {
+  const { dir, run } = remoteRepo(t);
+  const m1 = commitFiles(dir, { "m1.txt": "1\n" }, "m1");
+  const m2 = commitFiles(dir, { "m2.txt": "2\n" }, "m2");
+  const m3 = commitFiles(dir, { "m3.txt": "3\n" }, "m3");
+  await applyChange(run, dropOf(m2), isDir);
+  const newHead = headOf(dir);
+  git(dir, "push", "-q", "origin", "main");
+  const res = await undoDrop(run, { oldHead: m3, newHead, branch: "main", base: m1 }, isDir);
+  assert.equal(res.outcome, "pushed");
+  assert.equal(res.protectedBy, "origin/main");
+  assert.equal(headOf(dir), newHead);
+});
+
+test("undoDrop after dropping only HEAD and pushing has nothing rewritten to protect and goes back", async (t) => {
+  const { dir, run } = remoteRepo(t);
+  commitFiles(dir, { "m1.txt": "1\n" }, "m1");
+  const m2 = commitFiles(dir, { "m2.txt": "2\n" }, "m2");
+  const m3 = commitFiles(dir, { "m3.txt": "3\n" }, "m3");
+  await applyChange(run, dropOf(m3), isDir);
+  git(dir, "push", "-q", "origin", "main");
+  const res = await undoDrop(run, { oldHead: m3, newHead: m2, branch: "main", base: m2 }, isDir);
+  assert.equal(res.outcome, "done");
+  assert.equal(headOf(dir), m3);
 });
 
 // ---- remote branch checkout when the local branch has commits of its own ----
@@ -3957,4 +4146,930 @@ test("Drop Local Commits when the local branch is the current one", async (t) =>
   assert.equal(res.ok, true);
   assert.equal(headOf(dir), remoteHash);
   assert.equal(branchOf(dir), "main");
+});
+
+// ---- Edit Commit Message, Squash Commits and their Undo ----
+
+// makeRun passes the identity as -c arguments, which a git started by sh does not get, so sh carries it as variables.
+const IDENTITY = { GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
+const makeSh = (cwd) => (args) => new Promise((resolve) => {
+  execFile("sh", args, { cwd, env: { ...ENV, ...IDENTITY } }, (err, stdout, stderr) => {
+    if (!err) return resolve({ code: 0, stdout, stderr });
+    resolve({ code: typeof err.code === "number" ? err.code : -1, stdout: stdout ?? "", stderr: stderr || String(err.message) });
+  });
+});
+const ioOf = (dir, extra = {}) => ({ isDir, sh: makeSh(dir), write: (p, text) => fs.writeFileSync(p, text), ...extra });
+const RTOKEN = "tok4";
+
+const commitObject = (dir, hash) => parseCommitObject(git(dir, "cat-file", "commit", hash));
+const firstParents = (dir, ref = "HEAD") => git(dir, "rev-list", "--first-parent", ref).split("\n").filter(Boolean);
+const gitDirOf = (dir) => git(dir, "rev-parse", "--absolute-git-dir").trim();
+const leftovers = (dir) => fs.readdirSync(gitDirOf(dir)).filter((name) => name.startsWith("aidea-rewritten-"));
+const noteOf = (dir, hash) => {
+  try {
+    return execFileSync("git", ["notes", "show", hash], { cwd: dir, env: ENV, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  } catch {
+    return null;
+  }
+};
+const lastReflog = (dir, ref) => git(dir, "reflog", "-1", "--format=%gs", ref).trim();
+const gitBytes = (dir, ...args) => execFileSync("git", args, { cwd: dir, env: ENV });
+
+const commitAs = (dir, files, message, { name, email = "x@x", date }) => {
+  change(dir, files);
+  git(dir, "add", "-A");
+  execFileSync("git", [...IDENT, "commit", "-q", "-m", message], {
+    cwd: dir,
+    env: { ...ENV, GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_AUTHOR_DATE: date },
+  });
+  return headOf(dir);
+};
+
+// Objects that git's own commands would never write, made the way another tool might.
+const craftCommit = (dir, { parent, author = "Ann <a@a> 1700000000 +0000", extra = "", message, tree = `${parent}^{tree}` }) => {
+  const treeHash = git(dir, "rev-parse", tree).trim();
+  const head = Buffer.from(`tree ${treeHash}\nparent ${parent}\nauthor `, "utf8");
+  const who = Buffer.isBuffer(author) ? author : Buffer.from(author, "utf8");
+  const rest = Buffer.isBuffer(message) ? message : Buffer.from(message, "utf8");
+  const body = Buffer.concat([head, who, Buffer.from(`\ncommitter t <t@t> 1700000000 +0000\n${extra}\n`, "utf8"), rest]);
+  return execFileSync("git", ["hash-object", "-t", "commit", "-w", "--stdin"], { cwd: dir, env: ENV, input: body, encoding: "utf8" }).trim();
+};
+const onTop = (dir, spec) => {
+  const hash = craftCommit(dir, { parent: headOf(dir), ...spec });
+  git(dir, "update-ref", "refs/heads/main", hash);
+  git(dir, "reset", "-q", "--hard");
+  return hash;
+};
+
+function rewriteRepo(t) {
+  const repo = applyRepo(t);
+  const { dir } = repo;
+  const root = headOf(dir);
+  const c1 = commitAs(dir, { "c1.txt": "1\n" }, "c1", { name: "Ann", date: "@1700000000 +0100" });
+  const c2 = commitAs(dir, { "c2.txt": "2\n" }, "c2\n\nbody of c2", { name: "Bob", date: "@1700000100 -0500" });
+  const c3 = commitAs(dir, { "c3.txt": "3\n" }, "c3", { name: "Cy", date: "@1700000200 +0000" });
+  return { ...repo, root, c1, c2, c3, base: path.dirname(dir) };
+}
+
+const reword = (run, dir, { hash, head = headOf(dir), message = "c2 new\n\nnew body\n", branch = "main" }, io = ioOf(dir)) => (
+  rewordCommit(run, { branch, head, hash, message, token: RTOKEN }, io)
+);
+
+const installHook = (hooksDir, name, body) => {
+  fs.mkdirSync(hooksDir, { recursive: true });
+  const file = path.join(hooksDir, name);
+  fs.writeFileSync(file, `#!/bin/sh\n${body}`);
+  fs.chmodSync(file, 0o755);
+  return file;
+};
+const recordingHook = (hooksDir, out, exit = 0) => installHook(
+  hooksDir,
+  "post-rewrite",
+  `printf '%s\\n' "$@" > "${out}/hook-args"\ncat > "${out}/hook-stdin"\nexit ${exit}\n`,
+);
+const hookRan = (out) => fs.existsSync(path.join(out, "hook-args"));
+
+const updateRefAs = (run, { execute = false, code = -1, after = null, rereadFails = false }) => {
+  let reached = false;
+  const wrapped = async (args, opts) => {
+    if (args[0] === "update-ref" && args.includes("-m")) {
+      reached = true;
+      if (execute) await run(args, opts);
+      if (after) await after();
+      return { code, stdout: "", stderr: "fatal: timed out" };
+    }
+    if (reached && rereadFails && args[0] === "rev-parse" && args.includes("--quiet")) return { code: -1, stdout: "", stderr: "timed out" };
+    return run(args, opts);
+  };
+  return wrapped;
+};
+
+// ---- editChecks ----
+
+test("editChecks passes a commit in the middle with the commits after it as the chain", async (t) => {
+  const { run, c1, c2, c3 } = rewriteRepo(t);
+  assert.deepEqual(
+    await editChecks(run, { branch: "main", head: c3, hashes: [c2], kind: "reword" }, isDir),
+    { ok: true, oldHead: c3, oldest: c2, newest: c2, chain: [c3] },
+  );
+  assert.deepEqual(
+    await editChecks(run, { branch: "main", head: c3, hashes: [c3, c2], kind: "squash" }, isDir),
+    { ok: true, oldHead: c3, oldest: c2, newest: c3, chain: [] },
+  );
+  assert.deepEqual(
+    await editChecks(run, { branch: "main", head: c3, hashes: [c2, c1], kind: "squash" }, isDir),
+    { ok: true, oldHead: c3, oldest: c1, newest: c2, chain: [c3] },
+  );
+});
+
+test("editChecks: a HEAD that moved, a missing HEAD, another branch or a detached HEAD are changed", async (t) => {
+  const { dir, run, c2, c3 } = rewriteRepo(t);
+  const req = (fields) => ({ branch: "main", head: c3, hashes: [c2], kind: "reword", ...fields });
+  assert.deepEqual(await editChecks(run, req({ head: null }), isDir), { ok: false, reason: "changed" });
+  assert.deepEqual(await editChecks(run, req({ head: c2 }), isDir), { ok: false, reason: "changed" });
+  assert.deepEqual(await editChecks(run, req({ branch: "other" }), isDir), { ok: false, reason: "changed" });
+  git(dir, "switch", "-q", "--detach", c3);
+  assert.deepEqual(await editChecks(run, req({}), isDir), { ok: false, reason: "changed" });
+  assert.deepEqual(await editChecks(run, req({ kind: "squash", hashes: [c3, c2] }), isDir), { ok: false, reason: "changed" });
+});
+
+test("editChecks for a drop compares only the branch name and calls a different branch moved", async (t) => {
+  const { dir, run, c1, c2 } = rewriteRepo(t);
+  const c4 = commitFiles(dir, { "c4.txt": "4\n" }, "c4");
+  assert.deepEqual(await editChecks(run, { branch: "main", hashes: [c2, c1], kind: "drop" }, isDir), { ok: true, oldHead: c4, oldest: c1 });
+  git(dir, "switch", "-q", "-c", "side");
+  assert.deepEqual(await editChecks(run, { branch: "main", hashes: [c2], kind: "drop" }, isDir), { ok: false, reason: "moved" });
+});
+
+test("editChecks: an operation in progress is not-clean and a failed read is failed", async (t) => {
+  const { dir, run, c2, c3 } = rewriteRepo(t);
+  const req = { branch: "main", head: c3, hashes: [c2], kind: "reword" };
+  const broken = brokenRun(run, (args) => args[0] === "rev-list" && args.includes("--parents"), { code: 128, stdout: "", stderr: "bad object" });
+  const res = await editChecks(broken, req, isDir);
+  assert.equal(res.reason, "failed");
+  assert.equal(res.failed.result.stderr, "bad object");
+  write(path.join(dir, ".git"), "MERGE_HEAD", `${c2}\n`);
+  assert.deepEqual(await editChecks(run, req, isDir), { ok: false, reason: "not-clean" });
+});
+
+test("editChecks: commits outside the history are not-ancestor, for one commit and for several", async (t) => {
+  const { dir, run, c2, c3 } = rewriteRepo(t);
+  const side = onBranch(dir, "side", { "s.txt": "s\n" });
+  assert.deepEqual(await editChecks(run, { branch: "main", head: c3, hashes: [side], kind: "reword" }, isDir), { ok: false, reason: "not-ancestor" });
+  assert.deepEqual(await editChecks(run, { branch: "main", head: c3, hashes: [side, c2], kind: "drop" }, isDir), { ok: false, reason: "not-ancestor" });
+});
+
+test("editChecks: merges after the oldest commit or a selection off one line are merges", async (t) => {
+  const { dir, run, c1, c2 } = rewriteRepo(t);
+  git(dir, "switch", "-q", "-c", "side", c1);
+  const side = commitFiles(dir, { "s.txt": "s\n" }, "side");
+  git(dir, "switch", "-q", "main");
+  git(dir, "merge", "-q", "--no-ff", "-m", "merge side", "side");
+  const head = headOf(dir);
+  assert.deepEqual(await editChecks(run, { branch: "main", head, hashes: [c2], kind: "reword" }, isDir), { ok: false, reason: "merges" });
+  assert.deepEqual(await editChecks(run, { branch: "main", head, hashes: [c2], kind: "drop" }, isDir), { ok: false, reason: "merges" });
+  assert.deepEqual(await editChecks(run, { branch: "main", head, hashes: [side, c2], kind: "drop" }, isDir), { ok: false, reason: "merges" });
+});
+
+test("editChecks: a merge commit is merge-commit unless it is HEAD and only its message changes", async (t) => {
+  const { dir, run, c1 } = rewriteRepo(t);
+  git(dir, "switch", "-q", "-c", "side", c1);
+  commitFiles(dir, { "s.txt": "s\n" }, "side");
+  git(dir, "switch", "-q", "main");
+  git(dir, "merge", "-q", "--no-ff", "-m", "merge side", "side");
+  const merge = headOf(dir);
+  assert.deepEqual(
+    await editChecks(run, { branch: "main", head: merge, hashes: [merge], kind: "reword" }, isDir),
+    { ok: true, oldHead: merge, oldest: merge, newest: merge, chain: [] },
+  );
+  const after = commitFiles(dir, { "z.txt": "z\n" }, "after");
+  assert.deepEqual(
+    await editChecks(run, { branch: "main", head: after, hashes: [merge], kind: "reword" }, isDir),
+    { ok: false, reason: "merge-commit", hash: merge, parents: 2 },
+  );
+  assert.deepEqual(
+    await editChecks(run, { branch: "main", head: after, hashes: [after, merge], kind: "squash" }, isDir),
+    { ok: false, reason: "merge-commit", hash: merge, parents: 2 },
+  );
+  assert.deepEqual(
+    await editChecks(run, { branch: "main", head: after, hashes: [merge], kind: "drop" }, isDir),
+    { ok: false, reason: "merge-commit", hash: merge, parents: 2 },
+  );
+});
+
+test("editChecks: the first commit is root for squash and drop but can have its message edited", async (t) => {
+  const { run, root, c1, c2, c3 } = rewriteRepo(t);
+  assert.deepEqual(
+    await editChecks(run, { branch: "main", head: c3, hashes: [root], kind: "reword" }, isDir),
+    { ok: true, oldHead: c3, oldest: root, newest: root, chain: [c1, c2, c3] },
+  );
+  assert.deepEqual(await editChecks(run, { branch: "main", head: c3, hashes: [c1, root], kind: "squash" }, isDir), { ok: false, reason: "root", hash: root, parents: 0 });
+  assert.deepEqual(await editChecks(run, { branch: "main", hashes: [root], kind: "drop" }, isDir), { ok: false, reason: "root", hash: root, parents: 0 });
+});
+
+test("editChecks: commits that are not adjacent cannot be squashed but can be dropped", async (t) => {
+  const { run, c1, c3 } = rewriteRepo(t);
+  assert.deepEqual(await editChecks(run, { branch: "main", head: c3, hashes: [c3, c1], kind: "squash" }, isDir), { ok: false, reason: "not-adjacent" });
+  assert.deepEqual(await editChecks(run, { branch: "main", hashes: [c3, c1], kind: "drop" }, isDir), { ok: true, oldHead: c3, oldest: c1 });
+});
+
+test("editChecks: the oldest commit on a protected remote branch is protected", async (t) => {
+  const { dir, run } = remoteRepo(t);
+  const m1 = commitFiles(dir, { "m1.txt": "1\n" }, "m1");
+  const m2 = commitFiles(dir, { "m2.txt": "2\n" }, "m2");
+  git(dir, "push", "-q", "origin", `${m1}:refs/heads/main`);
+  assert.deepEqual(
+    await editChecks(run, { branch: "main", head: m2, hashes: [m2, m1], kind: "squash" }, isDir),
+    { ok: false, reason: "protected", protectedBy: "origin/main" },
+  );
+  assert.deepEqual(
+    await editChecks(run, { branch: "main", head: m2, hashes: [m1], kind: "reword" }, isDir),
+    { ok: false, reason: "protected", protectedBy: "origin/main" },
+  );
+  assert.equal((await editChecks(run, { branch: "main", head: m2, hashes: [m2], kind: "reword" }, isDir)).ok, true);
+});
+
+// ---- rewordCommit ----
+
+test("rewordCommit on a commit in the middle: new message, the commits after it keep tree, author and message", async (t) => {
+  const { dir, run, c1, c2, c3 } = rewriteRepo(t);
+  const res = await reword(run, dir, { hash: c2 });
+  const [n3, n2, n1] = firstParents(dir);
+  assert.deepEqual(res, { outcome: "done", oldHead: c3, newHead: n3, base: c1, notes: null, hook: null, updateRef: null });
+  assert.equal(n1, c1);
+  const [o2, x2, o3, x3] = [c2, n2, c3, n3].map((h) => commitObject(dir, h));
+  assert.equal(x2.message, "c2 new\n\nnew body\n");
+  assert.deepEqual([x2.tree, x2.parents, x2.authorLine], [o2.tree, o2.parents, o2.authorLine]);
+  assert.deepEqual([x3.tree, x3.authorLine, x3.message], [o3.tree, o3.authorLine, o3.message]);
+  assert.deepEqual(x3.parents, [n2]);
+  assert.equal(branchOf(dir), "main");
+  assert.equal(lastReflog(dir, "main"), "agita: Edit Commit Message");
+  assert.deepEqual(leftovers(dir), []);
+});
+
+test("rewordCommit on HEAD replaces only HEAD", async (t) => {
+  const { dir, run, c2, c3 } = rewriteRepo(t);
+  const res = await reword(run, dir, { hash: c3, message: "c3 new" });
+  assert.equal(res.outcome, "done");
+  assert.equal(res.base, c2);
+  const x3 = commitObject(dir, headOf(dir));
+  assert.deepEqual(x3.parents, [c2]);
+  assert.equal(x3.message, "c3 new\n");
+  assert.equal(x3.authorLine, commitObject(dir, c3).authorLine);
+});
+
+test("rewordCommit on the first commit rewrites the whole history and its base is null", async (t) => {
+  const { dir, run, root, c3 } = rewriteRepo(t);
+  const res = await reword(run, dir, { hash: root, message: "first\n" });
+  assert.equal(res.outcome, "done");
+  assert.equal(res.base, null);
+  const list = firstParents(dir);
+  assert.equal(list.length, 4);
+  const newRoot = commitObject(dir, list[3]);
+  assert.deepEqual(newRoot.parents, []);
+  assert.equal(newRoot.message, "first\n");
+  assert.equal(commitObject(dir, list[0]).tree, commitObject(dir, c3).tree);
+});
+
+test("rewordCommit on a merge commit at HEAD keeps both parents", async (t) => {
+  const { dir, run, c1 } = rewriteRepo(t);
+  git(dir, "switch", "-q", "-c", "side", c1);
+  commitFiles(dir, { "s.txt": "s\n" }, "side");
+  git(dir, "switch", "-q", "main");
+  git(dir, "merge", "-q", "--no-ff", "-m", "merge side", "side");
+  const merge = headOf(dir);
+  const res = await reword(run, dir, { hash: merge, message: "merged\n" });
+  assert.equal(res.outcome, "done");
+  const [before, after] = [merge, headOf(dir)].map((h) => commitObject(dir, h));
+  assert.deepEqual(after.parents, before.parents);
+  assert.equal(after.tree, before.tree);
+  assert.equal(after.message, "merged\n");
+  assert.equal(res.base, before.parents[0]);
+});
+
+test("rewordCommit leaves unstaged, staged, index-only and untracked changes byte for byte", async (t) => {
+  const { dir, run, c2 } = rewriteRepo(t);
+  change(dir, { "a.txt": numbered({ 1: "staged" }) });
+  git(dir, "add", "a.txt");
+  change(dir, { "a.txt": numbered({ 1: "staged", 2: "unstaged" }), "only.txt": "only in index\n" });
+  git(dir, "add", "only.txt");
+  fs.rmSync(path.join(dir, "only.txt"));
+  change(dir, { "b.txt": numbered({ 9: "unstaged" }), "new.txt": "untracked\n" });
+  const take = () => ({
+    diff: gitBytes(dir, "diff"),
+    cached: gitBytes(dir, "diff", "--cached"),
+    status: gitBytes(dir, "status", "--porcelain=v1", "-z", "--untracked-files=all"),
+    files: ["a.txt", "b.txt", "new.txt"].map((name) => fs.readFileSync(path.join(dir, name))),
+  });
+  const was = take();
+  assert.equal((await reword(run, dir, { hash: c2 })).outcome, "done");
+  const now = take();
+  assert.ok(was.diff.equals(now.diff));
+  assert.ok(was.cached.equals(now.cached));
+  assert.ok(was.status.equals(now.status));
+  was.files.forEach((buffer, i) => assert.ok(buffer.equals(now.files[i])));
+});
+
+test("rewordCommit after HEAD moved since the window opened: changed, nothing moved, no hook", async (t) => {
+  const { dir, run, c2, c3, base } = rewriteRepo(t);
+  recordingHook(path.join(dir, ".git", "hooks"), base);
+  const c4 = commitFiles(dir, { "c4.txt": "4\n" }, "c4");
+  assert.deepEqual(await reword(run, dir, { hash: c2, head: c3 }), { outcome: "refused", reason: "changed" });
+  assert.equal(headOf(dir), c4);
+  assert.equal(hookRan(base), false);
+});
+
+test("rewordCommit refuses an empty message and one longer than 256 KB", async (t) => {
+  const { dir, run, c2, c3 } = rewriteRepo(t);
+  assert.deepEqual(await reword(run, dir, { hash: c2, message: " \n\t\n" }), { outcome: "refused", reason: "empty" });
+  assert.deepEqual(
+    await reword(run, dir, { hash: c2, message: `${"x".repeat(256 * 1024)}\n` }),
+    { outcome: "refused", reason: "blocked", text: "The message is longer than 256 KB." },
+  );
+  assert.equal(headOf(dir), c3);
+});
+
+test("rewordCommit when the branch moves between the recheck and update-ref: uncertain, three hashes, nothing after", async (t) => {
+  const { dir, run, c2, c3, base } = rewriteRepo(t);
+  recordingHook(path.join(dir, ".git", "hooks"), base);
+  git(dir, "config", "notes.rewriteRef", "refs/notes/commits");
+  git(dir, "notes", "add", "-m", "note on c2", c2);
+  let inserted = null;
+  const racing = before(run, (args) => args[0] === "update-ref" && args.includes("-m"), async () => {
+    inserted = commitFiles(dir, { "i.txt": "i\n" }, "inserted");
+  });
+  const res = await reword(racing, dir, { hash: c2, head: c3 });
+  assert.equal(res.outcome, "uncertain");
+  assert.equal(res.oldHead, c3);
+  assert.equal(res.current, inserted);
+  assert.notEqual(res.newHead, c3);
+  assert.equal(res.failed.command[0], "update-ref");
+  assert.equal(headOf(dir), inserted);
+  assert.equal(hookRan(base), false);
+  assert.equal(noteOf(dir, commitObject(dir, res.newHead).parents[0]), null);
+  assert.deepEqual(leftovers(dir), []);
+});
+
+test("rewordCommit when a branch on the same commit is checked out after the chain is built: changed, both branches stay", async (t) => {
+  const { dir, run, c2, c3 } = rewriteRepo(t);
+  const racing = before(run, (args) => args.includes("--absolute-git-dir"), async () => git(dir, "switch", "-q", "-c", "other"));
+  assert.deepEqual(await reword(racing, dir, { hash: c2, head: c3 }), { outcome: "refused", reason: "changed" });
+  assert.equal(git(dir, "rev-parse", "main").trim(), c3);
+  assert.equal(git(dir, "rev-parse", "other").trim(), c3);
+  assert.deepEqual(leftovers(dir), []);
+});
+
+test("rewordCommit when a merge starts after the chain is built: changed", async (t) => {
+  const { dir, run, c2, c3 } = rewriteRepo(t);
+  const racing = before(run, (args) => args.includes("--absolute-git-dir"), async () => write(path.join(dir, ".git"), "MERGE_HEAD", `${c2}\n`));
+  assert.deepEqual(await reword(racing, dir, { hash: c2, head: c3 }), { outcome: "refused", reason: "changed" });
+  assert.equal(headOf(dir), c3);
+});
+
+test("rewordCommit: update-ref reports -1 without moving the branch: failed, nothing moved", async (t) => {
+  const { dir, run, c2, c3 } = rewriteRepo(t);
+  const res = await reword(updateRefAs(run, {}), dir, { hash: c2 });
+  assert.equal(res.outcome, "failed");
+  assert.equal(res.failed.command[0], "update-ref");
+  assert.equal(headOf(dir), c3);
+  assert.deepEqual(leftovers(dir), []);
+});
+
+test("rewordCommit: update-ref moved the branch but reported -1: done, with what git said", async (t) => {
+  const { dir, run, c2, c3 } = rewriteRepo(t);
+  const res = await reword(updateRefAs(run, { execute: true }), dir, { hash: c2 });
+  assert.equal(res.outcome, "done");
+  assert.equal(res.oldHead, c3);
+  assert.equal(res.newHead, headOf(dir));
+  assert.equal(res.updateRef.command[0], "update-ref");
+  assert.equal(res.updateRef.result.stderr, "fatal: timed out");
+});
+
+test("rewordCommit: update-ref reported -1 and the branch cannot be read back: uncertain with no current", async (t) => {
+  const { dir, run, c2, c3 } = rewriteRepo(t);
+  const res = await reword(updateRefAs(run, { rereadFails: true }), dir, { hash: c2 });
+  assert.equal(res.outcome, "uncertain");
+  assert.equal(res.current, null);
+  assert.equal(res.oldHead, c3);
+  assert.equal(res.failed.command[0], "update-ref");
+  assert.equal(res.rereadFailed.result.stderr, "timed out");
+  assert.equal(headOf(dir), c3);
+});
+
+test("rewordCommit: update-ref moved the branch, something moved it on, exit 1: uncertain, not changed", async (t) => {
+  const { dir, run, c2, base } = rewriteRepo(t);
+  recordingHook(path.join(dir, ".git", "hooks"), base);
+  let third = null;
+  const wrapped = updateRefAs(run, {
+    execute: true,
+    code: 1,
+    after: async () => {
+      third = commitFiles(dir, { "t.txt": "t\n" }, "third");
+    },
+  });
+  const res = await reword(wrapped, dir, { hash: c2 });
+  assert.equal(res.outcome, "uncertain");
+  assert.equal(res.current, third);
+  assert.equal(headOf(dir), third);
+  assert.equal(hookRan(base), false);
+});
+
+test("rewordCommit that comes out as the same commit and update-ref reports -1 is failed, not done", async (t) => {
+  const { dir, run, c3 } = rewriteRepo(t);
+  const date = git(dir, "log", "-1", "--format=%cd", "--date=raw", c3).trim();
+  const made = [];
+  const sameDate = async (args, opts = {}) => {
+    if (args[0] !== "commit-tree") return run(args, opts);
+    const r = await run(args, { ...opts, env: [...(opts.env ?? []), `GIT_COMMITTER_DATE=@${date}`] });
+    made.push(r.stdout.trim());
+    return r;
+  };
+  const res = await reword(updateRefAs(sameDate, {}), dir, { hash: c3, message: "c3\n" });
+  assert.deepEqual(made, [c3]);
+  assert.equal(res.outcome, "failed");
+  assert.equal(headOf(dir), c3);
+});
+
+test("rewordCommit with a reference-transaction hook that moves the branch on and kills update-ref: uncertain", async (t) => {
+  const { dir, run, c2, c3, base } = rewriteRepo(t);
+  recordingHook(path.join(dir, ".git", "hooks"), base);
+  git(dir, "config", "notes.rewriteRef", "refs/notes/commits");
+  git(dir, "notes", "add", "-m", "note on c2", c2);
+  const thirdFile = path.join(base, "third");
+  const armed = before(run, (args) => args[0] === "update-ref" && args.includes("-m"), async () => {
+    installHook(path.join(dir, ".git", "hooks"), "reference-transaction", [
+      '[ "$1" = committed ] || exit 0',
+      'rm -f "$0"',
+      "new=$(git rev-parse refs/heads/main)",
+      'third=$(git commit-tree "$new^{tree}" -p "$new" -m third)',
+      'git update-ref refs/heads/main "$third"',
+      `printf %s "$third" > "${thirdFile}"`,
+      'kill -TERM "$PPID"',
+      "",
+    ].join("\n"));
+  });
+  const res = await reword(armed, dir, { hash: c2, head: c3 });
+  const third = fs.readFileSync(thirdFile, "utf8");
+  assert.equal(res.outcome, "uncertain");
+  assert.equal(res.current, third);
+  assert.equal(headOf(dir), third);
+  assert.deepEqual(commitObject(dir, third).parents, [res.newHead]);
+  assert.equal(hookRan(base), false);
+  assert.equal(noteOf(dir, commitObject(dir, res.newHead).parents[0]), null);
+  assert.deepEqual(leftovers(dir), []);
+});
+
+test("rewordCommit refuses a commit followed by a merge and one on a protected remote branch", async (t) => {
+  const { dir, run, c1, c2 } = rewriteRepo(t);
+  git(dir, "switch", "-q", "-c", "side", c1);
+  commitFiles(dir, { "s.txt": "s\n" }, "side");
+  git(dir, "switch", "-q", "main");
+  git(dir, "merge", "-q", "--no-ff", "-m", "merge side", "side");
+  assert.deepEqual(await reword(run, dir, { hash: c2 }), { outcome: "refused", reason: "merges" });
+
+  const remote = remoteRepo(t);
+  const m1 = commitFiles(remote.dir, { "m1.txt": "1\n" }, "m1");
+  git(remote.dir, "push", "-q", "origin", "main");
+  assert.deepEqual(await reword(remote.run, remote.dir, { hash: m1 }), { outcome: "refused", reason: "protected", protectedBy: "origin/main" });
+});
+
+test("rewordCommit refuses an encoding header, a Latin-1 author, a message without a final newline or over 256 KB", async (t) => {
+  const cases = [
+    [{ extra: "encoding ISO-8859-1\n", message: "m\n" }, (h) => `Commit ${h.slice(0, 7)} has headers this panel cannot copy (encoding).`],
+    [{ author: Buffer.from("Andr\xe9 <a@a> 1700000000 +0000", "latin1"), message: "m\n" }, (h) => `The author of commit ${h.slice(0, 7)} is not UTF-8 text.`],
+    [{ message: "no newline" }, (h) => `The message of commit ${h.slice(0, 7)} does not end with a newline.`],
+    [{ message: `${"y".repeat(256 * 1024)}\n` }, (h) => `The message of commit ${h.slice(0, 7)} is longer than 256 KB.`],
+  ];
+  for (const [spec, text] of cases) {
+    const { dir, run, c2 } = rewriteRepo(t);
+    const odd = onTop(dir, spec);
+    assert.deepEqual(await reword(run, dir, { hash: c2 }), { outcome: "refused", reason: "blocked", text: text(odd) });
+    assert.equal(headOf(dir), odd);
+  }
+});
+
+test("rewordCommit stops when an author name with spaces around it would not be copied exactly", async (t) => {
+  const { dir, run, c2 } = rewriteRepo(t);
+  const odd = onTop(dir, { author: " Ann  <a@a> 1700000000 +0000", message: "m\n" });
+  const res = await reword(run, dir, { hash: c2 });
+  assert.equal(res.outcome, "failed");
+  assert.equal(res.text, "A rewritten commit did not come out as expected. Nothing was changed.");
+  assert.equal(res.commit, odd);
+  assert.equal(headOf(dir), odd);
+  assert.deepEqual(leftovers(dir), []);
+});
+
+test("rewordCommit redoes a message with CRLF line ends exactly", async (t) => {
+  const { dir, run, c2 } = rewriteRepo(t);
+  onTop(dir, { message: "crlf\r\nline\r\n" });
+  assert.equal((await reword(run, dir, { hash: c2 })).outcome, "done");
+  assert.equal(commitObject(dir, headOf(dir)).message, "crlf\r\nline\r\n");
+});
+
+test("rewordCommit with commit.gpgSign signs every new commit, and a failing signer moves nothing", async (t) => {
+  const { dir, run, c2, c3, base } = rewriteRepo(t);
+  const good = installHook(base, "gpg-good", "cat > /dev/null\nprintf '\\n[GNUPG:] SIG_CREATED D 1 8 00 0 X\\n' >&2\nprintf -- '-----BEGIN PGP SIGNATURE-----\\nZmFrZQ==\\n-----END PGP SIGNATURE-----\\n'\n");
+  const bad = installHook(base, "gpg-bad", "cat > /dev/null\necho 'signing failed' >&2\nexit 1\n");
+  git(dir, "config", "commit.gpgSign", "true");
+
+  git(dir, "config", "gpg.program", bad);
+  const refused = await reword(run, dir, { hash: c2 });
+  assert.equal(refused.outcome, "failed");
+  assert.equal(refused.failed.command[0], "commit-tree");
+  assert.equal(headOf(dir), c3);
+
+  git(dir, "config", "gpg.program", good);
+  const spy = record(run);
+  assert.equal((await reword(spy, dir, { hash: c2 })).outcome, "done");
+  const trees = spy.calls.filter((args) => args[0] === "commit-tree");
+  assert.equal(trees.length, 2);
+  assert.ok(trees.every((args) => args.includes("-S")));
+  assert.ok(commitObject(dir, headOf(dir)).headers.some((h) => h.name === "gpgsig"));
+});
+
+test("rewordCommit without commit.gpgSign does not sign", async (t) => {
+  const { dir, run, c2 } = rewriteRepo(t);
+  const spy = record(run);
+  assert.equal((await reword(spy, dir, { hash: c2 })).outcome, "done");
+  assert.ok(spy.calls.filter((args) => args[0] === "commit-tree").every((args) => !args.includes("-S")));
+});
+
+test("rewordCommit refuses when i18n.commitEncoding is not UTF-8", async (t) => {
+  const { dir, run, c2, c3 } = rewriteRepo(t);
+  git(dir, "config", "i18n.commitEncoding", "ISO-8859-1");
+  assert.deepEqual(
+    await reword(run, dir, { hash: c2 }),
+    { outcome: "refused", reason: "blocked", text: "i18n.commitEncoding is ISO-8859-1; only UTF-8 is supported here." },
+  );
+  git(dir, "config", "i18n.commitEncoding", "utf8");
+  assert.equal((await reword(run, dir, { hash: c2 })).outcome, "done");
+  assert.notEqual(headOf(dir), c3);
+});
+
+test("rewordCommit when commit-tree fails half way: failed, branch unchanged", async (t) => {
+  const { dir, run, c2, c3 } = rewriteRepo(t);
+  let count = 0;
+  const flaky = async (args, opts) => {
+    if (args[0] === "commit-tree" && ++count === 2) return { code: 128, stdout: "", stderr: "fatal: disk full" };
+    return run(args, opts);
+  };
+  const res = await reword(flaky, dir, { hash: c2 });
+  assert.equal(res.outcome, "failed");
+  assert.equal(res.failed.result.stderr, "fatal: disk full");
+  assert.equal(headOf(dir), c3);
+});
+
+// ---- squashCommits ----
+
+function squashRepo(t) {
+  const repo = rewriteRepo(t);
+  const c4 = commitAs(repo.dir, { "c4.txt": "4\n", "c2.txt": "2b\n" }, "c4", { name: "Di", date: "@1700000300 +0200" });
+  return { ...repo, c4 };
+}
+
+const squash = (run, dir, { hashes, head = headOf(dir), message = "squashed\n" }, io = ioOf(dir)) => (
+  squashCommits(run, { branch: "main", head, hashes, message, token: RTOKEN }, io)
+);
+
+test("squashCommits on two adjacent commits below HEAD: newest tree, oldest author and parent, later commits redone", async (t) => {
+  const { dir, run, c1, c2, c3, c4 } = squashRepo(t);
+  const res = await squash(run, dir, { hashes: [c3, c2] });
+  const [n4, sq, n1] = firstParents(dir);
+  assert.deepEqual(res, { outcome: "done", oldHead: c4, newHead: n4, base: c1, notes: null, hook: null, updateRef: null });
+  assert.equal(n1, c1);
+  const made = commitObject(dir, sq);
+  assert.equal(made.tree, commitObject(dir, c3).tree);
+  assert.deepEqual(made.parents, [c1]);
+  assert.equal(made.authorLine, commitObject(dir, c2).authorLine);
+  assert.equal(made.message, "squashed\n");
+  const [o4, x4] = [c4, n4].map((h) => commitObject(dir, h));
+  assert.deepEqual([x4.tree, x4.authorLine, x4.message], [o4.tree, o4.authorLine, o4.message]);
+  assert.equal(lastReflog(dir, "main"), "agita: Squash Commits");
+});
+
+test("squashCommits on three adjacent commits up to HEAD leaves one commit with HEAD's tree", async (t) => {
+  const { dir, run, c1, c2, c3, c4 } = squashRepo(t);
+  const res = await squash(run, dir, { hashes: [c4, c3, c2] });
+  assert.equal(res.outcome, "done");
+  const made = commitObject(dir, headOf(dir));
+  assert.equal(made.tree, commitObject(dir, c4).tree);
+  assert.deepEqual(made.parents, [c1]);
+  assert.equal(made.authorLine, commitObject(dir, c2).authorLine);
+  assert.deepEqual(firstParents(dir).slice(1, 2), [c1]);
+});
+
+test("the default squash message goes through squashCommits with one blank line between the messages", async (t) => {
+  const { dir, run, c2, c3 } = squashRepo(t);
+  const message = squashMessage([c3, c2].map((h) => commitObject(dir, h).message));
+  assert.equal(message, "c3\n\n\nc2\n\nbody of c2");
+  assert.equal((await squash(run, dir, { hashes: [c3, c2], message })).outcome, "done");
+  assert.equal(commitObject(dir, firstParents(dir)[1]).message, "c3\n\nc2\n\nbody of c2\n");
+});
+
+test("squashCommits refuses commits that are not adjacent, the first commit and a merge commit", async (t) => {
+  const { dir, run, root, c1, c2, c4 } = squashRepo(t);
+  assert.deepEqual(await squash(run, dir, { hashes: [c4, c2] }), { outcome: "refused", reason: "not-adjacent" });
+  assert.deepEqual(await squash(run, dir, { hashes: [c1, root] }), { outcome: "refused", reason: "root", hash: root, parents: 0 });
+  git(dir, "switch", "-q", "-c", "side", c1);
+  commitFiles(dir, { "s.txt": "s\n" }, "side");
+  git(dir, "switch", "-q", "main");
+  git(dir, "merge", "-q", "--no-ff", "-m", "merge side", "side");
+  const merge = headOf(dir);
+  const after = commitFiles(dir, { "z.txt": "z\n" }, "after");
+  assert.deepEqual(await squash(run, dir, { hashes: [after, merge] }), { outcome: "refused", reason: "merge-commit", hash: merge, parents: 2 });
+  assert.equal(headOf(dir), after);
+});
+
+test("squashCommits leaves staged and unstaged changes as they were", async (t) => {
+  const { dir, run, c2, c3 } = squashRepo(t);
+  change(dir, { "a.txt": numbered({ 1: "staged" }) });
+  git(dir, "add", "a.txt");
+  change(dir, { "a.txt": numbered({ 1: "staged", 2: "unstaged" }), "new.txt": "untracked\n" });
+  const was = [gitBytes(dir, "diff"), gitBytes(dir, "diff", "--cached"), gitBytes(dir, "status", "--porcelain=v1", "-z")];
+  assert.equal((await squash(run, dir, { hashes: [c3, c2] })).outcome, "done");
+  const now = [gitBytes(dir, "diff"), gitBytes(dir, "diff", "--cached"), gitBytes(dir, "status", "--porcelain=v1", "-z")];
+  was.forEach((buffer, i) => assert.ok(buffer.equals(now[i])));
+});
+
+// ---- notes and the post-rewrite hook ----
+
+test("the post-rewrite hook gets rebase and exactly the rewrite map after an edited message", async (t) => {
+  const { dir, run, c2, c3, base } = rewriteRepo(t);
+  recordingHook(path.join(dir, ".git", "hooks"), base);
+  const res = await reword(run, dir, { hash: c2 });
+  assert.equal(res.outcome, "done");
+  assert.equal(res.hook, null);
+  const [n3, n2] = firstParents(dir);
+  assert.equal(read(base, "hook-args"), "rebase\n");
+  assert.equal(read(base, "hook-stdin"), rewriteMap([c2], n2, [[c3, n3]]));
+  assert.deepEqual(leftovers(dir), []);
+});
+
+test("the post-rewrite hook after a squash maps every squashed commit, oldest first, then the commits after", async (t) => {
+  const { dir, run, c2, c3, c4, base } = squashRepo(t);
+  recordingHook(path.join(dir, ".git", "hooks"), base);
+  assert.equal((await squash(run, dir, { hashes: [c3, c2] })).outcome, "done");
+  const [n4, sq] = firstParents(dir);
+  assert.equal(read(base, "hook-stdin"), rewriteMap([c2, c3], sq, [[c4, n4]]));
+  assert.equal(read(base, "hook-args"), "rebase\n");
+});
+
+test("the post-rewrite hook in core.hooksPath runs as well", async (t) => {
+  const { dir, run, c2, base } = rewriteRepo(t);
+  const hooks = path.join(base, "hooks");
+  recordingHook(hooks, base);
+  git(dir, "config", "core.hooksPath", hooks);
+  assert.equal((await reword(run, dir, { hash: c2 })).outcome, "done");
+  assert.equal(read(base, "hook-args"), "rebase\n");
+});
+
+test("a failing post-rewrite hook does not undo the rewrite and is reported with the result", async (t) => {
+  const { dir, run, c2, c3, base } = rewriteRepo(t);
+  recordingHook(path.join(dir, ".git", "hooks"), base, 1);
+  const res = await reword(run, dir, { hash: c2 });
+  assert.equal(res.outcome, "done");
+  assert.equal(res.hook.result.code, 1);
+  assert.equal(res.hook.command[0], "hook");
+  assert.equal(res.oldHead, c3);
+  assert.equal(headOf(dir), res.newHead);
+});
+
+test("notes follow the rewritten commits when notes.rewriteRef is set, and stay untouched when it is not", async (t) => {
+  const { dir, run, c2, c3 } = rewriteRepo(t);
+  git(dir, "notes", "add", "-m", "note on c2", c2);
+  git(dir, "notes", "add", "-m", "note on c3", c3);
+  const notesBefore = git(dir, "rev-parse", "refs/notes/commits").trim();
+  assert.equal((await reword(run, dir, { hash: c2 })).outcome, "done");
+  assert.equal(git(dir, "rev-parse", "refs/notes/commits").trim(), notesBefore);
+
+  const again = rewriteRepo(t);
+  git(again.dir, "config", "notes.rewriteRef", "refs/notes/commits");
+  git(again.dir, "notes", "add", "-m", "note on c2", again.c2);
+  git(again.dir, "notes", "add", "-m", "note on c3", again.c3);
+  const res = await reword(again.run, again.dir, { hash: again.c2 });
+  assert.equal(res.notes, null);
+  const [n3, n2] = firstParents(again.dir);
+  assert.equal(git(again.dir, "notes", "show", n2), "note on c2\n");
+  assert.equal(git(again.dir, "notes", "show", n3), "note on c3\n");
+});
+
+test("notes after a squash follow onto the squashed commit", async (t) => {
+  const { dir, run, c2, c3 } = squashRepo(t);
+  git(dir, "config", "notes.rewriteRef", "refs/notes/commits");
+  git(dir, "notes", "add", "-m", "note on c2", c2);
+  assert.equal((await squash(run, dir, { hashes: [c3, c2] })).outcome, "done");
+  assert.equal(git(dir, "notes", "show", firstParents(dir)[1]), "note on c2\n");
+});
+
+test("a failed notes copy is reported, the hook still runs", async (t) => {
+  const { dir, run, c2, base } = rewriteRepo(t);
+  recordingHook(path.join(dir, ".git", "hooks"), base);
+  const sh = makeSh(dir);
+  const failingNotes = async (args) => (args[1]?.includes("notes copy") ? { code: 1, stdout: "", stderr: "notes broke" } : sh(args));
+  const res = await reword(run, dir, { hash: c2 }, ioOf(dir, { sh: failingNotes }));
+  assert.equal(res.outcome, "done");
+  assert.equal(res.notes.result.stderr, "notes broke");
+  assert.equal(res.notes.command[0], "sh");
+  assert.equal(hookRan(base), true);
+});
+
+test("the rewrite map is written next to the repository's git files and removed after success, refusal and failure", async (t) => {
+  const { dir, run, c2, c3 } = rewriteRepo(t);
+  const written = [];
+  const io = ioOf(dir, { write: (p, text) => { written.push([p, text]); fs.writeFileSync(p, text); } });
+  const racing = before(run, (args) => args.includes("--absolute-git-dir"), async () => commitFiles(dir, { "r.txt": "r\n" }, "race"));
+  assert.equal((await reword(racing, dir, { hash: c2, head: c3 }, io)).reason, "changed");
+  assert.equal((await reword(updateRefAs(run, {}), dir, { hash: c2 }, io)).outcome, "failed");
+  assert.equal((await reword(run, dir, { hash: c2 }, io)).outcome, "done");
+  assert.equal(written.length, 3);
+  assert.ok(written.every(([p]) => p === path.join(gitDirOf(dir), `aidea-rewritten-${RTOKEN}`)));
+  assert.deepEqual(leftovers(dir), []);
+});
+
+test("a rewrite map that cannot be written fails before anything moves", async (t) => {
+  const { dir, run, c2, c3 } = rewriteRepo(t);
+  const io = ioOf(dir, { write: () => { throw new Error("read-only file system"); } });
+  const res = await reword(run, dir, { hash: c2 }, io);
+  assert.equal(res.outcome, "failed");
+  assert.equal(res.text, "Could not write the list of rewritten commits: read-only file system");
+  assert.equal(headOf(dir), c3);
+});
+
+test("in a linked worktree the rewrite map goes to the worktree's own git folder", async (t) => {
+  const { dir, base } = rewriteRepo(t);
+  const wt = path.join(base, "wt");
+  git(dir, "worktree", "add", "-q", "-b", "wtb", wt);
+  const w1 = commitFiles(wt, { "w1.txt": "1\n" }, "w1");
+  commitFiles(wt, { "w2.txt": "2\n" }, "w2");
+  const written = [];
+  const io = ioOf(wt, { write: (p, text) => { written.push(p); fs.writeFileSync(p, text); } });
+  const res = await rewordCommit(makeRun(wt), { branch: "wtb", head: headOf(wt), hash: w1, message: "w1 new\n", token: RTOKEN }, io);
+  assert.equal(res.outcome, "done");
+  assert.equal(written[0], path.join(gitDirOf(wt), `aidea-rewritten-${RTOKEN}`));
+  assert.match(written[0], /worktrees/);
+  assert.equal(commitObject(wt, firstParents(wt)[1]).message, "w1 new\n");
+  assert.deepEqual(leftovers(wt), []);
+});
+
+test("the post-rewrite hook does not run when the rewrite is refused or fails", async (t) => {
+  const { dir, run, c2, c3, base } = rewriteRepo(t);
+  recordingHook(path.join(dir, ".git", "hooks"), base);
+  assert.equal((await reword(run, dir, { hash: c2, head: c2 })).reason, "changed");
+  assert.equal((await reword(updateRefAs(run, {}), dir, { hash: c2 })).outcome, "failed");
+  assert.equal(hookRan(base), false);
+  assert.equal(headOf(dir), c3);
+});
+
+const oldGit = (run) => async (args, opts) => (args[0] === "version" ? { code: 0, stdout: "git version 2.39.5\n", stderr: "" } : run(args, opts));
+
+test("with git older than 2.40 an executable post-rewrite hook refuses the rewrite before anything moves", async (t) => {
+  const { dir, run, c2, c3, base } = rewriteRepo(t);
+  recordingHook(path.join(dir, ".git", "hooks"), base);
+  const written = [];
+  const io = ioOf(dir, { write: (p) => written.push(p) });
+  assert.deepEqual(
+    await reword(oldGit(run), dir, { hash: c2 }, io),
+    { outcome: "refused", reason: "blocked", text: "This repository has a post-rewrite hook; running it here needs git 2.40 or later (found 2.39.5)." },
+  );
+  assert.equal(headOf(dir), c3);
+  assert.equal(hookRan(base), false);
+  assert.deepEqual(written, []);
+});
+
+test("with git older than 2.40 a hook that is not executable, or none at all, lets the rewrite go ahead without it", async (t) => {
+  const { dir, run, c2, base } = rewriteRepo(t);
+  const hook = recordingHook(path.join(dir, ".git", "hooks"), base);
+  fs.chmodSync(hook, 0o644);
+  git(dir, "config", "notes.rewriteRef", "refs/notes/commits");
+  git(dir, "notes", "add", "-m", "note on c2", c2);
+  const res = await reword(oldGit(run), dir, { hash: c2 });
+  assert.equal(res.outcome, "done");
+  assert.equal(res.hook, null);
+  assert.equal(hookRan(base), false);
+  assert.equal(git(dir, "notes", "show", firstParents(dir)[1]), "note on c2\n");
+
+  const again = rewriteRepo(t);
+  assert.equal((await reword(oldGit(again.run), again.dir, { hash: again.c2 })).outcome, "done");
+});
+
+test("with git older than 2.40 a hook check that cannot answer fails without touching anything", async (t) => {
+  const { dir, run, c2, c3, base } = rewriteRepo(t);
+  recordingHook(path.join(dir, ".git", "hooks"), base);
+  const sh = makeSh(dir);
+  const checkAs = (code) => async (args) => (args[1]?.includes("test -x") ? { code, stdout: "", stderr: "sh: broken" } : sh(args));
+  for (const code of [-1, 127]) {
+    const written = [];
+    const res = await reword(oldGit(run), dir, { hash: c2 }, ioOf(dir, { sh: checkAs(code), write: (p) => written.push(p) }));
+    assert.equal(res.outcome, "failed");
+    assert.equal(res.failed.result.code, code);
+    assert.equal(res.failed.command[0], "sh");
+    assert.deepEqual(written, []);
+    assert.equal(headOf(dir), c3);
+  }
+  const noPath = brokenRun(oldGit(run), (args) => args.includes("hooks/post-rewrite"), { code: 128, stdout: "", stderr: "no git path" });
+  const res = await reword(noPath, dir, { hash: c2 });
+  assert.equal(res.outcome, "failed");
+  assert.equal(res.failed.result.stderr, "no git path");
+  assert.equal(headOf(dir), c3);
+  assert.equal(hookRan(base), false);
+
+  const done = await reword(oldGit(run), dir, { hash: c2 }, ioOf(dir, { sh: checkAs(1) }));
+  assert.equal(done.outcome, "done");
+  assert.equal(hookRan(base), false);
+});
+
+test("a failed git version read fails the rewrite before anything moves", async (t) => {
+  const { dir, run, c2, c3 } = rewriteRepo(t);
+  const broken = brokenRun(run, (args) => args[0] === "version", { code: -1, stdout: "", stderr: "spawn failed" });
+  const res = await reword(broken, dir, { hash: c2 });
+  assert.equal(res.outcome, "failed");
+  assert.equal(res.failed.result.stderr, "spawn failed");
+  assert.equal(headOf(dir), c3);
+});
+
+// ---- undoRewrite ----
+
+const undoOf = (res, branch = "main") => ({ branch, oldHead: res.oldHead, newHead: res.newHead, base: res.base });
+
+test("undoRewrite puts the branch back, keeps staged changes and runs no hook", async (t) => {
+  const { dir, run, c2, c3, base } = rewriteRepo(t);
+  const res = await reword(run, dir, { hash: c2 });
+  recordingHook(path.join(dir, ".git", "hooks"), base);
+  change(dir, { "a.txt": numbered({ 1: "staged" }) });
+  git(dir, "add", "a.txt");
+  fs.rmSync(path.join(dir, "a.txt"));
+  const cached = gitBytes(dir, "diff", "--cached");
+  assert.deepEqual(await undoRewrite(run, undoOf(res), isDir), { outcome: "done" });
+  assert.equal(headOf(dir), c3);
+  assert.equal(branchOf(dir), "main");
+  assert.ok(gitBytes(dir, "diff", "--cached").equals(cached));
+  assert.equal(lastReflog(dir, "main"), "agita: Undo");
+  assert.equal(hookRan(base), false);
+});
+
+test("undoRewrite after HEAD moved or with an operation in progress: changed, nothing moved", async (t) => {
+  const { dir, run, c2 } = rewriteRepo(t);
+  const res = await reword(run, dir, { hash: c2 });
+  write(path.join(dir, ".git"), "MERGE_HEAD", `${c2}\n`);
+  assert.deepEqual(await undoRewrite(run, undoOf(res), isDir), { outcome: "changed" });
+  fs.rmSync(path.join(dir, ".git", "MERGE_HEAD"));
+  const later = commitFiles(dir, { "l.txt": "l\n" }, "later");
+  assert.deepEqual(await undoRewrite(run, undoOf(res), isDir), { outcome: "changed" });
+  assert.equal(headOf(dir), later);
+});
+
+test("undoRewrite after the rewritten commits were pushed to a protected branch: pushed", async (t) => {
+  const { dir, run } = remoteRepo(t);
+  const m1 = commitFiles(dir, { "m1.txt": "1\n" }, "m1");
+  commitFiles(dir, { "m2.txt": "2\n" }, "m2");
+  const res = await reword(run, dir, { hash: m1, message: "m1 new\n" });
+  assert.equal(res.outcome, "done");
+  git(dir, "push", "-q", "origin", "main");
+  assert.deepEqual(await undoRewrite(run, undoOf(res), isDir), { outcome: "pushed", protectedBy: "origin/main" });
+  assert.equal(headOf(dir), res.newHead);
+});
+
+test("undoRewrite after a push to a branch that is not protected goes back", async (t) => {
+  const { dir, run } = remoteRepo(t);
+  const m1 = commitFiles(dir, { "m1.txt": "1\n" }, "m1");
+  const m2 = commitFiles(dir, { "m2.txt": "2\n" }, "m2");
+  const res = await reword(run, dir, { hash: m1, message: "m1 new\n" });
+  git(dir, "push", "-q", "origin", "main:feature");
+  assert.deepEqual(await undoRewrite(run, undoOf(res), isDir), { outcome: "done" });
+  assert.equal(headOf(dir), m2);
+});
+
+test("undoRewrite when update-ref reports -1: failed if the branch stayed, done if it moved, uncertain if unreadable", async (t) => {
+  const { dir, run, c2, c3 } = rewriteRepo(t);
+  const res = await reword(run, dir, { hash: c2 });
+  const stayed = await undoRewrite(updateRefAs(run, {}), undoOf(res), isDir);
+  assert.equal(stayed.outcome, "failed");
+  assert.equal(stayed.failed.command[0], "update-ref");
+  assert.equal(headOf(dir), res.newHead);
+
+  const unreadable = await undoRewrite(updateRefAs(run, { rereadFails: true }), undoOf(res), isDir);
+  assert.equal(unreadable.outcome, "uncertain");
+  assert.equal(unreadable.current, null);
+  assert.equal(headOf(dir), res.newHead);
+
+  assert.equal((await undoRewrite(updateRefAs(run, { execute: true }), undoOf(res), isDir)).outcome, "done");
+  assert.equal(headOf(dir), c3);
+});
+
+test("undoRewrite when the branch is moved on after update-ref and it exits non-zero: uncertain, not changed", async (t) => {
+  const { dir, run, c2 } = rewriteRepo(t);
+  const res = await reword(run, dir, { hash: c2 });
+  let third = null;
+  const wrapped = updateRefAs(run, {
+    execute: true,
+    code: 1,
+    after: async () => {
+      third = commitFiles(dir, { "t.txt": "t\n" }, "third");
+    },
+  });
+  const undone = await undoRewrite(wrapped, undoOf(res), isDir);
+  assert.equal(undone.outcome, "uncertain");
+  assert.equal(undone.current, third);
+  assert.equal(headOf(dir), third);
+});
+
+test("undoRewrite after a squash puts the squashed commits back", async (t) => {
+  const { dir, run, c2, c3, c4 } = squashRepo(t);
+  const res = await squash(run, dir, { hashes: [c3, c2] });
+  assert.deepEqual(await undoRewrite(run, undoOf(res), isDir), { outcome: "done" });
+  assert.equal(headOf(dir), c4);
+});
+
+// ---- cleanMessage against git stripspace ----
+
+test("cleanMessage gives the same text as git stripspace", (t) => {
+  const { dir } = applyRepo(t);
+  const inputs = [
+    "a\n", "a", "  a  \n\n\n b\t\n\n", "\n\nfirst\r\n\r\nsecond \t\r\n\n\n", "# kept\n\nx\n",
+    "x\v\n", "x\f \n", "", "\n\n", "a\n\n\n\nb\n", "a\rb\n", "x\r", "c3\n\n\nc2\n\nbody", "  lead\n\ttab\n",
+  ];
+  for (const input of inputs) {
+    const expected = execFileSync("git", ["stripspace"], { cwd: dir, env: ENV, input, encoding: "utf8" });
+    assert.equal(cleanMessage(input), expected, JSON.stringify(input));
+  }
 });

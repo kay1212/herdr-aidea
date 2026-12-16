@@ -577,7 +577,7 @@ export function noticeDisabled(button, { busy, inProgress, backupsBlocked: block
   return Boolean(!button.safe && (inProgress || blockedBackups));
 }
 
-export function commitMenuState(commit, { ancestor, blocked, inProgress, head, drop }) {
+export function commitMenuState(commit, { ancestor, blocked, inProgress, head, drop, many = false }) {
   const enabled = { disabled: false, reason: null };
   const common = blocked ? "Another operation is running" : inProgress ? "Finish the operation in progress first" : null;
   const isMerge = commit.parents.length > 1;
@@ -594,9 +594,23 @@ export function commitMenuState(commit, { ancestor, blocked, inProgress, head, d
     if (drop.mergesAfter > 0) return "There are merge commits after this commit";
     return null;
   };
+  // A merge commit can be reworded only at HEAD, where nothing after it needs replaying.
+  const rewordReason = () => {
+    if (isMerge && commit.hash !== head?.hash) return `Selected commit has ${commit.parents.length} parents`;
+    if (common) return common;
+    if (head?.kind !== "branch") return "Editing a commit message needs a checked-out branch";
+    if (drop === undefined) return "Checking whether the commit can be edited";
+    if (drop.failed) return "Could not check the commit";
+    if (!drop.ancestor) return "The commit is not in the current branch";
+    if (drop.protectedBy) return `The commit is already pushed to protected branch '${drop.protectedBy}'`;
+    if (drop.mergesAfter > 0) return "There are merge commits after this commit";
+    return null;
+  };
   const dropStop = dropReason();
+  const rewordStop = rewordReason();
+  const single = many ? stop("Select a single commit") : null;
   return {
-    cherryPick: isMerge
+    cherryPick: single ?? (isMerge
       ? stop("Merge commits cannot be cherry-picked here")
       : common
         ? stop(common)
@@ -604,10 +618,13 @@ export function commitMenuState(commit, { ancestor, blocked, inProgress, head, d
           ? stop("Checking whether the commit is already in HEAD")
           : ancestor
             ? stop("Already in the current history")
-            : enabled,
-    revert: isMerge ? stop("Merge commits cannot be reverted here") : common ? stop(common) : enabled,
-    reset: common ? stop(common) : enabled,
+            : enabled),
+    revert: single ?? (isMerge ? stop("Merge commits cannot be reverted here") : common ? stop(common) : enabled),
+    reset: single ?? (common ? stop(common) : enabled),
+    revision: single ?? (common ? stop(common) : enabled),
+    newBranch: single ?? (common ? stop(common) : enabled),
     drop: dropStop ? stop(dropStop) : enabled,
+    reword: rewordStop ? stop(rewordStop) : enabled,
   };
 }
 
@@ -621,28 +638,32 @@ export function mergeMenuState(ref, { head, blocked, inProgress }) {
 
 export const OUTPUT_LIMIT = 7 * 1024 * 1024;
 
-// Herdr's exec gives no truncation marker, so a listing this large is treated as possibly incomplete.
-// The engine Herdr runs mods in has no TextEncoder, so the UTF-8 size is counted by hand.
-export const outputMayBeCut = (stdout) => {
-  if (stdout.length >= OUTPUT_LIMIT) return true;
-  if (stdout.length * 3 < OUTPUT_LIMIT) return false;
+// The engine Herdr runs mods in has no TextEncoder, so the UTF-8 size is counted by hand. Stops once `stopAt` is reached.
+export function utf8Length(text, stopAt = Infinity) {
   let bytes = 0;
-  for (let i = 0; i < stdout.length; i++) {
-    const unit = stdout.charCodeAt(i);
+  for (let i = 0; i < text.length; i++) {
+    const unit = text.charCodeAt(i);
     if (unit < 0x80) {
       bytes += 1;
     } else if (unit < 0x800) {
       bytes += 2;
-    } else if (unit >= 0xd800 && unit <= 0xdbff && i + 1 < stdout.length
-      && stdout.charCodeAt(i + 1) >= 0xdc00 && stdout.charCodeAt(i + 1) <= 0xdfff) {
+    } else if (unit >= 0xd800 && unit <= 0xdbff && i + 1 < text.length
+      && text.charCodeAt(i + 1) >= 0xdc00 && text.charCodeAt(i + 1) <= 0xdfff) {
       bytes += 4;
       i++;
     } else {
       bytes += 3;
     }
-    if (bytes >= OUTPUT_LIMIT) return true;
+    if (bytes >= stopAt) return bytes;
   }
-  return false;
+  return bytes;
+}
+
+// Herdr's exec gives no truncation marker, so a listing this large is treated as possibly incomplete.
+export const outputMayBeCut = (stdout) => {
+  if (stdout.length >= OUTPUT_LIMIT) return true;
+  if (stdout.length * 3 < OUTPUT_LIMIT) return false;
+  return utf8Length(stdout, OUTPUT_LIMIT) >= OUTPUT_LIMIT;
 };
 
 // Approximates the filesystem's case folding: lowercasing alone keeps "s" and "ſ", "ß" and "ss" apart. Wrong guesses must err towards matching.
@@ -676,8 +697,233 @@ export function pathClashes(untracked, { paths, gitlinks }) {
 export const clip = (text, max) => (text.length > max ? `${text.slice(0, max)}…` : text);
 
 export const resetArgs = (mode, hash) => ["reset", `--${mode}`, hash];
-export const dropArgs = (hash) => ["rebase", "--merge", "--no-autostash", "--onto", `${hash}^`, hash];
 export const rebaseOntoArgs = (remoteHash, local) => ["rebase", "--merge", "--no-autostash", remoteHash, local];
+
+// ---- selecting and rewriting commits ----
+
+export function pickClick({ picked, anchor }, hash, { platform, shift }, order) {
+  const at = order.indexOf(hash);
+  const from = order.indexOf(anchor);
+  const ranged = at >= 0 && from >= 0;
+  const range = () => {
+    if (!ranged) return [hash];
+    const slice = from <= at ? order.slice(from, at + 1) : order.slice(at, from + 1).reverse();
+    return [...slice.filter((h) => h !== hash), hash];
+  };
+  if (platform && shift) {
+    const added = range();
+    return { picked: [...picked.filter((h) => !added.includes(h)), ...added], anchor: ranged ? anchor : hash, focus: hash };
+  }
+  if (platform) {
+    const next = picked.includes(hash) ? picked.filter((h) => h !== hash) : [...picked, hash];
+    return { picked: next, anchor: hash, focus: next.length ? next[next.length - 1] : null };
+  }
+  if (shift && ranged) return { picked: range(), anchor, focus: hash };
+  return { picked: [hash], anchor: hash, focus: hash };
+}
+
+export function pickRetain({ picked, anchor, focus }, order) {
+  const present = (h) => order.includes(h);
+  return { picked: present(focus) ? picked.filter(present) : [], anchor: present(anchor) ? anchor : null, focus: present(focus) ? focus : null };
+}
+
+export function pickedOf(repo) {
+  if (repo.picked?.length) return repo.picked;
+  return repo.commit ? [repo.commit] : [];
+}
+
+export function selectionShape(commits, picked) {
+  const chosen = new Set(picked);
+  const found = commits.filter((c) => chosen.has(c.hash));
+  const merges = found.filter((c) => c.parents.length > 1);
+  const roots = found.filter((c) => c.parents.length === 0);
+  const apart = { merges, roots, adjacent: false, newest: null, oldest: null };
+  if (!chosen.size || found.length !== chosen.size || found.some((c) => c.parents.length !== 1)) return apart;
+  const parents = found.map((c) => c.parents[0]);
+  if (new Set(parents).size !== parents.length) return apart;
+  const outside = found.filter((c) => !chosen.has(c.parents[0]));
+  if (outside.length !== 1) return apart;
+  const newest = found.find((c) => !parents.includes(c.hash));
+  return { merges, roots, adjacent: true, newest: newest.hash, oldest: outside[0].hash };
+}
+
+export function parseParents(text) {
+  return text.split("\n").filter(Boolean).map((line) => {
+    const [hash, ...parents] = line.split(" ");
+    return { hash, parents };
+  });
+}
+
+export function selectionMenuState(shape, answer, { blocked, inProgress, head }) {
+  const common = blocked ? BUSY_REASON : inProgress ? IN_PROGRESS_REASON : null;
+  const queried = () => {
+    if (answer === undefined) return "Checking whether the commits can be edited";
+    if (answer.failed) return "Could not check the commits";
+    if (!answer.ancestor) return "The commit is not in the current branch";
+    if (answer.protectedBy) return `The commit is already pushed to protected branch '${answer.protectedBy}'`;
+    if (!answer.sameLine || answer.mergesAfter > 0) return "There are merge commits after this commit";
+    return null;
+  };
+  const reasonFor = (rootReason, detachedReason, last) => {
+    if (shape.merges.length) return `Selected commit has ${shape.merges[0].parents.length} parents`;
+    if (shape.roots.length) return rootReason;
+    if (common) return common;
+    if (head?.kind !== "branch") return detachedReason;
+    return queried() ?? last;
+  };
+  const verdict = (reason) => (reason ? { disabled: true, reason } : { disabled: false, reason: null });
+  return {
+    drop: verdict(reasonFor("The initial commit cannot be dropped here", "Dropping needs a checked-out branch", null)),
+    squash: verdict(reasonFor(
+      `Commit ${shortHash(shape.roots[0]?.hash ?? "")} has 0 parents`,
+      "Squashing needs a checked-out branch",
+      shape.adjacent ? null : "Only adjacent commits can be squashed here",
+    )),
+  };
+}
+
+const COPIED_HEADERS = ["tree", "parent", "author", "committer", "gpgsig", "gpgsig-sha256"];
+
+export function parseCommitObject(text) {
+  const gap = text.indexOf("\n\n");
+  const head = gap < 0 ? text.replace(/\n$/, "") : text.slice(0, gap);
+  const headers = [];
+  for (const line of head.split("\n")) {
+    if (line.startsWith(" ") && headers.length) {
+      headers[headers.length - 1].value += `\n${line.slice(1)}`;
+      continue;
+    }
+    const space = line.indexOf(" ");
+    headers.push(space < 0 ? { name: line, value: "" } : { name: line.slice(0, space), value: line.slice(space + 1) });
+  }
+  const first = (name) => headers.find((h) => h.name === name)?.value ?? "";
+  const authorLine = first("author");
+  const who = /^(.*) <([^<>]*)> (\d+ [+-]\d{4})$/.exec(authorLine);
+  return {
+    tree: first("tree"),
+    parents: headers.filter((h) => h.name === "parent").map((h) => h.value),
+    author: who ? { name: who[1], email: who[2], when: who[3] } : { name: authorLine, email: "", when: "" },
+    authorLine,
+    headers,
+    message: gap < 0 ? "" : text.slice(gap + 2),
+  };
+}
+
+export const MESSAGE_LIMIT = 256 * 1024;
+
+// exec decodes non-UTF-8 bytes to U+FFFD, so the original can no longer be recovered from the string.
+const notUtf8 = (text) => text.includes("\0") || text.includes("\uFFFD");
+
+export function rewriteBlock(parsed, hash) {
+  const id = shortHash(hash);
+  const extra = [...new Set(parsed.headers.map((h) => h.name).filter((name) => !COPIED_HEADERS.includes(name)))];
+  if (extra.length) return `Commit ${id} has headers this panel cannot copy (${extra.join(", ")}).`;
+  if (notUtf8(parsed.message)) return `The message of commit ${id} is not UTF-8 text.`;
+  if (notUtf8(parsed.authorLine)) return `The author of commit ${id} is not UTF-8 text.`;
+  if (!parsed.message.endsWith("\n")) return `The message of commit ${id} does not end with a newline.`;
+  if (utf8Length(parsed.message, MESSAGE_LIMIT + 1) > MESSAGE_LIMIT) return `The message of commit ${id} is longer than 256 KB.`;
+  return null;
+}
+
+export function cleanMessage(text) {
+  const lines = text.split("\n").map((line) => line.replace(/[ \t\r]+$/, ""));
+  const kept = [];
+  for (const line of lines) {
+    if (line === "" && (!kept.length || kept[kept.length - 1] === "")) continue;
+    kept.push(line);
+  }
+  while (kept.length && kept[kept.length - 1] === "") kept.pop();
+  return kept.length ? `${kept.join("\n")}\n` : "";
+}
+
+const AUTOSQUASH_TITLE = /^(fixup|squash|amend)! (.+)/;
+
+export function squashMessage(messages) {
+  const bodies = messages.map((m) => m.replace(/\s+$/, ""));
+  const titles = bodies.map((m) => m.split("\n")[0]);
+  const kept = [];
+  bodies.forEach((body, i) => {
+    const target = AUTOSQUASH_TITLE.exec(titles[i])?.[2];
+    const stripped = target !== undefined && titles.some((t, j) => j !== i && t === target)
+      ? body.split("\n").slice(1).join("\n").replace(/^(\s*\n)+/, "")
+      : body;
+    if (stripped.trim() === "" || kept.includes(stripped)) return;
+    kept.push(stripped);
+  });
+  return kept.join("\n\n\n");
+}
+
+export function rewriteMap(replaced, replacement, chain) {
+  const lines = [...replaced.map((old) => [old, replacement]), ...chain];
+  return lines.map(([old, next]) => `${old} ${next}\n`).join("");
+}
+
+export function parseGitVersion(text) {
+  const found = /git version (\d+)\.(\d+)(?:\.(\d+))?/.exec(text);
+  return found ? [Number(found[1]), Number(found[2]), Number(found[3] ?? 0)] : null;
+}
+
+export function versionAtLeast(version, minimum) {
+  for (let i = 0; i < 3; i++) {
+    if (version[i] !== minimum[i]) return version[i] > minimum[i];
+  }
+  return true;
+}
+
+export const DROP_EDITOR = String.raw`f() { awk -v drop="$AIDEA_DROP" 'BEGIN { n = split(drop, d, " ") } /^pick / { for (i = 1; i <= n; i++) if (length($2) >= 4 && index(d[i], $2) == 1) { hit++; next } } $0 !~ /^#/ && $0 !~ /^[ \t]*$/ { kept++; if ($0 !~ /^pick /) bad++ } { print } END { if (bad || hit != n) exit 3; if (kept == 0) print "noop" }' "$1" > "$1.aidea" && mv "$1.aidea" "$1"; }; f`;
+
+export function dropArgs(hashes, oldest) {
+  return {
+    args: [
+      "-c", "rebase.missingCommitsCheck=ignore", "-c", "rebase.abbreviateCommands=false", "-c", "core.commentChar=#", "-c", "rebase.instructionFormat=%s",
+      "rebase", "-i", "--empty=drop", "--no-autosquash", "--no-rebase-merges", "--no-update-refs", "--no-autostash", `${oldest}^`,
+    ],
+    env: [`AIDEA_DROP=${hashes.join(" ")}`, "GIT_EDITOR=true", `GIT_SEQUENCE_EDITOR=${DROP_EDITOR}`],
+  };
+}
+
+export function dropNoticeLines(subjects) {
+  const lines = subjects.slice(0, 10).map((s) => `"${clip(s, 40)}"`);
+  return subjects.length > 10 ? [...lines, "..."] : lines;
+}
+
+// Must equal CONFIRM_TTL in tree.js; this file imports nothing, so the value is repeated.
+const MESSAGE_TTL = 20000;
+
+const isStamped = (answer) => Boolean(answer) && typeof answer === "object" && typeof answer.token === "string" && typeof answer.at === "number";
+
+export function messageSweep(answer, now) {
+  if (answer === null || answer === undefined) return false;
+  return !isStamped(answer) || now - answer.at >= MESSAGE_TTL;
+}
+
+export function clearIfSame(current, received) {
+  return isStamped(received) && isStamped(current) && current.token === received.token && current.at === received.at;
+}
+
+// A message window whose question `ask` replaced: OK keeps the text as a draft instead of losing it, Cancel drops it,
+// and an answer past its lifetime can no longer be taken, so the replaced question is forgotten with it.
+export function orphanAnswer(orphaned, answer, now) {
+  if (!orphaned || typeof orphaned.token !== "string" || orphaned.token === "") return null;
+  if (!isStamped(answer) || answer.token !== orphaned.token) return null;
+  if (now - answer.at >= MESSAGE_TTL) return "expire";
+  const { message } = answer;
+  return typeof message === "string" && utf8Length(message, MESSAGE_LIMIT + 1) <= MESSAGE_LIMIT ? "draft" : "discard";
+}
+
+export function withoutAction(notice, id) {
+  if (!notice?.actions?.some((a) => a.id === id)) return notice;
+  return { ...notice, actions: notice.actions.filter((a) => a.id !== id) };
+}
+
+export function repoKeep(repos, { busyRoot, pendingRoot }) {
+  const list = repos instanceof Map ? repos.values() : repos;
+  const keep = new Set();
+  for (const r of list) {
+    if (r.smart || r.draft || r.root === busyRoot || r.root === pendingRoot) keep.add(r.root);
+  }
+  return keep;
+}
 
 export function forcePlan(plan) {
   const [first, ...rest] = plan.steps;
@@ -888,7 +1134,14 @@ const nonEmpty = (v) => typeof v === "string" && v.length > 0;
 // Each kind lists the keys it takes; any other key makes the step invalid, so a typo cannot be silently ignored.
 const STEP_KINDS = {
   select: { keys: ["select"], check: (s) => nonEmpty(s.select) || '"select" must be a full ref name or "HEAD"' },
-  commit: { keys: ["commit"], check: (s) => (typeof s.commit === "string" && /^[0-9a-f]{4,40}$/i.test(s.commit)) || '"commit" must be 4 to 40 hexadecimal characters' },
+  commit: {
+    keys: ["commit", "with"],
+    check: (s) => {
+      if (typeof s.commit !== "string" || !/^[0-9a-f]{4,40}$/i.test(s.commit)) return '"commit" must be 4 to 40 hexadecimal characters';
+      return s.with === undefined || ["cmd", "shift", "cmd-shift"].includes(s.with) || '"with" must be "cmd", "shift" or "cmd-shift"';
+    },
+  },
+  message: { keys: ["message"], check: (s) => s.message === null || typeof s.message === "string" || '"message" must be text or null' },
   file: { keys: ["file"], check: (s) => nonEmpty(s.file) || '"file" must be a path' },
   menu: {
     keys: ["menu", "item"],
@@ -943,8 +1196,13 @@ export function pickCommit(commits, prefix) {
 }
 
 // `visible` false means the window was in the background: operations then skip their refresh, so refs may be stale.
-export function scriptSnapshot({ repo, rows, header, status, busy, bar, noticeButtons, visible, progress = null, progressButtons = [], progressFiles = [] }) {
-  const n = repo.notice;
+export function scriptSnapshot({
+  repo, rows, header, status, busy, bar, noticeButtons, visible, notice = null, pending = null, progress = null, progressButtons = [], progressFiles = [],
+}) {
+  const n = notice;
+  const order = repo.log.commits.map((c) => c.hash);
+  const position = (hash) => (order.includes(hash) ? order.indexOf(hash) : order.length);
+  const asked = pending && pending.root === repo.root ? pending : null;
   return {
     visible,
     head: repo.head ? { ...repo.head } : null,
@@ -955,6 +1213,8 @@ export function scriptSnapshot({ repo, rows, header, status, busy, bar, noticeBu
     status,
     error: repo.error ?? repo.log.error ?? null,
     notice: n ? { level: n.tone, title: n.title, lines: [...n.lines], buttons: [...noticeButtons] } : null,
+    picked: [...pickedOf(repo)].sort((a, b) => position(a) - position(b)),
+    question: asked ? { kind: asked.kind, message: asked.kind === "reword" || asked.kind === "squash" ? asked.message ?? null : null } : null,
     progress: progress
       ? {
         kind: progress.kind,

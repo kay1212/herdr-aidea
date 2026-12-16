@@ -14,7 +14,11 @@ import {
   OUTPUT_LIMIT, outputMayBeCut, foldPath, pathClashes, clip, resetArgs, dropArgs, rebaseOntoArgs, forcePlan, dropLocalPlan, protectedIn,
   discardedRef, discardedInfo, classifyBackups, backupsBlocked, backupsFingerprint, pickAutoRestore, noticeDisabled, discardedPanel,
   PROTECTED_BRANCHES, pushTarget, trackingQueryArgs, pushUrlArgs, aheadBehindArgs, parseAheadBehind, PUSH_LIST_MAX, pushLogArgs, pushArgs, parsePush, pushState, setUpstreamSteps,
+  pickClick, pickRetain, pickedOf, selectionShape, parseParents, selectionMenuState, parseCommitObject, rewriteBlock, MESSAGE_LIMIT, utf8Length,
+  cleanMessage, squashMessage, rewriteMap, parseGitVersion, versionAtLeast, DROP_EDITOR, dropNoticeLines, messageSweep, clearIfSame, withoutAction, repoKeep,
+  orphanAnswer,
 } from "../mods/aidea/git.js";
+import { touch, pickEviction } from "../mods/aidea/dock.js";
 
 const H1 = "1".repeat(40);
 const H2 = "2".repeat(40);
@@ -1112,7 +1116,6 @@ test("clip、resetArgs、dropArgs、rebaseOntoArgs", () => {
   assert.equal(clip("a".repeat(40), 40), "a".repeat(40));
   assert.equal(clip("a".repeat(41), 40), `${"a".repeat(40)}…`);
   assert.deepEqual(resetArgs("hard", H1), ["reset", "--hard", H1]);
-  assert.deepEqual(dropArgs(H1), ["rebase", "--merge", "--no-autostash", "--onto", `${H1}^`, H1]);
   assert.deepEqual(rebaseOntoArgs(H2, "feat"), ["rebase", "--merge", "--no-autostash", H2, "feat"]);
 });
 
@@ -1233,4 +1236,499 @@ test("outputMayBeCut：沒有 TextEncoder 的引擎也算得對，各寬度的�
     assert.equal(outputMayBeCut(under), false, `${char} 少一個位元組`);
   }
   assert.equal(outputMayBeCut("\ud800" + "a".repeat(10)), false);
+});
+
+const ORDER = ["A", "B", "C", "D", "E"];
+const noMods = { platform: false, shift: false };
+const cmd = { platform: true, shift: false };
+const shift = { platform: false, shift: true };
+const cmdShift = { platform: true, shift: true };
+
+test("pickClick：一般點擊只選那一列", () => {
+  assert.deepEqual(pickClick({ picked: ["A", "B"], anchor: "A" }, "C", noMods, ORDER), { picked: ["C"], anchor: "C", focus: "C" });
+});
+
+test("pickClick：cmd-點加入、移出與移光", () => {
+  assert.deepEqual(pickClick({ picked: ["B"], anchor: "B" }, "D", cmd, ORDER), { picked: ["B", "D"], anchor: "D", focus: "D" });
+  assert.deepEqual(pickClick({ picked: ["B", "D"], anchor: "D" }, "D", cmd, ORDER), { picked: ["B"], anchor: "D", focus: "B" });
+  assert.deepEqual(pickClick({ picked: ["B"], anchor: "B" }, "B", cmd, ORDER), { picked: [], anchor: "B", focus: null });
+});
+
+test("pickClick：shift-點選範圍，兩個方向 hash 都排最後，anchor 不變", () => {
+  assert.deepEqual(pickClick({ picked: ["B"], anchor: "B" }, "E", shift, ORDER), { picked: ["B", "C", "D", "E"], anchor: "B", focus: "E" });
+  assert.deepEqual(pickClick({ picked: ["D"], anchor: "D" }, "B", shift, ORDER), { picked: ["D", "C", "B"], anchor: "D", focus: "B" });
+  assert.deepEqual(pickClick({ picked: ["B", "E"], anchor: "B" }, "C", shift, ORDER), { picked: ["B", "C"], anchor: "B", focus: "C" });
+});
+
+test("pickClick：anchor 不在清單裡時 shift-點等於一般點擊", () => {
+  assert.deepEqual(pickClick({ picked: ["B"], anchor: "Z" }, "D", shift, ORDER), { picked: ["D"], anchor: "D", focus: "D" });
+  assert.deepEqual(pickClick({ picked: [], anchor: null }, "D", shift, ORDER), { picked: ["D"], anchor: "D", focus: "D" });
+});
+
+test("pickClick：cmd-shift 把範圍加進原本的選取，已有的不重複", () => {
+  assert.deepEqual(pickClick({ picked: ["A"], anchor: "C" }, "D", cmdShift, ORDER), { picked: ["A", "C", "D"], anchor: "C", focus: "D" });
+  assert.deepEqual(pickClick({ picked: ["A", "C"], anchor: "C" }, "E", cmdShift, ORDER), { picked: ["A", "C", "D", "E"], anchor: "C", focus: "E" });
+  assert.deepEqual(pickClick({ picked: ["D", "A"], anchor: "C" }, "D", cmdShift, ORDER), { picked: ["A", "C", "D"], anchor: "C", focus: "D" });
+});
+
+test("pickRetain：拿掉不在清單的雜湊，焦點不在了就清空", () => {
+  assert.deepEqual(pickRetain({ picked: ["B", "X", "D"], anchor: "B", focus: "D" }, ORDER), { picked: ["B", "D"], anchor: "B", focus: "D" });
+  assert.deepEqual(pickRetain({ picked: ["B", "D"], anchor: "B", focus: "X" }, ORDER), { picked: [], anchor: "B", focus: null });
+  assert.deepEqual(pickRetain({ picked: ["B", "D"], anchor: "X", focus: "D" }, ORDER), { picked: ["B", "D"], anchor: null, focus: "D" });
+});
+
+test("pickedOf：picked 空而有焦點提交時當作只選它", () => {
+  assert.deepEqual(pickedOf({ picked: [], commit: "X" }), ["X"]);
+  assert.deepEqual(pickedOf({ commit: "X" }), ["X"]);
+  assert.deepEqual(pickedOf({ picked: ["A", "B"], commit: "B" }), ["A", "B"]);
+  assert.deepEqual(pickedOf({ picked: [], commit: null }), []);
+});
+
+const MENU_HEAD = { kind: "branch", branch: "main", hash: H1 };
+const rewordFree = { ancestor: false, blocked: false, inProgress: false, head: MENU_HEAD, drop: { ancestor: true, protectedBy: null, mergesAfter: 0 } };
+const reword = (commit, state) => commitMenuState(commit, { ...rewordFree, ...state }).reword;
+
+test("commitMenuState：reword 照 D2 表格由上到下取第一個成立的原因", () => {
+  const plain = { hash: H2, parents: [H3] };
+  assert.deepEqual(reword(plain, {}), { disabled: false, reason: null });
+  assert.equal(reword({ hash: H2, parents: [H3, H4] }, {}).reason, "Selected commit has 2 parents");
+  assert.equal(reword(plain, { blocked: true }).reason, "Another operation is running");
+  assert.equal(reword(plain, { inProgress: true }).reason, "Finish the operation in progress first");
+  assert.equal(reword(plain, { head: { kind: "detached", hash: H1 } }).reason, "Editing a commit message needs a checked-out branch");
+  assert.equal(reword(plain, { drop: undefined }).reason, "Checking whether the commit can be edited");
+  assert.equal(reword(plain, { drop: { failed: true } }).reason, "Could not check the commit");
+  assert.equal(reword(plain, { drop: { ancestor: false } }).reason, "The commit is not in the current branch");
+  assert.equal(reword(plain, { drop: { ancestor: true, protectedBy: "main" } }).reason, "The commit is already pushed to protected branch 'main'");
+  assert.equal(reword(plain, { drop: { ancestor: true, mergesAfter: 1 } }).reason, "There are merge commits after this commit");
+  assert.equal(reword(plain, {}).disabled, false);
+});
+
+test("commitMenuState：reword 的優先順序，第一個提交與 HEAD 是合併提交可以改", () => {
+  const merge = { hash: H2, parents: [H3, H4] };
+  const detached = { head: { kind: "detached", hash: H1 } };
+  assert.equal(reword(merge, detached).reason, "Selected commit has 2 parents");
+  assert.equal(reword({ hash: H2, parents: [H3] }, { ...detached, drop: { failed: true } }).reason, "Editing a commit message needs a checked-out branch");
+  assert.equal(reword({ hash: H2, parents: [H3] }, { drop: { failed: true }, blocked: true }).reason, "Another operation is running");
+  assert.deepEqual(reword({ hash: H1, parents: [H3, H4] }, {}), { disabled: false, reason: null });
+  assert.deepEqual(reword({ hash: H2, parents: [] }, {}), { disabled: false, reason: null });
+});
+
+test("commitMenuState：revision 與 newBranch 只在別的操作執行或進行中時停用", () => {
+  const plain = { hash: H2, parents: [H3] };
+  const state = (extra) => commitMenuState(plain, { ...rewordFree, ...extra });
+  assert.deepEqual(state({}).revision, { disabled: false, reason: null });
+  assert.deepEqual(state({}).newBranch, { disabled: false, reason: null });
+  assert.deepEqual(state({ blocked: true }).revision, { disabled: true, reason: "Another operation is running" });
+  assert.deepEqual(state({ inProgress: true }).newBranch, { disabled: true, reason: "Finish the operation in progress first" });
+});
+
+test("commitMenuState：many 時五項都是 Select a single commit，many 為假時不變", () => {
+  const plain = { hash: H2, parents: [H3] };
+  const many = commitMenuState(plain, { ...rewordFree, many: true });
+  for (const key of ["reset", "revision", "newBranch", "cherryPick", "revert"]) {
+    assert.deepEqual(many[key], { disabled: true, reason: "Select a single commit" }, key);
+  }
+  const single = commitMenuState(plain, { ...rewordFree, many: false });
+  assert.deepEqual(single, commitMenuState(plain, rewordFree));
+  assert.deepEqual(single.reset, { disabled: false, reason: null });
+  assert.deepEqual(single.cherryPick, { disabled: false, reason: null });
+});
+
+const linear = [
+  { hash: "e", parents: ["d"] }, { hash: "d", parents: ["c"] }, { hash: "c", parents: ["b"] },
+  { hash: "b", parents: ["a"] }, { hash: "a", parents: [] },
+];
+
+test("selectionShape：相鄰的選取有 newest 與 oldest", () => {
+  const shape = selectionShape(linear, ["b", "c"]);
+  assert.equal(shape.adjacent, true);
+  assert.equal(shape.newest, "c");
+  assert.equal(shape.oldest, "b");
+  assert.deepEqual(shape.merges, []);
+  assert.deepEqual(shape.roots, []);
+  assert.equal(selectionShape(linear, ["d", "c", "b"]).newest, "d");
+});
+
+test("selectionShape：不相鄰時 newest 與 oldest 是 null", () => {
+  assert.deepEqual(selectionShape(linear, ["b", "d"]), { merges: [], roots: [], adjacent: false, newest: null, oldest: null });
+});
+
+test("selectionShape：合併提交、第一個提交", () => {
+  const commits = [{ hash: "m", parents: ["x", "y"] }, { hash: "x", parents: ["r"] }, { hash: "r", parents: [] }];
+  const shape = selectionShape(commits, ["m", "x"]);
+  assert.deepEqual(shape.merges, [{ hash: "m", parents: ["x", "y"] }]);
+  assert.equal(shape.adjacent, false);
+  const withRoot = selectionShape(commits, ["x", "r"]);
+  assert.deepEqual(withRoot.roots, [{ hash: "r", parents: [] }]);
+  assert.equal(withRoot.adjacent, false);
+});
+
+test("selectionShape：兩個選取的父提交相同（分岔）不相鄰", () => {
+  const fork = [{ hash: "p", parents: ["a"] }, { hash: "q", parents: ["a"] }, { hash: "a", parents: [] }];
+  assert.equal(selectionShape(fork, ["p", "q"]).adjacent, false);
+});
+
+test("selectionShape：單選相鄰，空選取不相鄰", () => {
+  assert.deepEqual(selectionShape(linear, ["c"]), { merges: [], roots: [], adjacent: true, newest: "c", oldest: "c" });
+  assert.equal(selectionShape(linear, []).adjacent, false);
+});
+
+test("parseParents：rev-list --no-walk --parents 的輸出", () => {
+  assert.deepEqual(parseParents(`${H1} ${H2}\n${H3}\n${H4} ${H1} ${H2}\n`), [
+    { hash: H1, parents: [H2] }, { hash: H3, parents: [] }, { hash: H4, parents: [H1, H2] },
+  ]);
+  assert.deepEqual(parseParents(""), []);
+});
+
+const shapeOf = (picked) => selectionShape(linear, picked);
+const SEL_FREE = {
+  blocked: false, inProgress: false, head: MENU_HEAD,
+};
+const sameLine = { ancestor: true, sameLine: true, oldest: "b", protectedBy: null, mergesAfter: 0 };
+const selection = (shape, answer, extra) => selectionMenuState(shape, answer, { ...SEL_FREE, ...extra });
+
+test("selectionMenuState：可用時兩項都可以", () => {
+  assert.deepEqual(selection(shapeOf(["b", "c"]), sameLine), { drop: { disabled: false, reason: null }, squash: { disabled: false, reason: null } });
+});
+
+test("selectionMenuState：D2 第二張表每一列", () => {
+  const adjacent = shapeOf(["b", "c"]);
+  const both = (shape, answer, extra) => {
+    const r = selection(shape, answer, extra);
+    return [r.drop.reason, r.squash.reason];
+  };
+  const mergeShape = selectionShape([{ hash: "m", parents: ["x", "y", "z"] }, { hash: "x", parents: [] }], ["m", "x"]);
+  assert.deepEqual(both(mergeShape, undefined), ["Selected commit has 3 parents", "Selected commit has 3 parents"]);
+  assert.deepEqual(both(shapeOf(["a", "b"]), undefined), ["The initial commit cannot be dropped here", `Commit ${"a"} has 0 parents`]);
+  assert.deepEqual(both(adjacent, sameLine, { blocked: true }), ["Another operation is running", "Another operation is running"]);
+  assert.deepEqual(both(adjacent, sameLine, { inProgress: true }), ["Finish the operation in progress first", "Finish the operation in progress first"]);
+  assert.deepEqual(both(adjacent, sameLine, { head: { kind: "detached", hash: H1 } }), ["Dropping needs a checked-out branch", "Squashing needs a checked-out branch"]);
+  assert.deepEqual(both(adjacent, undefined), ["Checking whether the commits can be edited", "Checking whether the commits can be edited"]);
+  assert.deepEqual(both(adjacent, { failed: true }), ["Could not check the commits", "Could not check the commits"]);
+  assert.deepEqual(both(adjacent, { ...sameLine, ancestor: false }), ["The commit is not in the current branch", "The commit is not in the current branch"]);
+  const pushed = "The commit is already pushed to protected branch 'main'";
+  assert.deepEqual(both(adjacent, { ...sameLine, protectedBy: "main" }), [pushed, pushed]);
+  const merges = "There are merge commits after this commit";
+  assert.deepEqual(both(adjacent, { ...sameLine, sameLine: false }), [merges, merges]);
+  assert.deepEqual(both(adjacent, { ...sameLine, mergesAfter: 2 }), [merges, merges]);
+});
+
+test("selectionMenuState：不相鄰只影響 squash，前兩列在查詢回來前照樣顯示", () => {
+  const apart = shapeOf(["b", "d"]);
+  assert.deepEqual(selection(apart, sameLine), { drop: { disabled: false, reason: null }, squash: { disabled: true, reason: "Only adjacent commits can be squashed here" } });
+  const root = shapeOf(["a", "b"]);
+  assert.equal(selection(root, undefined).drop.reason, "The initial commit cannot be dropped here");
+  assert.match(selection(root, undefined).squash.reason, /^Commit a has 0 parents$/);
+  assert.equal(selection(apart, undefined).squash.reason, "Checking whether the commits can be edited");
+});
+
+const gpgsig = ["-----BEGIN PGP SIGNATURE-----", "", "abc", "-----END PGP SIGNATURE-----"].join("\n ");
+const commitText = (extra = "", message = "subject\n\nbody\n") =>
+  `tree ${H1}\nparent ${H2}\nauthor Ann Lee <ann@x.org> 1700000000 +0800\ncommitter Bob <bob@x.org> 1700000100 +0000\n${extra}\n${message}`;
+
+test("parseCommitObject：一個父提交與一般訊息", () => {
+  const parsed = parseCommitObject(commitText());
+  assert.equal(parsed.tree, H1);
+  assert.deepEqual(parsed.parents, [H2]);
+  assert.deepEqual(parsed.author, { name: "Ann Lee", email: "ann@x.org", when: "1700000000 +0800" });
+  assert.equal(parsed.authorLine, "Ann Lee <ann@x.org> 1700000000 +0800");
+  assert.deepEqual(parsed.headers.map((h) => h.name), ["tree", "parent", "author", "committer"]);
+  assert.equal(parsed.message, "subject\n\nbody\n");
+});
+
+test("parseCommitObject：多行 gpgsig 是一個標頭", () => {
+  const parsed = parseCommitObject(commitText(`gpgsig ${gpgsig}\n`));
+  assert.deepEqual(parsed.headers.map((h) => h.name), ["tree", "parent", "author", "committer", "gpgsig"]);
+  assert.equal(parsed.headers.at(-1).value, gpgsig.replace(/\n /g, "\n"));
+  assert.equal(parsed.message, "subject\n\nbody\n");
+});
+
+test("parseCommitObject：沒有父提交、兩個父提交", () => {
+  const root = parseCommitObject(`tree ${H1}\nauthor A <a@b> 1 +0000\ncommitter A <a@b> 1 +0000\n\nroot\n`);
+  assert.deepEqual(root.parents, []);
+  const merge = parseCommitObject(`tree ${H1}\nparent ${H2}\nparent ${H3}\nauthor A <a@b> 1 +0000\ncommitter A <a@b> 1 +0000\n\nmerge\n`);
+  assert.deepEqual(merge.parents, [H2, H3]);
+});
+
+test("parseCommitObject：訊息逐字保留空行與結尾空行", () => {
+  const message = "a\n\n\nb\n\n\n";
+  assert.equal(parseCommitObject(commitText("", message)).message, message);
+  assert.equal(parseCommitObject(commitText("", "")).message, "");
+});
+
+const short = (hash) => hash.slice(0, 7);
+const block = (text, hash = H3) => rewriteBlock(parseCommitObject(text), hash);
+
+test("rewriteBlock：一般提交通過，\\r\\n 不擋", () => {
+  assert.equal(block(commitText()), null);
+  assert.equal(block(commitText("", "a\r\nb\r\n")), null);
+  assert.equal(block(commitText(`gpgsig ${gpgsig}\n`)), null);
+});
+
+test("rewriteBlock：多出來的標頭", () => {
+  assert.equal(block(commitText("encoding ISO-8859-1\n")), `Commit ${short(H3)} has headers this panel cannot copy (encoding).`);
+  assert.equal(block(commitText(`mergetag object ${H1}\n type commit\n`)), `Commit ${short(H3)} has headers this panel cannot copy (mergetag).`);
+  assert.equal(block(commitText("encoding x\nmergetag y\n")), `Commit ${short(H3)} has headers this panel cannot copy (encoding, mergetag).`);
+  assert.equal(block(commitText("gpgsig-sha256 sig\n")), null);
+});
+
+test("rewriteBlock：訊息不是 UTF-8", () => {
+  const reason = `The message of commit ${short(H3)} is not UTF-8 text.`;
+  assert.equal(block(commitText("", "caf�\n")), reason);
+  assert.equal(block(commitText("", "a\0b\n")), reason);
+});
+
+test("rewriteBlock：訊息合法而作者行不是 UTF-8", () => {
+  const text = commitText().replace("Ann Lee", "Andr�");
+  assert.equal(block(text), `The author of commit ${short(H3)} is not UTF-8 text.`);
+});
+
+test("rewriteBlock：訊息不以換行結尾", () => {
+  assert.equal(block(commitText("", "no newline")), `The message of commit ${short(H3)} does not end with a newline.`);
+});
+
+test("rewriteBlock：訊息的上限是 256 KiB 的位元組", () => {
+  const reason = `The message of commit ${short(H3)} is longer than 256 KB.`;
+  assert.equal(MESSAGE_LIMIT, 256 * 1024);
+  assert.equal(block(commitText("", `${"a".repeat(MESSAGE_LIMIT)}\n`)), reason);
+  assert.equal(block(commitText("", `${"a".repeat(MESSAGE_LIMIT - 1)}\n`)), null);
+  assert.equal(block(commitText("", `${"檔".repeat(100000)}\n`)), reason);
+});
+
+test("utf8Length：位元組數、代理對、stopAt", () => {
+  assert.equal(utf8Length("abc"), 3);
+  assert.equal(utf8Length("é"), 2);
+  assert.equal(utf8Length("檔"), 3);
+  assert.equal(utf8Length("😀"), 4);
+  assert.equal(utf8Length("\ud800"), 3);
+  assert.ok(utf8Length("a".repeat(100), 10) >= 10);
+  assert.ok(utf8Length("a".repeat(100), 10) < 100);
+});
+
+test("cleanMessage：去行尾的空格、tab、\\r，合併空行，去頭尾空行", () => {
+  assert.equal(cleanMessage("a  \t\r\n\n\n b\n\n"), "a\n\n b\n");
+  assert.equal(cleanMessage("\n\nsubject"), "subject\n");
+  assert.equal(cleanMessage("a\r\nb\r\n"), "a\nb\n");
+});
+
+test("cleanMessage：行尾的 \\v、\\f 與 # 行保留，全空白回空字串", () => {
+  assert.equal(cleanMessage("a\v\nb\f\n"), "a\v\nb\f\n");
+  assert.equal(cleanMessage("# keep\nbody\n"), "# keep\nbody\n");
+  assert.equal(cleanMessage(" \n\t\n"), "");
+  assert.equal(cleanMessage(""), "");
+});
+
+test("squashMessage：新到舊的順序、兩個空行、沒有結尾換行", () => {
+  assert.equal(squashMessage(["C\n", "B\n"]), "C\n\n\nB");
+  assert.equal(squashMessage(["only\n\n"]), "only");
+});
+
+test("squashMessage：完全相同的只留一則", () => {
+  assert.equal(squashMessage(["same\n", "same\n", "other\n"]), "same\n\n\nother");
+});
+
+test("squashMessage：fixup!、squash! 的目標在這批裡就去掉標題", () => {
+  assert.equal(squashMessage(["fixup! Add parser\n", "Add parser\n"]), "Add parser");
+  assert.equal(squashMessage(["squash! Add parser\n\nmore detail\n", "Add parser\n"]), "more detail\n\n\nAdd parser");
+});
+
+test("squashMessage：amend! 去掉標題後內文開頭沒有空行", () => {
+  assert.equal(squashMessage(["amend! Add parser\n\nExtra body\n", "Add parser\n"]), "Extra body\n\n\nAdd parser");
+});
+
+test("squashMessage：目標不在這批裡原樣保留，去掉後是空的整則略過", () => {
+  assert.equal(squashMessage(["fixup! Missing\n", "Add parser\n"]), "fixup! Missing\n\n\nAdd parser");
+  assert.equal(squashMessage(["fixup! A\n", "A\n", "B\n"]), "A\n\n\nB");
+});
+
+test("messageSweep：正常且 20 秒內不清", () => {
+  assert.equal(messageSweep({ token: "a", message: "x", at: 1000 }, 5000), false);
+  assert.equal(messageSweep({ token: "a", message: null, at: 1000 }, 5000), false);
+  assert.equal(messageSweep(null, 5000), false);
+  assert.equal(messageSweep(undefined, 5000), false);
+});
+
+test("messageSweep：不是物件、缺欄位、過期就清", () => {
+  assert.equal(messageSweep("x", 0), true);
+  assert.equal(messageSweep(5, 0), true);
+  assert.equal(messageSweep({ message: "x", at: 1 }, 2), true);
+  assert.equal(messageSweep({ token: 1, message: "x", at: 1 }, 2), true);
+  assert.equal(messageSweep({ token: "a", message: "x" }, 2), true);
+  assert.equal(messageSweep({ token: "a", message: "x", at: "1" }, 2), true);
+  assert.equal(messageSweep({ token: "a", message: "x", at: 1000 }, 21000), true);
+  assert.equal(messageSweep({ token: "a", message: null, at: 1000 }, 21000), true);
+  assert.equal(messageSweep({ token: "a", message: "x", at: 1000 }, 20999), false);
+});
+
+test("messageSweep：過期清理讀到過期值後再讀到新答案，新答案不清", () => {
+  const now = 100000;
+  assert.equal(messageSweep({ token: "old", message: "x", at: 1 }, now), true);
+  assert.equal(messageSweep({ token: "new", message: "y", at: now - 1 }, now), false);
+});
+
+test("clearIfSame：token 與 at 都同才清", () => {
+  const received = { token: "a", message: "x", at: 1 };
+  assert.equal(clearIfSame({ token: "a", message: "x", at: 1 }, received), true);
+  assert.equal(clearIfSame({ token: "a", message: "other", at: 1 }, received), true);
+  assert.equal(clearIfSame({ token: "b", message: "x", at: 1 }, received), false);
+  assert.equal(clearIfSame({ token: "a", message: "x", at: 2 }, received), false);
+  assert.equal(clearIfSame(null, received), false);
+  assert.equal(clearIfSame("x", received), false);
+});
+
+test("clearIfSame：接到的答案沒有 token 或 at 時不清", () => {
+  assert.equal(clearIfSame({ message: "x" }, { message: null }), false);
+  assert.equal(clearIfSame({ message: null }, { message: null }), false);
+  assert.equal(clearIfSame({}, {}), false);
+  assert.equal(clearIfSame({ token: "a", at: 1 }, { token: "a", message: null }), false);
+  assert.equal(clearIfSame({ token: "a", at: 1 }, { at: 1, message: null }), false);
+  assert.equal(clearIfSame({ token: "a", at: 1 }, null), false);
+});
+
+test("clearIfSame：兩份答案交錯時不清別人的", () => {
+  const a = { token: "a", message: "x", at: 1 };
+  assert.equal(clearIfSame({ token: "b", message: "y", at: 2 }, a), false);
+  const cancelA = { token: "a", message: null, at: 1 };
+  assert.equal(clearIfSame({ token: "b", message: null, at: 2 }, cancelA), false);
+  assert.equal(clearIfSame({ token: "b", message: "y", at: 2 }, cancelA), false);
+});
+
+test("orphanAnswer：沒有被蓋掉的問題、答案不是它的、還沒有答案時不做事", () => {
+  const orphaned = { kind: "reword", token: "a", at: 1 };
+  assert.equal(orphanAnswer(null, { token: "a", message: "x", at: 1000 }, 2000), null);
+  assert.equal(orphanAnswer(undefined, { token: "a", message: "x", at: 1000 }, 2000), null);
+  assert.equal(orphanAnswer(orphaned, null, 2000), null);
+  assert.equal(orphanAnswer(orphaned, { token: "b", message: "x", at: 1000 }, 2000), null);
+  assert.equal(orphanAnswer(orphaned, { message: "x", at: 1000 }, 2000), null);
+  assert.equal(orphanAnswer(orphaned, { token: "a", message: "x" }, 2000), null);
+  assert.equal(orphanAnswer(orphaned, "a", 2000), null);
+  assert.equal(orphanAnswer({ kind: "reword", token: "", at: 1 }, { token: "", message: "x", at: 1000 }, 2000), null);
+});
+
+test("orphanAnswer：OK 的訊息留成草稿，Cancel 丟掉", () => {
+  const orphaned = { kind: "squash", token: "a", at: 1 };
+  assert.equal(orphanAnswer(orphaned, { token: "a", message: "fix\n", at: 1000 }, 2000), "draft");
+  assert.equal(orphanAnswer(orphaned, { token: "a", message: null, at: 1000 }, 2000), "discard");
+});
+
+test("orphanAnswer：不是字串、超過上限的訊息當作沒有答案，丟掉", () => {
+  const orphaned = { kind: "reword", token: "a", at: 1 };
+  assert.equal(orphanAnswer(orphaned, { token: "a", message: 5, at: 1000 }, 2000), "discard");
+  assert.equal(orphanAnswer(orphaned, { token: "a", at: 1000 }, 2000), "discard");
+  assert.equal(orphanAnswer(orphaned, { token: "a", message: "x".repeat(MESSAGE_LIMIT + 1), at: 1000 }, 2000), "discard");
+  assert.equal(orphanAnswer(orphaned, { token: "a", message: "x".repeat(MESSAGE_LIMIT), at: 1000 }, 2000), "draft");
+});
+
+test("orphanAnswer：答案過了 20 秒就不收，被蓋掉的問題一起丟", () => {
+  const orphaned = { kind: "reword", token: "a", at: 1 };
+  assert.equal(orphanAnswer(orphaned, { token: "a", message: "x", at: 1000 }, 20999), "draft");
+  assert.equal(orphanAnswer(orphaned, { token: "a", message: "x", at: 1000 }, 21000), "expire");
+  assert.equal(orphanAnswer(orphaned, { token: "a", message: null, at: 1000 }, 21000), "expire");
+});
+
+test("withoutAction：null 與沒有該按鈕時原物件", () => {
+  assert.equal(withoutAction(null, "reopen"), null);
+  const bare = { tone: "error", title: "t", lines: [], closable: true };
+  assert.equal(withoutAction(bare, "reopen"), bare);
+  const other = { ...bare, actions: [{ id: "undo", label: "Undo" }] };
+  assert.equal(withoutAction(other, "reopen"), other);
+});
+
+test("withoutAction：只去掉該按鈕，不改傳入的物件", () => {
+  const notice = { tone: "error", title: "t", lines: ["a"], closable: false, actions: [{ id: "undo", label: "Undo" }, { id: "reopen", label: "Reopen Message…" }] };
+  const copy = structuredClone(notice);
+  const next = withoutAction(notice, "reopen");
+  assert.deepEqual(next, { tone: "error", title: "t", lines: ["a"], closable: false, actions: [{ id: "undo", label: "Undo" }] });
+  assert.deepEqual(notice, copy);
+  assert.notEqual(next, notice);
+});
+
+test("repoKeep：smart、執行中、pending、draft 各自留", () => {
+  const repos = new Map([
+    ["/a", { root: "/a", smart: {} }], ["/b", { root: "/b" }], ["/c", { root: "/c" }],
+    ["/d", { root: "/d" }], ["/e", { root: "/e", draft: { kind: "reword" } }], ["/f", { root: "/f", draft: null }],
+  ]);
+  assert.deepEqual([...repoKeep(repos.values(), { busyRoot: "/b", pendingRoot: "/c" })].sort(), ["/a", "/b", "/c", "/e"]);
+  assert.deepEqual([...repoKeep(repos, { busyRoot: null, pendingRoot: null })].sort(), ["/a", "/e"]);
+});
+
+test("repoKeep：有 draft 的 repo 不被淘汰，draft 清掉後可以", () => {
+  const repos = new Map();
+  let order = [];
+  for (let i = 0; i < 10; i++) {
+    const root = `/r${i}`;
+    repos.set(root, { root, draft: i === 0 ? { kind: "squash" } : null });
+    order = touch(order, root);
+  }
+  const keep = () => repoKeep(repos.values(), { busyRoot: null, pendingRoot: null });
+  assert.equal(pickEviction(order, keep()), "/r1");
+  repos.get("/r0").draft = null;
+  assert.equal(pickEviction(order, keep()), "/r0");
+});
+
+test("rewriteMap：改訊息，chain 空與非空", () => {
+  assert.equal(rewriteMap([H1], H2, []), `${H1} ${H2}\n`);
+  assert.equal(rewriteMap([H1], H2, [[H3, H4]]), `${H1} ${H2}\n${H3} ${H4}\n`);
+});
+
+test("rewriteMap：壓縮兩個與三個，每個舊的都對到同一個新的，再接 chain", () => {
+  assert.equal(rewriteMap([H1, H2], H4, []), `${H1} ${H4}\n${H2} ${H4}\n`);
+  const chain = [[H3, "5".repeat(40)]];
+  assert.equal(rewriteMap([H1, H2, H3], H4, chain), `${H1} ${H4}\n${H2} ${H4}\n${H3} ${H4}\n${H3} ${"5".repeat(40)}\n`);
+});
+
+test("parseGitVersion 與 versionAtLeast", () => {
+  assert.deepEqual(parseGitVersion("git version 2.50.1 (Apple Git-155)\n"), [2, 50, 1]);
+  assert.deepEqual(parseGitVersion("git version 2.39.5"), [2, 39, 5]);
+  assert.deepEqual(parseGitVersion("git version 2.40.0.windows.1"), [2, 40, 0]);
+  assert.deepEqual(parseGitVersion("git version 2.40"), [2, 40, 0]);
+  assert.equal(parseGitVersion("nope"), null);
+  assert.equal(versionAtLeast([2, 39, 5], [2, 40, 0]), false);
+  assert.equal(versionAtLeast([2, 40, 0], [2, 40, 0]), true);
+  assert.equal(versionAtLeast([2, 50, 1], [2, 40, 0]), true);
+  assert.equal(versionAtLeast([3, 0, 0], [2, 40, 0]), true);
+});
+
+test("dropArgs：四個 -c 加 rebase -i 的參數與三個環境變數", () => {
+  const { args, env } = dropArgs([H2, H4], H2);
+  assert.deepEqual(args, [
+    "-c", "rebase.missingCommitsCheck=ignore", "-c", "rebase.abbreviateCommands=false", "-c", "core.commentChar=#", "-c", "rebase.instructionFormat=%s",
+    "rebase", "-i", "--empty=drop", "--no-autosquash", "--no-rebase-merges", "--no-update-refs", "--no-autostash", `${H2}^`,
+  ]);
+  assert.deepEqual(env, [`AIDEA_DROP=${H2} ${H4}`, "GIT_EDITOR=true", `GIT_SEQUENCE_EDITOR=${DROP_EDITOR}`]);
+});
+
+test("DROP_EDITOR 的形狀", () => {
+  assert.ok(DROP_EDITOR.startsWith('f() { awk -v drop="$AIDEA_DROP"'));
+  assert.ok(DROP_EDITOR.endsWith("; f"));
+  assert.ok(!DROP_EDITOR.includes("\n"));
+});
+
+test("dropNoticeLines：1、10、11 個與 40 字截斷", () => {
+  assert.deepEqual(dropNoticeLines(["one"]), ['"one"']);
+  const ten = Array.from({ length: 10 }, (_, i) => `s${i}`);
+  assert.deepEqual(dropNoticeLines(ten), ten.map((s) => `"${s}"`));
+  assert.deepEqual(dropNoticeLines([...ten, "s10"]), [...ten.map((s) => `"${s}"`), "..."]);
+  assert.deepEqual(dropNoticeLines(["x".repeat(41)]), [`"${"x".repeat(40)}…"`]);
+  assert.deepEqual(dropNoticeLines(["x".repeat(40)]), [`"${"x".repeat(40)}"`]);
+});
+
+test("parseScript：commit 的 with", () => {
+  const ok = (step) => parseScript(JSON.stringify({ steps: [step] })).error;
+  assert.equal(ok({ commit: "abc1234", with: "cmd-shift" }), undefined);
+  assert.equal(ok({ commit: "abc1234", with: "cmd" }), undefined);
+  assert.equal(ok({ commit: "abc1234", with: "shift" }), undefined);
+  assert.equal(ok({ commit: "abc1234" }), undefined);
+  assert.match(ok({ commit: "abc1234", with: "alt" }), /with/);
+  assert.match(ok({ commit: "abc1234", with: 1 }), /with/);
+  assert.match(ok({ with: "cmd" }), /step 1/);
+});
+
+test("parseScript：message 步驟", () => {
+  const ok = (step) => parseScript(JSON.stringify({ steps: [step] })).error;
+  assert.equal(ok({ message: "x" }), undefined);
+  assert.equal(ok({ message: null }), undefined);
+  assert.equal(ok({ message: "" }), undefined);
+  assert.match(ok({ message: 1 }), /message/);
+  assert.match(ok({ message: "x", extra: 1 }), /unknown key/);
 });

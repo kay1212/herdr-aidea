@@ -5,7 +5,7 @@ import { readTextFile, writeTextFile } from "herdr";
 import * as G from "./git.js";
 import {
   menuItems, chooseMenuItem, noticeButtons, submitBranchName, closeBranchBar, progressPanel, progressButtons, conflictFiles,
-  queryAncestry, ancestryOf, answerPending,
+  queryAncestry, ancestryOf, answerPending, shownNotice, pickedInOrder,
 } from "./gitactions.js";
 
 const SCRIPT = ".git/aidea-script.json";
@@ -18,7 +18,8 @@ const QUIET_POLLS = 2;
 const say = (repo, text) => { repo.status = `git-script: ${text}`; };
 const message = (e) => String(e?.message ?? e);
 
-const idle = (view, repo) => !view.busy && repo.refreshed === repo.seq && !repo.log.loading && !repo.detail?.loading;
+// `preparing` covers the read before a message window opens, which ends with the question in `view.pending`.
+const idle = (view, repo) => !view.busy && view.preparing === null && repo.refreshed === repo.seq && !repo.log.loading && !repo.detail?.loading;
 
 async function settle(view, repo, cx) {
   const deadline = Date.now() + SETTLE_TIMEOUT;
@@ -40,6 +41,8 @@ function snapshot(view, repo) {
     busy: view.busy,
     bar: view.bar,
     noticeButtons: noticeButtons(view, repo).map((b) => b.label),
+    notice: shownNotice(repo),
+    pending: view.pending,
     visible: view.visible(),
     progress: panel,
     progressButtons: panel ? panel.buttons.map((b) => b.label) : [],
@@ -51,11 +54,12 @@ function snapshot(view, repo) {
 
 const visibleRow = (view, repo, key) => view.treeRows(repo).find((r) => r.key === key) ?? null;
 
-// The context menu belongs to the row that was right-clicked; the script names the selected one instead.
+// The context menu belongs to the row that was right-clicked; the script names the selection instead, as a
+// right-click on the focused row inside it would.
 function menuTarget(view, repo, kind) {
   if (kind === "commit") {
     if (!repo.commit || !repo.log.commits.some((c) => c.hash === repo.commit)) return { error: "no loaded commit row is selected" };
-    return { target: { kind: "commit", hash: repo.commit } };
+    return { target: { kind: "commit", hash: repo.commit, hashes: pickedInOrder(repo) } };
   }
   if (!repo.selected) return { error: "no branch is selected (the HEAD row has no menu)" };
   const row = visibleRow(view, repo, `branch:${repo.selected}`);
@@ -79,16 +83,26 @@ function answer(view, repo, kinds, reply, cx) {
 }
 
 // The menu reads the answer from the repo, and a script clicks without the right-click that normally starts the query.
-async function awaitAncestry(view, repo, hash, cx) {
+// For a selection any answer counts, a failed one too: waiting for `.ancestor` would sit out the timeout on a failure.
+async function awaitAncestry(view, repo, target, cx) {
   if (!repo.head?.hash) return null;
-  queryAncestry(view, repo, hash, cx);
+  const many = target.hashes.length > 1;
+  const key = many ? target.hashes : target.hash;
+  queryAncestry(view, repo, key, cx);
   const deadline = Date.now() + SETTLE_TIMEOUT;
-  while (ancestryOf(repo, hash)?.ancestor === undefined) {
-    if (Date.now() >= deadline) return `timed out after ${SETTLE_TIMEOUT / 1000} s waiting for the check of whether ${hash.slice(0, 7)} is already in HEAD`;
+  const answered = () => (many ? ancestryOf(repo, key) !== undefined : ancestryOf(repo, key)?.ancestor !== undefined);
+  while (!answered()) {
+    if (Date.now() >= deadline) {
+      return many
+        ? `timed out after ${SETTLE_TIMEOUT / 1000} s waiting for the check of the ${target.hashes.length} selected commits`
+        : `timed out after ${SETTLE_TIMEOUT / 1000} s waiting for the check of whether ${target.hash.slice(0, 7)} is already in HEAD`;
+    }
     await cx.sleep(POLL_MS);
   }
   return null;
 }
+
+const WITH = { cmd: { platform: true, shift: false }, shift: { platform: false, shift: true }, "cmd-shift": { platform: true, shift: true } };
 
 async function runStep(view, repo, step, cx) {
   if ("select" in step) {
@@ -100,7 +114,7 @@ async function runStep(view, repo, step, cx) {
   if ("commit" in step) {
     const found = G.pickCommit(repo.log.commits, step.commit);
     if (found.error) return found.error;
-    view.clickCommit(repo, found.hash, cx);
+    view.clickCommit(repo, found.hash, cx, step.with === undefined ? undefined : WITH[step.with]);
     return null;
   }
   if ("file" in step) {
@@ -114,7 +128,7 @@ async function runStep(view, repo, step, cx) {
     const { target, error } = menuTarget(view, repo, step.menu);
     if (error) return error;
     if (step.menu === "commit") {
-      const waited = await awaitAncestry(view, repo, target.hash, cx);
+      const waited = await awaitAncestry(view, repo, target, cx);
       if (waited) return waited;
     }
     const found = G.pickLabel(menuItems(view, repo, target), step.item);
@@ -142,7 +156,15 @@ async function runStep(view, repo, step, cx) {
     return answer(view, repo, ["reset"], reply, cx) ? null : "no Reset Current Branch to Here… is waiting for an answer";
   }
   if ("confirm" in step) {
-    return answer(view, repo, ["drop", "deleteBackup"], step.confirm ? {} : null, cx) ? null : "no Drop Commit or Delete Backup is waiting for an answer";
+    return answer(view, repo, ["drop", "deleteBackup", "rewordRoot"], step.confirm ? {} : null, cx)
+      ? null
+      : "no Drop Commit, Delete Backup or Editing Initial Commit is waiting for an answer";
+  }
+  if ("message" in step) {
+    // Always an object, Cancel included, so answerPending runs and a reopened window's Cancel drops the draft.
+    return answer(view, repo, ["reword", "squash"], { message: step.message }, cx)
+      ? null
+      : "no Edit Commit Message… or Squash Commits… is waiting for an answer";
   }
   if ("conflict" in step) {
     const file = conflictFiles(view, repo).find((f) => f.path === step.conflict);

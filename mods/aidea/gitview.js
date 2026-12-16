@@ -2,13 +2,13 @@ import { div } from "gpui-kit";
 import {
   v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list, VirtualListScrollHandle, h_resizable, resizable_panel,
 } from "gpui-base";
-import { exec, layout, focused, spaces, theme, settings, window, checking, nextCommand, shared } from "herdr";
+import { exec, layout, focused, spaces, theme, settings, window, checking, nextCommand, shared, setShared } from "herdr";
 import * as L from "./lib.js";
 import * as G from "./git.js";
 import { panelState, nextContext, touch, pickEviction } from "./dock.js";
 import {
   button, where, blocked, openGitMenu, closeGitMenu, renderGitMenu, renderBranchBar, closeBranchBar, submitBranchName,
-  renderNotice, renderProgress, fetchAll, loadState, applyState, settleLoaded, answerPending,
+  renderNotice, renderProgress, fetchAll, loadState, applyState, settleLoaded, answerPending, answerOrphaned, pickedInOrder,
 } from "./gitactions.js";
 import { runGitScript } from "./gitscript.js";
 import { answersDelete } from "./tree.js";
@@ -18,6 +18,7 @@ const COLS_KEY = "aidea.git.cols";
 const READ_TIMEOUT = 10000;
 const ROW = 22;
 const DEFAULT_COLS = [240, 360];
+const NO_MODS = { platform: false, shift: false };
 const storeKey = (root) => `aidea.git:${root}`;
 
 async function read(root, args) {
@@ -53,6 +54,7 @@ function newRepo(root) {
     log: { target: null, commits: [], done: false, loading: false, error: null, seq: 0 },
     lastVisibleEnd: 0,
     commit: null, detail: null, file: null,
+    picked: [], anchor: null, draft: null,
     notice: null, status: null, smart: null,
     progress: null, unmerged: [], backup: null, otherBackups: [],
     discarded: [], duplicates: [], backupConflicts: [], backupsUnknown: false, backupsError: null,
@@ -87,6 +89,13 @@ export class GitView {
     this.scripting = false;
     // The question whose answer the Reset window or the confirmation dialog will send back.
     this.pending = null;
+    // A message window still open after another question replaced its own; set by `ask`.
+    this.orphaned = null;
+    // Reading a message before its window opens: a newer read or question bumps the sequence, so a late read opens nothing.
+    this.prepareSeq = 0;
+    this.preparing = null;
+    // The list's click carries no modifiers; the press just before it on the container does.
+    this.downMods = null;
     // Kept for this run of Herdr only; shared state would outlive a restart.
     this.resetMode = undefined;
     this.rootSize = null;
@@ -96,6 +105,7 @@ export class GitView {
     this.search.on("change", (_e, cx) => this.searchChanged(cx));
     this.nameInput = InputState.new({ placeholder: "branch name" });
     this.nameInput.on("submit", (_e, cx) => { submitBranchName(this, cx); cx.notify(); });
+    this.sweepMessage();
     cx.timer.every(250, (cx) => this.tick(cx));
     cx.timer.every(3000, (cx) => this.poll(cx));
     cx.spawn(async (cx) => {
@@ -143,6 +153,7 @@ export class GitView {
     // Closing the window need not redraw this panel, and an answer older than CONFIRM_TTL is dropped. It goes before the
     // shown check: the question was confirmed by the user, and a panel hidden meanwhile must not lose it.
     if (this.takeAnswers(cx)) cx.notify();
+    this.sweepMessage();
     const shown = this.shown();
     const visible = this.visible();
     const resumed = visible && !this.wasVisible;
@@ -152,6 +163,13 @@ export class GitView {
     if (resumed && this.repo) this.refresh(cx, this.repo);
     if (this.follow(cx)) return;
     this.pageCheck(cx);
+  }
+
+  // shared.json outlives the panel: an answer nobody took (a reload, a question replaced) would otherwise stay there.
+  // Read again before clearing, so a valid answer written in between is not wiped on the strength of the old one.
+  sweepMessage() {
+    if (!G.messageSweep(shared("aidea.message"), Date.now())) return;
+    if (G.messageSweep(shared("aidea.message"), Date.now())) setShared("aidea.message", null);
   }
 
   follow(cx) {
@@ -190,9 +208,9 @@ export class GitView {
     }
     this.repo = repo;
     this.order = touch(this.order, root);
-    // A repo waiting for Keep Changes or Roll Back, one with an operation running, or one a window will answer for, must keep its state.
-    const keep = new Set([...this.repos.values()]
-      .filter((r) => r.smart || this.busy?.root === r.root || this.pending?.root === r.root).map((r) => r.root));
+    // A repo waiting for Keep Changes or Roll Back, one with an operation running, one a window will answer for, or one
+    // holding a message draft, must keep its state.
+    const keep = G.repoKeep([...this.repos.values()], { busyRoot: this.busy?.root, pendingRoot: this.pending?.root });
     for (let victim = pickEviction(this.order, keep); victim; victim = pickEviction(this.order, keep)) {
       const gone = this.repos.get(victim);
       gone.released = true;
@@ -297,6 +315,11 @@ export class GitView {
         log.commits = reset ? page : [...log.commits, ...page];
         log.done = page.length < G.PAGE;
       }
+      if (reset) {
+        const kept = G.pickRetain({ picked: repo.picked, anchor: repo.anchor, focus: repo.commit }, log.commits.map((c) => c.hash));
+        repo.picked = kept.picked;
+        repo.anchor = kept.anchor;
+      }
       // A page can land after its repo was evicted, when the handle is already released.
       if (moved && !repo.released) {
         repo.lastVisibleEnd = 0;
@@ -348,9 +371,27 @@ export class GitView {
     L.openDiff(repo.root, { hash, path: file.path, binary: file.binary });
   }
 
-  clickCommit(repo, hash, cx) {
-    this.selectCommit(cx, repo, hash);
+  clickCommit(repo, hash, cx, mods = NO_MODS) {
+    const order = repo.log.commits.map((c) => c.hash);
+    const picked = G.pickedOf(repo).filter((h) => order.includes(h));
+    const next = G.pickClick({ picked, anchor: repo.anchor }, hash, mods, order);
+    repo.picked = next.picked;
+    repo.anchor = next.anchor;
+    if (next.focus === null) {
+      repo.commit = null;
+      repo.detail = null;
+      repo.file = null;
+    } else if (next.focus !== repo.commit) {
+      this.selectCommit(cx, repo, next.focus);
+    }
     cx.notify();
+  }
+
+  // The press is recorded on the list's container and used by the click that follows it, once.
+  takeDownMods() {
+    const mods = this.downMods ?? NO_MODS;
+    this.downMods = null;
+    return mods;
   }
 
   clickFile(repo, files, path, cx) {
@@ -394,13 +435,29 @@ export class GitView {
   // The answer goes to the repo the question was asked in, which need not be the one on screen now.
   // Clearing `pending` before dispatching is what keeps render and tick from handling one answer twice.
   takeAnswers(cx) {
+    const orphan = this.takeOrphan(cx);
     const pending = this.pending;
-    if (!pending) return false;
-    const answer = shared(pending.kind === "reset" ? "aidea.reset" : "aidea.confirm");
-    if (!answersDelete(pending, answer, Date.now())) return false;
+    if (!pending) return orphan;
+    const key = pending.kind === "reset" ? "aidea.reset" : pending.kind === "reword" || pending.kind === "squash" ? "aidea.message" : "aidea.confirm";
+    const answer = shared(key);
+    if (!answersDelete(pending, answer, Date.now())) return orphan;
     this.pending = null;
     const repo = this.repos.get(pending.root);
     if (repo) answerPending(this, repo, pending, answer, cx);
+    return true;
+  }
+
+  // Runs before the message sweep in `tick`, so an answer that just expired is still seen and its question forgotten.
+  takeOrphan(cx) {
+    const orphaned = this.orphaned;
+    if (!orphaned) return false;
+    const answer = shared("aidea.message");
+    const outcome = G.orphanAnswer(orphaned, answer, Date.now());
+    if (!outcome) return false;
+    this.orphaned = null;
+    if (outcome === "expire") return false;
+    const repo = this.repos.get(orphaned.root);
+    if (repo) answerOrphaned(this, repo, orphaned, answer, outcome === "draft", cx);
     return true;
   }
 
@@ -472,12 +529,13 @@ export class GitView {
         .child(Scrollbar.vertical("aidea-git-tree").absolute().inset_0()));
   }
 
-  commitRow(commit, t, repo) {
+  commitRow(commit, t, repo, picked) {
     const labels = G.commitLabels(commit, repo.byCommit, repo.head);
     const color = { head: t.ansi3 ?? t.accent, local: t.accent, remote: t.ansi4 ?? t.muted, tag: t.ansi3 ?? t.muted };
+    const selected = picked.has(commit.hash);
     return h_flex().id(`aidea-git-log-${commit.hash}`).h(ROW).flex_none().px(8).gap(8).items_center().cursor_pointer()
-      .when(repo.commit === commit.hash, (el) => el.bg(t.selected))
-      .when(repo.commit !== commit.hash, (el) => el.hover((s) => s.bg(t.hover)))
+      .when(selected, (el) => el.bg(t.selected))
+      .when(!selected, (el) => el.hover((s) => s.bg(t.hover)))
       .child(h_flex().flex_1().min_w(0).gap(6).items_center().overflow_hidden()
         .child(div().min_w(0).truncate().text_color(commit.parents.length > 1 ? t.dim : t.foreground).child(commit.subject || " "))
         .when(labels.length > 0, (el) => el.child(h_flex().flex_1().min_w(0).gap(4).overflow_hidden()
@@ -492,15 +550,23 @@ export class GitView {
     const log = repo.log;
     const commits = log.commits;
     const empty = log.error ?? (repo.head?.kind === "unborn" && log.target === "HEAD" ? "No commits yet" : !commits.length && log.loading ? "Loading…" : null);
+    const picked = new Set(G.pickedOf(repo));
     return v_flex().size_full().min_h(0)
       .child(div().flex_1().min_h(0).relative().text_size(12)
+        .on_mouse_down("left", (e) => {
+          this.downMods = { platform: Boolean(e.modifiers?.platform), shift: Boolean(e.modifiers?.shift) };
+        })
         .child(v_virtual_list("aidea-git-log", commits.length, ROW, (i) => commits[i].hash, (range) => {
           repo.lastVisibleEnd = range.end;
-          return commits.slice(range.start, range.end).map((commit) => this.commitRow(commit, t, repo));
+          return commits.slice(range.start, range.end).map((commit) => this.commitRow(commit, t, repo, picked));
         })
           .track_scroll(repo.logScroll)
-          .on_item_click((hash, cx) => this.clickCommit(repo, hash, cx))
-          .on_item_secondary_click((hash) => { this.menuTarget = { kind: "commit", hash }; })
+          .on_item_click((hash, cx) => this.clickCommit(repo, hash, cx, this.takeDownMods()))
+          .on_item_secondary_click((hash, _e, cx) => {
+            // Outside the selection a right-click selects that row alone first, as a plain click would.
+            if (!G.pickedOf(repo).includes(hash)) this.clickCommit(repo, hash, cx);
+            this.menuTarget = { kind: "commit", hash, hashes: pickedInOrder(repo) };
+          })
           .size_full())
         .child(Scrollbar.vertical("aidea-git-log").absolute().inset_0())
         .when(Boolean(empty) && !commits.length, (el) => el.child(div().absolute().top(8).left(10).right(10).text_color(log.error ? t.blocked : t.dim).child(empty)))
@@ -508,12 +574,19 @@ export class GitView {
   }
 
   renderDetail(t, repo) {
+    const count = G.pickedOf(repo).length;
+    return v_flex().size_full().min_h(0)
+      .when(count >= 2, (el) => el.child(div().flex_none().px(10).pt(6).text_size(11).text_color(t.dim).child(`${count} commits selected`)))
+      .child(this.detailBody(t, repo));
+  }
+
+  detailBody(t, repo) {
     const detail = repo.detail;
-    if (!detail) return div().size_full().p(10).text_size(12).text_color(t.dim).child("Select a commit");
-    if (detail.loading) return div().size_full().p(10).text_size(12).text_color(t.dim).child("Loading…");
+    if (!detail) return div().w_full().flex_1().min_h(0).p(10).text_size(12).text_color(t.dim).child("Select a commit");
+    if (detail.loading) return div().w_full().flex_1().min_h(0).p(10).text_size(12).text_color(t.dim).child("Loading…");
     const show = detail.show;
     const files = detail.files;
-    return v_flex().size_full().min_h(0).text_size(12)
+    return v_flex().w_full().flex_1().min_h(0).text_size(12)
       .when(Boolean(show), (el) => el
         .child(div().flex_none().px(10).pt(6).text_size(11).text_color(t.dim)
           .child(`${show.hash.slice(0, 7)} · ${show.author} <${show.email}> · ${G.formatDate(show.time)}`))
