@@ -146,6 +146,8 @@ test("scriptSnapshot：畫面上看得到的東西", () => {
     status: "~/project",
     error: null,
     notice: null,
+    picked: [H2],
+    question: null,
     progress: null,
     bar: null,
     busy: null,
@@ -168,9 +170,9 @@ test("scriptSnapshot：畫面上看得到的東西", () => {
 
 test("scriptSnapshot：訊息區、新分支輸入列、執行中、讀取錯誤", () => {
   const notice = { tone: "conflict", title: "Switched", lines: ["a", "b"], actions: [{ label: "Keep Changes" }], closable: false };
-  const repo = repoState({ notice, log: { commits: [], error: "git log failed" } });
+  const repo = repoState({ log: { commits: [], error: "git log failed" } });
   const snap = scriptSnapshot({
-    repo, rows: [], header: "h", status: "s", busy: { root: repo.root, label: "Keep Changes" },
+    repo, notice, rows: [], header: "h", status: "s", busy: { root: repo.root, label: "Keep Changes" },
     bar: { root: repo.root, from: "'main'" }, noticeButtons: ["Keep Changes", "Roll Back"],
   });
   assert.deepEqual(snap.notice, { level: "conflict", title: "Switched", lines: ["a", "b"], buttons: ["Keep Changes", "Roll Back"] });
@@ -404,4 +406,41 @@ test("兩份 discarded 備份時只有最新的一份拿到 Restore Changes 與 
   const { current, older } = discardedPanel(items);
   assert.equal(current.ref, items[0].ref);
   assert.deepEqual(older.map((d) => d.ref), [items[1].ref]);
+});
+
+const DRAFT_ROW = { tone: "info", title: "Commit message not applied", lines: [], closable: false };
+const baseSnapshot = (extra = {}) => ({ rows: [], header: "", status: "", busy: null, bar: null, noticeButtons: [], ...extra });
+const listed = [{ hash: H1, subject: "one" }, { hash: H2, subject: "two" }, { hash: HA, subject: "three" }];
+
+test("scriptSnapshot：picked 依清單順序，不依點擊順序", () => {
+  const repo = repoState({ log: { commits: listed, error: null }, picked: [HA, H1], commit: H1 });
+  assert.deepEqual(scriptSnapshot(baseSnapshot({ repo })).picked, [H1, HA]);
+  assert.equal(scriptSnapshot(baseSnapshot({ repo })).commit, H1);
+});
+
+test("scriptSnapshot：picked 是空的時退回焦點提交，都沒有時是空陣列", () => {
+  const single = repoState({ log: { commits: listed, error: null }, picked: [], commit: H2 });
+  assert.deepEqual(scriptSnapshot(baseSnapshot({ repo: single })).picked, [H2]);
+  const empty = repoState({ log: { commits: listed, error: null }, picked: [], commit: null });
+  assert.deepEqual(scriptSnapshot(baseSnapshot({ repo: empty })).picked, []);
+});
+
+test("scriptSnapshot：question 只在 pending.root 相符時出現", () => {
+  const repo = repoState();
+  const ask = (pending) => scriptSnapshot(baseSnapshot({ repo, pending })).question;
+  assert.equal(ask(null), null);
+  assert.equal(ask({ kind: "reword", root: "/elsewhere", message: "x" }), null);
+  assert.deepEqual(ask({ kind: "reword", root: repo.root, message: "subject\nbody\n" }), { kind: "reword", message: "subject\nbody\n" });
+  assert.deepEqual(ask({ kind: "squash", root: repo.root, message: "C\n\n\nB" }), { kind: "squash", message: "C\n\n\nB" });
+  for (const kind of ["rewordRoot", "drop", "reset", "deleteBackup"]) {
+    assert.deepEqual(ask({ kind, root: repo.root, message: "ignored" }), { kind, message: null }, kind);
+  }
+});
+
+test("scriptSnapshot：notice 以傳入的為準，不讀 repo.notice", () => {
+  const repo = repoState({ notice: null });
+  const snap = scriptSnapshot(baseSnapshot({ repo, notice: DRAFT_ROW, noticeButtons: ["Reopen Message…"] }));
+  assert.deepEqual(snap.notice, { level: "info", title: "Commit message not applied", lines: [], buttons: ["Reopen Message…"] });
+  const stale = repoState({ notice: { tone: "error", title: "old", lines: [], actions: [], closable: true } });
+  assert.equal(scriptSnapshot(baseSnapshot({ repo: stale })).notice, null);
 });
