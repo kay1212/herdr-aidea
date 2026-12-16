@@ -3846,6 +3846,19 @@ test("undoDrop after HEAD moved or the branch changed or an operation started: c
   assert.equal(headOf(dir), moved);
 });
 
+test("undoDrop without a base: failed, nothing checked, nothing moved", async (t) => {
+  const { dir, run, c2, c3 } = dropRepo(t);
+  await applyChange(run, dropOf(c2), isDir);
+  const newHead = headOf(dir);
+  for (const base of [undefined, null]) {
+    const spy = record(run);
+    const res = await undoDrop(spy, { oldHead: c3, newHead, branch: "main", base }, isDir);
+    assert.equal(res.outcome, "failed");
+    assert.equal(spy.calls.some((args) => ["rev-list", "for-each-ref", "reset", "diff"].includes(args.find((a) => !a.startsWith("-") && !a.includes("=")))), false);
+    assert.equal(headOf(dir), newHead);
+  }
+});
+
 test("undoDrop with a change that exists only in the index: staged, and the index is as it was", async (t) => {
   const { dir, run, c1, c2, c3 } = dropRepo(t);
   await applyChange(run, dropOf(c2), isDir);
@@ -4544,10 +4557,15 @@ test("rewordCommit: update-ref moved the branch, something moved it on, exit 1: 
 test("rewordCommit that comes out as the same commit and update-ref reports -1 is failed, not done", async (t) => {
   const { dir, run, c3 } = rewriteRepo(t);
   const date = git(dir, "log", "-1", "--format=%cd", "--date=raw", c3).trim();
-  const sameDate = async (args, opts = {}) => (args[0] === "commit-tree"
-    ? run(args, { ...opts, env: [...(opts.env ?? []), `GIT_COMMITTER_DATE=@${date}`] })
-    : run(args, opts));
+  const made = [];
+  const sameDate = async (args, opts = {}) => {
+    if (args[0] !== "commit-tree") return run(args, opts);
+    const r = await run(args, { ...opts, env: [...(opts.env ?? []), `GIT_COMMITTER_DATE=@${date}`] });
+    made.push(r.stdout.trim());
+    return r;
+  };
   const res = await reword(updateRefAs(sameDate, {}), dir, { hash: c3, message: "c3\n" });
+  assert.deepEqual(made, [c3]);
   assert.equal(res.outcome, "failed");
   assert.equal(headOf(dir), c3);
 });

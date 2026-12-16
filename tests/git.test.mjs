@@ -16,6 +16,7 @@ import {
   PROTECTED_BRANCHES, pushTarget, trackingQueryArgs, pushUrlArgs, aheadBehindArgs, parseAheadBehind, PUSH_LIST_MAX, pushLogArgs, pushArgs, parsePush, pushState, setUpstreamSteps,
   pickClick, pickRetain, pickedOf, selectionShape, parseParents, selectionMenuState, parseCommitObject, rewriteBlock, MESSAGE_LIMIT, utf8Length,
   cleanMessage, squashMessage, rewriteMap, parseGitVersion, versionAtLeast, DROP_EDITOR, dropNoticeLines, messageSweep, clearIfSame, withoutAction, repoKeep,
+  orphanAnswer,
 } from "../mods/aidea/git.js";
 import { touch, pickEviction } from "../mods/aidea/dock.js";
 
@@ -1544,6 +1545,7 @@ test("messageSweep：正常且 20 秒內不清", () => {
   assert.equal(messageSweep({ token: "a", message: "x", at: 1000 }, 5000), false);
   assert.equal(messageSweep({ token: "a", message: null, at: 1000 }, 5000), false);
   assert.equal(messageSweep(null, 5000), false);
+  assert.equal(messageSweep(undefined, 5000), false);
 });
 
 test("messageSweep：不是物件、缺欄位、過期就清", () => {
@@ -1589,6 +1591,39 @@ test("clearIfSame：兩份答案交錯時不清別人的", () => {
   const cancelA = { token: "a", message: null, at: 1 };
   assert.equal(clearIfSame({ token: "b", message: null, at: 2 }, cancelA), false);
   assert.equal(clearIfSame({ token: "b", message: "y", at: 2 }, cancelA), false);
+});
+
+test("orphanAnswer：沒有被蓋掉的問題、答案不是它的、還沒有答案時不做事", () => {
+  const orphaned = { kind: "reword", token: "a", at: 1 };
+  assert.equal(orphanAnswer(null, { token: "a", message: "x", at: 1000 }, 2000), null);
+  assert.equal(orphanAnswer(undefined, { token: "a", message: "x", at: 1000 }, 2000), null);
+  assert.equal(orphanAnswer(orphaned, null, 2000), null);
+  assert.equal(orphanAnswer(orphaned, { token: "b", message: "x", at: 1000 }, 2000), null);
+  assert.equal(orphanAnswer(orphaned, { message: "x", at: 1000 }, 2000), null);
+  assert.equal(orphanAnswer(orphaned, { token: "a", message: "x" }, 2000), null);
+  assert.equal(orphanAnswer(orphaned, "a", 2000), null);
+  assert.equal(orphanAnswer({ kind: "reword", token: "", at: 1 }, { token: "", message: "x", at: 1000 }, 2000), null);
+});
+
+test("orphanAnswer：OK 的訊息留成草稿，Cancel 丟掉", () => {
+  const orphaned = { kind: "squash", token: "a", at: 1 };
+  assert.equal(orphanAnswer(orphaned, { token: "a", message: "fix\n", at: 1000 }, 2000), "draft");
+  assert.equal(orphanAnswer(orphaned, { token: "a", message: null, at: 1000 }, 2000), "discard");
+});
+
+test("orphanAnswer：不是字串、超過上限的訊息當作沒有答案，丟掉", () => {
+  const orphaned = { kind: "reword", token: "a", at: 1 };
+  assert.equal(orphanAnswer(orphaned, { token: "a", message: 5, at: 1000 }, 2000), "discard");
+  assert.equal(orphanAnswer(orphaned, { token: "a", at: 1000 }, 2000), "discard");
+  assert.equal(orphanAnswer(orphaned, { token: "a", message: "x".repeat(MESSAGE_LIMIT + 1), at: 1000 }, 2000), "discard");
+  assert.equal(orphanAnswer(orphaned, { token: "a", message: "x".repeat(MESSAGE_LIMIT), at: 1000 }, 2000), "draft");
+});
+
+test("orphanAnswer：答案過了 20 秒就不收，被蓋掉的問題一起丟", () => {
+  const orphaned = { kind: "reword", token: "a", at: 1 };
+  assert.equal(orphanAnswer(orphaned, { token: "a", message: "x", at: 1000 }, 20999), "draft");
+  assert.equal(orphanAnswer(orphaned, { token: "a", message: "x", at: 1000 }, 21000), "expire");
+  assert.equal(orphanAnswer(orphaned, { token: "a", message: null, at: 1000 }, 21000), "expire");
 });
 
 test("withoutAction：null 與沒有該按鈕時原物件", () => {

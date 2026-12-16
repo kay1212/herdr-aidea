@@ -812,7 +812,7 @@ export function parseCommitObject(text) {
 export const MESSAGE_LIMIT = 256 * 1024;
 
 // exec decodes non-UTF-8 bytes to U+FFFD, so the original can no longer be recovered from the string.
-const notUtf8 = (text) => text.includes("\0") || text.includes("�");
+const notUtf8 = (text) => text.includes("\0") || text.includes("\uFFFD");
 
 export function rewriteBlock(parsed, hash) {
   const id = shortHash(hash);
@@ -899,6 +899,16 @@ export function messageSweep(answer, now) {
 
 export function clearIfSame(current, received) {
   return isStamped(received) && isStamped(current) && current.token === received.token && current.at === received.at;
+}
+
+// A message window whose question `ask` replaced: OK keeps the text as a draft instead of losing it, Cancel drops it,
+// and an answer past its lifetime can no longer be taken, so the replaced question is forgotten with it.
+export function orphanAnswer(orphaned, answer, now) {
+  if (!orphaned || typeof orphaned.token !== "string" || orphaned.token === "") return null;
+  if (!isStamped(answer) || answer.token !== orphaned.token) return null;
+  if (now - answer.at >= MESSAGE_TTL) return "expire";
+  const { message } = answer;
+  return typeof message === "string" && utf8Length(message, MESSAGE_LIMIT + 1) <= MESSAGE_LIMIT ? "draft" : "discard";
 }
 
 export function withoutAction(notice, id) {

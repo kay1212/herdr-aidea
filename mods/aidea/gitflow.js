@@ -1258,7 +1258,9 @@ export async function undoRewrite(run, { branch, oldHead, newHead, base }, isDir
   return { outcome: "uncertain", current: moved.current, failed: moved.failed, rereadFailed: moved.rereadFailed };
 }
 
-export async function undoDrop(run, { oldHead, newHead, branch, base = null }, isDir) {
+export async function undoDrop(run, { oldHead, newHead, branch, base }, isDir) {
+  // A root commit cannot be dropped, so a missing base means the parent could not be read, not "the whole history".
+  if (typeof base !== "string" || base === "") return outcomeOf(run, "failed");
   const head = await readHead(run);
   if (head.kind !== "branch" || head.branch !== branch || head.hash !== newHead) return outcomeOf(run, "changed");
   const start = await freshStart(run, head, isDir);

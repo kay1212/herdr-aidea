@@ -440,8 +440,13 @@ const RESET_MODES = ["soft", "mixed", "hard", "keep"];
 const MOVED = "HEAD has changed since the window was opened. Nothing was changed.";
 const NOT_CLEAN = "An operation is in progress. Nothing was changed.";
 
+// A confirmation cancelled with Esc or Cancel writes no answer, so only the message window still open blocks another.
+const messageOpen = (view) => view.pending?.kind === "reword" || view.pending?.kind === "squash";
+
 // Only one question is open at a time: a newer one replaces it, and the old window's answer no longer matches the token.
 function ask(view, pending, overlay) {
+  // The message window stays open under the new question; its OK must still be able to leave a draft.
+  if (messageOpen(view)) view.orphaned = view.pending;
   view.pending = pending;
   // A message still being read must not open its window over this question.
   view.prepareSeq += 1;
@@ -524,6 +529,12 @@ async function preparing(view, seq, cx, body) {
   }
 }
 
+// A Keep Changes or Roll Back choice, or a running operation's own notice, must not be replaced by this one.
+function refusedToRead(view, repo, title, lines) {
+  if (repo.smart || view.busy) repo.status = [title, ...lines].join(" ");
+  else repo.notice = notice("error", title, lines);
+}
+
 async function readMessages(repo, hashes) {
   const run = gitRunner(repo.root);
   const commits = [];
@@ -570,11 +581,11 @@ async function prepareReword(view, repo, hash, seq, cx) {
   await preparing(view, seq, cx, async () => {
     const read = await readMessages(repo, [hash]);
     if (read.lines) {
-      repo.notice = notice("error", REWRITE.reword.failed, read.lines);
+      refusedToRead(view, repo, REWRITE.reword.failed, read.lines);
       return;
     }
     const head = repo.head;
-    if (view.prepareSeq !== seq || view.pending || locked(view, repo) || head?.kind !== "branch") return;
+    if (view.prepareSeq !== seq || messageOpen(view) || locked(view, repo) || head?.kind !== "branch") return;
     const [commit] = read.commits;
     const subject = repo.log.commits.find((c) => c.hash === hash)?.subject ?? commit.message.split("\n")[0];
     askMessage(view, {
@@ -589,11 +600,11 @@ async function prepareSquash(view, repo, hashes, seq, cx) {
   await preparing(view, seq, cx, async () => {
     const read = await readMessages(repo, hashes);
     if (read.lines) {
-      repo.notice = notice("error", REWRITE.squash.failed, read.lines);
+      refusedToRead(view, repo, REWRITE.squash.failed, read.lines);
       return;
     }
     const head = repo.head;
-    if (view.prepareSeq !== seq || view.pending || locked(view, repo) || head?.kind !== "branch") return;
+    if (view.prepareSeq !== seq || messageOpen(view) || locked(view, repo) || head?.kind !== "branch") return;
     askMessage(view, {
       kind: "squash", token: token(), root: repo.root, request: { branch: head.branch, head: head.hash, hashes },
       message: squashMessage(read.commits.map((c) => c.message)), title: "Squashed Commit Message", label: "Edit message for squashed commit",
@@ -637,7 +648,7 @@ function reopenMessage(view, repo, cx) {
     const [symrefArgs, revparseArgs] = headArgs();
     const [symref, revparse] = await Promise.all([run(symrefArgs, { timeout: READ_TIMEOUT }), run(revparseArgs, { timeout: READ_TIMEOUT })]);
     const draft = repo.draft;
-    if (!draft || view.prepareSeq !== seq || view.pending || view.busy) return;
+    if (!draft || view.prepareSeq !== seq || messageOpen(view) || view.busy) return;
     const readable = (symref.code === 0 || symref.code === 1) && revparse.code === 0;
     const now = readable ? headState(symref, revparse) : null;
     askMessage(view, {
@@ -688,6 +699,17 @@ export function answerPending(view, repo, pending, answer, cx) {
   } else if (pending.kind === "deleteBackup") {
     afterRender(cx, (cx) => deleteBackupFlow(view, cx, repo, pending.backup));
   }
+}
+
+// The caller has matched the answer to `view.orphaned` and cleared it. Nothing is run: the panel has moved on to
+// another question, so OK only keeps the text, as any other result that is not done does.
+export function answerOrphaned(view, repo, orphaned, answer, keep, cx) {
+  afterRender(cx, async (cx) => {
+    if (clearIfSame(shared("aidea.message"), answer)) setShared("aidea.message", null);
+    if (keep) keepDraft(view, repo, orphaned, answer.message);
+    else if (answer.message === null && orphaned.reopened) clearDraft(repo);
+    cx.notify();
+  });
 }
 
 function afterRender(cx, flow) {
@@ -1130,7 +1152,8 @@ function dropRefusalLines(request, checked) {
   }
 }
 
-// Undo asks whether the oldest dropped commit reached a protected branch, starting from its parent.
+// Undo asks whether the oldest dropped commit reached a protected branch, starting from its parent. A root commit
+// cannot be dropped, so null here means the parent could not be read, and undoDrop then fails instead of guessing.
 async function parentOf(repo, run, hash) {
   const loaded = repo.log.commits.find((c) => c.hash === hash);
   if (loaded) return loaded.parents[0] ?? null;

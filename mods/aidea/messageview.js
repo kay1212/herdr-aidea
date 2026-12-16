@@ -53,6 +53,8 @@ export class MessageView {
   }
 
   render(cx) {
+    // The overlay may render once more after finish() released the text state.
+    if (this.done) return div();
     const t = theme();
     const p = this.p;
     const ok = this.canConfirm(this.current);

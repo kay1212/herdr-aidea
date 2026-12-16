@@ -8,7 +8,7 @@ import * as G from "./git.js";
 import { panelState, nextContext, touch, pickEviction } from "./dock.js";
 import {
   button, where, blocked, openGitMenu, closeGitMenu, renderGitMenu, renderBranchBar, closeBranchBar, submitBranchName,
-  renderNotice, renderProgress, fetchAll, loadState, applyState, settleLoaded, answerPending, pickedInOrder,
+  renderNotice, renderProgress, fetchAll, loadState, applyState, settleLoaded, answerPending, answerOrphaned, pickedInOrder,
 } from "./gitactions.js";
 import { runGitScript } from "./gitscript.js";
 import { answersDelete } from "./tree.js";
@@ -89,6 +89,8 @@ export class GitView {
     this.scripting = false;
     // The question whose answer the Reset window or the confirmation dialog will send back.
     this.pending = null;
+    // A message window still open after another question replaced its own; set by `ask`.
+    this.orphaned = null;
     // Reading a message before its window opens: a newer read or question bumps the sequence, so a late read opens nothing.
     this.prepareSeq = 0;
     this.preparing = null;
@@ -433,14 +435,29 @@ export class GitView {
   // The answer goes to the repo the question was asked in, which need not be the one on screen now.
   // Clearing `pending` before dispatching is what keeps render and tick from handling one answer twice.
   takeAnswers(cx) {
+    const orphan = this.takeOrphan(cx);
     const pending = this.pending;
-    if (!pending) return false;
+    if (!pending) return orphan;
     const key = pending.kind === "reset" ? "aidea.reset" : pending.kind === "reword" || pending.kind === "squash" ? "aidea.message" : "aidea.confirm";
     const answer = shared(key);
-    if (!answersDelete(pending, answer, Date.now())) return false;
+    if (!answersDelete(pending, answer, Date.now())) return orphan;
     this.pending = null;
     const repo = this.repos.get(pending.root);
     if (repo) answerPending(this, repo, pending, answer, cx);
+    return true;
+  }
+
+  // Runs before the message sweep in `tick`, so an answer that just expired is still seen and its question forgotten.
+  takeOrphan(cx) {
+    const orphaned = this.orphaned;
+    if (!orphaned) return false;
+    const answer = shared("aidea.message");
+    const outcome = G.orphanAnswer(orphaned, answer, Date.now());
+    if (!outcome) return false;
+    this.orphaned = null;
+    if (outcome === "expire") return false;
+    const repo = this.repos.get(orphaned.root);
+    if (repo) answerOrphaned(this, repo, orphaned, answer, outcome === "draft", cx);
     return true;
   }
 
