@@ -17,7 +17,7 @@
 
 ## 4. 提交訊息視窗（`mods/aidea/messageview.js`、`mods/aidea/main.js`）
 
-- [ ] 4.1 視窗（`kind: "window"`，key `aidea-message`，600×420）：標題列（只有它能拖）、標籤、`Textarea`、`Cancel`／`OK`、空白與超過 256 KiB 時停用 `OK`、1.3 選定的按鍵、焦點與游標、關閉時 `release()`、答案寫進 `aidea.message`（`Cancel` 寫 `message: null`）；`main.js` 接上 `view: "message"`；`herdr-app check` 通過（design D8）
+- [x] 4.1 視窗（`kind: "window"`，key `aidea-message`，600×420）：標題列（只有它能拖）、標籤、`Textarea`、`Cancel`／`OK`、空白與超過 256 KiB 時停用 `OK`、1.3 選定的按鍵、焦點與游標、關閉時 `release()`、答案寫進 `aidea.message`（`Cancel` 寫 `message: null`）；`main.js` 接上 `view: "message"`；`herdr-app check` 通過（design D8）
 
 ## 5. 面板（`mods/aidea/gitview.js`、`mods/aidea/gitactions.js`、`mods/aidea/gitscript.js`）
 
