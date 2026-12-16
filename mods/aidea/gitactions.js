@@ -440,13 +440,17 @@ const RESET_MODES = ["soft", "mixed", "hard", "keep"];
 const MOVED = "HEAD has changed since the window was opened. Nothing was changed.";
 const NOT_CLEAN = "An operation is in progress. Nothing was changed.";
 
-// A confirmation cancelled with Esc or Cancel writes no answer, so only the message window still open blocks another.
-const messageOpen = (view) => view.pending?.kind === "reword" || view.pending?.kind === "squash";
+const isMessage = (pending) => pending?.kind === "reword" || pending?.kind === "squash";
+
+// A confirmation cancelled with Esc or Cancel writes no answer, so only a message window still on screen blocks
+// another; a replaced one counts too, since a second window would take the same overlay key.
+const messageOpen = (view) => Boolean(view.orphaned) || isMessage(view.pending);
 
 // Only one question is open at a time: a newer one replaces it, and the old window's answer no longer matches the token.
 function ask(view, pending, overlay) {
-  // The message window stays open under the new question; its OK must still be able to leave a draft.
-  if (messageOpen(view)) view.orphaned = view.pending;
+  // The message window stays open under the new question; its OK must still be able to leave a draft. A script opens
+  // no window, so nothing would ever answer an orphan made there and it would block every later message window.
+  if (isMessage(view.pending) && !view.scripting) view.orphaned = view.pending;
   view.pending = pending;
   // A message still being read must not open its window over this question.
   view.prepareSeq += 1;
