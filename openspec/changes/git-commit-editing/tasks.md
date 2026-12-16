@@ -32,8 +32,8 @@
 
 ## 6. 文件
 
-- [ ] 6.1 `docs/spec.md`：新條目（標〔未驗證〕）；改寫 GP-35、GP-111、GP-112、GP-129、GP-130、GP-131；KI-58 移掉多選、`Squash Commits…`、改提交訊息，補上這次不做的項目；新增已知問題（不能原樣複製的提交會被拒絕、移動分支前的再確認與 `update-ref` 之間的競態、`aidea.message` 在 Herdr 異常結束時可能留在 `shared.json`、修飾鍵的限制若用了備案 B；git 早於 2.40 而有 `post-rewrite` hook 時拒絕；`Undo` 不跑 hook、不動 notes；notes 或 hook 失敗時不回滾；草稿只在記憶體、面板重新載入就沒有了；移動分支的指令沒有回報成功而重讀出第三個提交時一律報無法確定，真正被比對拒絕的情況也是）；GP-131 的 `Undo` 加上受保護分支的檢查；SC-02 加 `"message"`、SC-05 加這三個操作、SC-06 加 `awk`、`mv`、`sh`
-- [ ] 6.2 `docs/internals.md`：新的小節（多選、用 git 物件改寫、丟提交的 sequence editor 與每個 `-c` 的理由、提交訊息視窗、實測的 git 行為）、12.12 的新步驟與快照欄位、12.28 的差異表、12.31 的 `Drop Commit`；`RECIPE.md`（`messageview.js`、`view: "message"`）；`README.md` 的 git 面板一節；`AGENTS.md` 的測試說明（有變才改）
+- [x] 6.1 `docs/spec.md`：新條目（標〔未驗證〕）；改寫 GP-35、GP-111、GP-112、GP-129、GP-130、GP-131；KI-58 移掉多選、`Squash Commits…`、改提交訊息，補上這次不做的項目；新增已知問題（不能原樣複製的提交會被拒絕、移動分支前的再確認與 `update-ref` 之間的競態、`aidea.message` 在 Herdr 異常結束時可能留在 `shared.json`、修飾鍵的限制若用了備案 B；git 早於 2.40 而有 `post-rewrite` hook 時拒絕；`Undo` 不跑 hook、不動 notes；notes 或 hook 失敗時不回滾；草稿只在記憶體、面板重新載入就沒有了；移動分支的指令沒有回報成功而重讀出第三個提交時一律報無法確定，真正被比對拒絕的情況也是）；GP-131 的 `Undo` 加上受保護分支的檢查；SC-02 加 `"message"`、SC-05 加這三個操作、SC-06 加 `awk`、`mv`、`sh`
+- [x] 6.2 `docs/internals.md`：新的小節（多選、用 git 物件改寫、丟提交的 sequence editor 與每個 `-c` 的理由、提交訊息視窗、實測的 git 行為）、12.12 的新步驟與快照欄位、12.28 的差異表、12.31 的 `Drop Commit`；`RECIPE.md`（`messageview.js`、`view: "message"`）；`README.md` 的 git 面板一節；`AGENTS.md` 的測試說明（有變才改）
 
 ## 7. 驗證
 
