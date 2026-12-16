@@ -78,13 +78,14 @@ JetBrains 的行為由 intellij-community 原始碼核對（2026-12-15，`plugin
 
 `pickedOf(repo)`（`git.js`）：`picked` 是空的而 `repo.commit` 有值時當作 `[repo.commit]`，其餘照 `picked`；選單、git-script、列的底色都經過它，不直接讀 `picked`。
 
-**修飾鍵怎麼拿到**（tasks 第 1 組先做探針，其餘建在它上面）：gpui-kit 虛擬清單的 `on_item_click` 只給 `(key, cx)`，沒有修飾鍵（`gpui-kit.d.ts` 約第 895 行），列裡不能註冊 handler。做法：
+**修飾鍵怎麼拿到**：gpui-kit 虛擬清單的 `on_item_click` 只給 `(key, cx)`，沒有修飾鍵（`gpui-kit.d.ts` 約第 895 行），列裡不能註冊 handler。做法：在清單外層的容器加 `on_mouse_down("left", (e, cx) => …)`，記下 `e.modifiers` 與 `e.click_count`；`on_item_click` 讀剛記下的修飾鍵。記下的值只給下一次 `on_item_click` 用一次，用完清掉。`pickClick` 收的修飾鍵是 `{ platform, shift }`。
 
-1. 主案：在清單外層的容器加 `on_mouse_down("left", (e, cx) => …)`，記下 `e.modifiers` 與 `e.click_count`。按下（mouse down）發生在點擊（放開時的 click）之前，`on_item_click` 讀剛記下的修飾鍵。記下的值只給下一次 `on_item_click` 用一次，用完清掉。
-2. 探針要確認：外層的 `on_mouse_down` 對清單列上的按下會觸發；它在 `on_item_click` 之前；cmd-點與 shift-點不會被清單或 Herdr 拿去做別的事（例如捲動、拖曳選字）。探針把三個事件的順序與 `modifiers` 寫進狀態列，Kay 實機點幾下回報，結果記進 `docs/internals.md`。
-3. 備案 A（順序相反：`on_item_click` 先到）：`on_item_click` 只記下 `key`，由外層 `on_mouse_down` 在同一次按下的冒泡裡帶著修飾鍵套用。
-4. 備案 B（外層收不到列上的按下）：根節點已經 `track_focus(this.handle)`；點清單時 `handle.focus()`，在根節點加 `on_modifiers_changed` 持續記下目前的修飾鍵，`on_item_click` 讀它。限制：面板沒有焦點時先按住 cmd 再點，第一次讀不到（寫進 KI）。
-5. 都不行：不做滑鼠多選，停下來回報 Kay；`Squash Commits…` 與多個提交的 `Drop Commits` 沒有入口，這次只交 `Edit Commit Message…`。
+實機探針（2026-12-16，`pixel-hq`）確認：
+
+- 外層的 `on_mouse_down` 對清單列上的按下會觸發，而且在 `on_item_click` 之前約 100 ms，順序固定是按下、再是 `on_item_click`。cmd-點、shift-點、cmd-shift-點之後 `on_item_click` 都照常到，沒有被清單或 Herdr 攔走。
+- 使用者可能在 `on_item_click` 之前就放開修飾鍵，所以修飾鍵一律取按下那一刻的，不取 `on_item_click` 當下的。
+- 右鍵的 `on_item_secondary_click` 每次都到，帶 `hash` 與事件，不觸發左鍵的按下與 `on_item_click`。
+- 根節點的 `on_modifiers_changed` 也收得到修飾鍵，但用不到。
 
 **清單畫面**：`commitRow` 的底色改成「在 `pickedOf(repo)` 裡」用 `t.selected`；焦點那一列不另外標（JetBrains 也只標選取）。滑過的 hover 底色照舊只給沒選的列。
 
@@ -109,7 +110,7 @@ JetBrains 的行為由 intellij-community 原始碼核對（2026-12-15，`plugin
 
 選兩個以上時 1 至 5 停用，原因 `Select a single commit`。單選時 1 至 5 與 `Drop Commit` 的狀態、原因、字串都與現在相同（`commitMenuState` 的既有欄位不動）。
 
-**`Edit Commit Message…` 停用的原因**（`commitMenuState` 多回傳 `reword`；依序取第一個成立的；查詢用既有的單一提交答案，不多跑指令）：
+**`Edit Commit Message…` 停用的原因**（`commitMenuState` 多收 `many`，多回傳 `reword`，並把 `revision`、`newBranch` 與多選時前五項停用的判斷放進來（可單元測試）；依序取第一個成立的；查詢用既有的單一提交答案，不多跑指令）：
 
 | 條件 | 原因 |
 | --- | --- |
@@ -124,14 +125,16 @@ JetBrains 的行為由 intellij-community 原始碼核對（2026-12-15，`plugin
 
 HEAD 是合併提交時可以改訊息（JetBrains `checkNotMergeCommit` 的 override，註解 `allow amending merge commit`）：它之後沒有提交，只換訊息、父提交照原樣，做法與其他提交相同（D3）。第一個提交（沒有父提交）可以改：照 JetBrains 先問 `Editing Initial Commit`／`Are you sure you want to edit the initial commit?`，按鈕 `Continue`／`Cancel`（既有的確認視窗），`Continue` 之後才開提交訊息視窗。
 
-**選取的形狀**（`git.js` 的純函式 `selectionShape(commits, picked)`，`commits` 是 `{ hash, parents }` 的陣列）：選單直接用 `repo.log.commits` 已載入的父提交（`LOG_FORMAT` 有 `%P`；選取經過 `pickRetain`，都在已載入的清單裡），同步算出，不等查詢；與單選的 `commitMenuState` 直接看 `commit.parents` 相同。回傳 `{ merges, roots, adjacent, newest, oldest }`：`adjacent` 為真的條件是每個選取恰好一個父提交、父提交彼此不同、恰好一個選取的父提交不在選取裡（那個選取就是最舊的），這樣選取構成一條從最新到最舊的單線；`newest`、`oldest` 只在 `adjacent` 為真時有值，否則是 `null`。不相鄰時的最舊提交取自下面第 2 步。`editChecks` 動手前向 git 重查父提交（`git rev-list --no-walk --parents <S…>`，由 `git.js` 的 `parseParents` 轉成同樣的陣列），再交給同一個 `selectionShape`。
+**選取的形狀**（`git.js` 的純函式 `selectionShape(commits, picked)`，`commits` 是 `{ hash, parents }` 的陣列）：選單直接用 `repo.log.commits` 已載入的父提交（`LOG_FORMAT` 有 `%P`；選取經過 `pickRetain`，都在已載入的清單裡），同步算出，不等查詢；與單選的 `commitMenuState` 直接看 `commit.parents` 相同。回傳 `{ merges, roots, adjacent, newest, oldest }`（`merges`、`roots` 是 `{ hash, parents }` 的陣列）：`adjacent` 為真的條件是每個選取恰好一個父提交、父提交彼此不同、恰好一個選取的父提交不在選取裡（那個選取就是最舊的），這樣選取構成一條從最新到最舊的單線；`newest`、`oldest` 只在 `adjacent` 為真時有值，否則是 `null`。不相鄰時的最舊提交取自下面第 2 步。`editChecks` 動手前向 git 重查父提交（`git rev-list --no-walk --parents <S…>`，由 `git.js` 的 `parseParents` 轉成同樣的陣列），再交給同一個 `selectionShape`。
 
-**多選的查詢**（`queryAncestry` 擴充成接受雜湊陣列；鍵是 `<HEAD 雜湊>:<依清單順序以逗號連接的雜湊>`，快取、失敗不快取、`ancestryGen` 的規則照舊）。固定四個指令，與選了幾個無關：
+**多選的查詢**（`queryAncestry` 擴充成接受雜湊陣列；鍵是 `<HEAD 雜湊>:<依清單順序以逗號連接的雜湊>`，快取、失敗不快取、`ancestryGen` 的規則照舊）。最多四個指令，與選了幾個無關；前面的已經能決定結果就不跑後面的：
 
-1. `git rev-list --count <S…> ^<HEAD 雜湊>`：不是 0 就有選取不在 HEAD 的歷史裡。
-2. `git merge-base --octopus <S…>`：選取都在同一條線上時，結果就是最舊的那個（實測：同一條線上的三個提交回傳最舊的；一個在分岔出去的分支上時回傳分岔點，不在選取裡）。結果不在選取裡：選取不在同一條線上。
-3. `git for-each-ref --format=%(refname:lstrip=2) --contains <最舊> refs/remotes`：最舊的不在受保護分支，比它新的就都不在。
-4. `git rev-list --count --merges <最舊>..<HEAD 雜湊>`。
+1. `git rev-list --count <S…> ^<HEAD 雜湊>`：不是 0 就有選取不在 HEAD 的歷史裡，到此為止。
+2. `git merge-base --octopus <S…>`：選取都在同一條線上時，結果就是最舊的那個（實測：同一條線上的三個提交回傳最舊的；一個在分岔出去的分支上時回傳分岔點，不在選取裡）。結果不在選取裡：選取不在同一條線上，到此為止（動手前的 `editChecks` 也是先擋這一種，才看受保護分支）。
+3. `git for-each-ref --format=%(refname:lstrip=2) --contains <最舊> refs/remotes`：最舊的不在受保護分支，比它新的就都不在。受保護分支的名稱在面板的查詢裡用已讀到的遠端清單（`repo.remotes`）比對；動手前的 `editChecks` 自己跑 `git remote` 再比一次。
+4. `git rev-list --count --merges <最舊>..<HEAD 雜湊>`（與第 3 個同時跑）。
+
+答案是 `{ ancestor, sameLine, oldest, protectedBy, mergesAfter }`；任何一個指令失敗是 `{ failed: true, … }`。
 
 `selectionMenuState(shape, answer, { blocked, inProgress, head })` 回傳 `{ drop, squash }`，原因依序（前兩列來自同步算出的 `shape`，查詢還沒回來也能顯示）：
 
@@ -156,7 +159,7 @@ HEAD 是合併提交時可以改訊息（JetBrains `checkNotMergeCommit` 的 ove
 
 **讀提交**：`git cat-file commit <雜湊>`，原始的物件內容（不經過 mailmap、不重新編碼）。`git.js` 的純函式 `parseCommitObject(text)` 回傳 `{ tree, parents, author: { name, email, when }, authorLine, headers, message }`：標頭到第一個空行為止，以空白開頭的行是上一個標頭的延續（`gpgsig` 是多行的），`message` 是空行之後的全部原文。
 
-**拒絕的情況**（`git.js` 的 `rewriteBlock(parsed, hash)`，回傳原因或 `null`；任何一個提交不通過，整個操作不做）：
+**拒絕的情況**（`git.js` 的 `rewriteBlock(parsed, hash)`，回傳原因或 `null`；任何一個提交不通過，整個操作不做；回到呼叫端是 `{ outcome: "refused", reason: "blocked", text }`，D4）：
 
 - 標頭除了 `tree`、`parent`、`author`、`committer`、`gpgsig`、`gpgsig-sha256` 之外還有別的（`encoding`、`mergetag` 等）：`Commit <短雜湊> has headers this panel cannot copy (<名稱>).`。`encoding` 表示訊息不是 UTF-8，經過 `exec` 的字串會走樣；`mergetag` 重做時會不見。
 - 訊息含 `\0` 或 U+FFFD（`exec` 把非 UTF-8 的位元組解成 U+FFFD，原文已經救不回來）：`The message of commit <短雜湊> is not UTF-8 text.`。
@@ -168,7 +171,7 @@ HEAD 是合併提交時可以改訊息（JetBrains `checkNotMergeCommit` 的 ove
 
 **組新的提交**：`git commit-tree <樹> [-p <父>]… -m <訊息> [-S]`，作者以變數 `GIT_AUTHOR_NAME`、`GIT_AUTHOR_EMAIL`、`GIT_AUTHOR_DATE=@<秒數> <時區>` 傳入（`gitRunner` 的 `opts.env`）。提交者照 git 的設定、時間是現在，與 `git rebase` 相同。訊息走參數，不寫暫存檔：`exec` 沒有 stdin。實測：`env git commit-tree -m <900 KiB 的訊息>` 成功、逐字相同，1100 KiB 時 `E2BIG`；上限訂在 256 KiB，留給環境變數與其他參數。
 
-**逐一比對**：每做出一個新的提交，就 `cat-file commit` 讀回來，與預期比對：樹、父提交、`author` 那一行（逐字）、訊息（逐字）。任何一項不同就停：`A rewritten commit did not come out as expected. Nothing was changed.`，加上那個提交的短雜湊。實測 git 會修掉名字前後的特殊字元（`GIT_AUTHOR_NAME=" Ann"` 寫出來是 `Ann`），原始物件裡帶這種名字的提交靠這一步擋下來，不會被默默改掉作者。做到一半停下時，已經做出來的提交只是沒有 ref 指到的物件，之後由 git 的 gc 收掉；分支沒有動。
+**逐一比對**：每做出一個新的提交，就 `cat-file commit` 讀回來，與預期比對：樹、父提交、`author` 那一行（逐字）、訊息（逐字）。任何一項不同就停：`A rewritten commit did not come out as expected. Nothing was changed.`，下一行是 `Commit <短雜湊>`（那個提交），再接指令與原文。實測 git 會修掉名字前後的特殊字元（`GIT_AUTHOR_NAME=" Ann"` 寫出來是 `Ann`），原始物件裡帶這種名字的提交靠這一步擋下來，不會被默默改掉作者。做到一半停下時，已經做出來的提交只是沒有 ref 指到的物件，之後由 git 的 gc 收掉；分支沒有動。
 
 **移動分支**：全部做完、確認新 HEAD 的樹與原本 HEAD 的樹相同（`rev-parse <新>^{tree}` 對 `<舊>^{tree}`）之後，先再確認一次起點：HEAD 仍指著 `branch`、雜湊仍是原本的 HEAD、`freshStart` 通過（不符 `changed`，讀取失敗 `failed`）；緊接著 `git update-ref -m "<reflog 訊息>" refs/heads/<分支> <新 HEAD> <原本的 HEAD>`。實測：第三個參數（舊值）不符時 git 拒絕並說出現在的值，分支不動（面板看到的是重讀出第三個值，照下表報 `uncertain`）；成功時 HEAD 的 reflog 也記一筆（HEAD 指著這個分支）。
 
@@ -186,14 +189,14 @@ HEAD 是合併提交時可以改訊息（JetBrains `checkNotMergeCommit` 的 ove
 
 重讀的值照表格的順序比對，先比原本的 HEAD 再比新 HEAD。新 HEAD 可能等於原本的 HEAD：只改 HEAD、訊息整理後與原本相同、提交者與時間（秒）也相同時，`commit-tree` 寫出同一個雜湊。這時 `update-ref` 沒有回報成功就算 `failed`（分支本來就在那裡，草稿留著），不會當成 `done` 給一個沒有作用的 `Undo`。
 
-第三個值可能是比對交換被拒絕（再確認之後有人移動了分支），也可能是改寫已經生效、之後才被別的東西移走；面板分不出來，所以不報 `changed`，一律 `uncertain`。`uncertain` 不重試、不回滾、不複製 notes、不跑 hook，訊息區第一行 `Could not confirm that <分支> was moved. It was at <原本的短雜湊>; the rewritten history ends at <改寫後的短雜湊>; it now points to <現在的短雜湊>.`（重讀失敗時最後一句是 `its current position could not be read.`），第二行 `Notes were not copied and the post-rewrite hook was not run.`，再附 git 的原文。這樣 `changed` 只來自 `editChecks` 與移動前的再確認，不來自 `update-ref`。
+第三個值可能是比對交換被拒絕（再確認之後有人移動了分支），也可能是改寫已經生效、之後才被別的東西移走；面板分不出來，所以不報 `changed`，一律 `uncertain`。`uncertain` 不重試、不回滾、不複製 notes、不跑 hook，訊息區第一行 `Could not confirm that <分支> was moved. It was at <原本的短雜湊>; the rewritten history ends at <改寫後的短雜湊>; it now points to <現在的短雜湊>.`（重讀失敗時最後一句是 `its current position could not be read.`），第二行 `Notes were not copied and the post-rewrite hook was not run.`，再附 `update-ref` 的指令與原文；重讀失敗時重讀的指令與原文放在獨立的欄位 `rereadFailed`（沒有失敗時是 `null`），也附在後面。這樣 `changed` 只來自 `editChecks` 與移動前的再確認，不來自 `update-ref`。
 
 reflog 訊息是 `agita: Edit Commit Message`、`agita: Squash Commits`（JetBrains 是 `<操作> by <產品> Git plugin`）。
 
 **改寫之後：notes 與 `post-rewrite` hook**（Kay 2026-12-15 決定；只對改訊息與壓縮，丟提交走 `git rebase`，由 git 自己處理）。照 `git rebase` 的順序：分支移動成功之後，先複製 notes，再跑 `post-rewrite` hook。
 
 - **對照表**：`git.js` 的純函式 `rewriteMap(replaced, replacement, chain)` 組出一行一個 `<舊> <新>` 的文字，內容與 `git rebase` 交給兩者的相同：改訊息是目標 → 新的提交；壓縮是每個被壓縮的提交（由舊到新）都 → 壓縮後的提交；接著 `chain` 的每個提交舊 → 新，由舊到新。
-- **暫存檔**：`exec` 沒有 stdin，對照表寫成檔案。提交鏈建好、逐一比對與樹都通過之後、移動前的再確認之前，以 `git rev-parse --absolute-git-dir` 找到 git 資料夾（linked worktree 時是它自己的那一個；要絕對路徑給 `writeTextFile`），經 mod 的 `writeTextFile` 寫 `<git 資料夾>/aidea-rewritten-<token>`（`token` 是 `view.pending` 的代號，由 `rewordFlow`／`squashFlow` 放進請求傳下來，D4、D5）。寫不了就 `failed`：`Could not write the list of rewritten commits: <原因>`，分支還沒動，不必善後。之後不論結果都在流程結束前刪掉（`rm -f --`）；刪不掉不影響結果（Risks）。
+- **暫存檔**：`exec` 沒有 stdin，對照表寫成檔案。提交鏈建好、逐一比對與樹都通過之後、移動前的再確認之前，以 `git rev-parse --absolute-git-dir` 找到 git 資料夾（linked worktree 時是它自己的那一個；要絕對路徑給 `writeTextFile`），經 mod 的 `writeTextFile` 寫 `<git 資料夾>/aidea-rewritten-<token>`（`token` 是 `view.pending` 的代號，由 `rewriteFlow` 放進請求傳下來，D4、D5）。寫不了就 `failed`：`Could not write the list of rewritten commits: <原因>`，分支還沒動，不必善後。之後不論結果都在流程結束前刪掉（`rm -f --`）；刪不掉不影響結果（Risks）。
 - **notes**：`sh -c 'exec git notes copy --for-rewrite=rebase --stdin < "$1"' sh <檔案>`。`git notes copy --stdin` 只從 stdin 讀，所以經 `sh` 把檔案導進去；`exec` 讓 git 直接接手 shell 的行程。git 自己照 `notes.rewriteRef`、`notes.rewrite.rebase`、`notes.rewriteMode`、`GIT_NOTES_REWRITE_REF` 決定要不要複製、複製到哪，面板一律執行，不解析這些設定。實測：`notes.rewriteRef=refs/notes/commits` 時新的提交帶著舊提交的 note；沒設定時什麼都不做、結束碼 0。不看 git 版本：`--for-rewrite` 與 `--stdin` 是 git 1.7 系列就有的選項，`sh -c` 與導向是 POSIX sh 的功能，與 git 版本無關（這一點沒有在舊版 git 上實測）。
 - **hook**：`git hook run --ignore-missing --to-stdin=<檔案> post-rewrite -- rebase`（經 `gitRunner`，不經過 shell）。實測：hook 收到參數 `rebase`，stdin 是對照表；照 `core.hooksPath` 找 hook；沒有 hook 時，不帶 `--ignore-missing` 是結束碼 1、`cannot find a hook named post-rewrite`，帶了是 0。與其他 git 指令同一個逾時（`OP_TIMEOUT`），跑太久會被中止，當作失敗（hook 可能已經做了一部分）。
 - **版本**：`--to-stdin` 從 git 2.40.0 才有（對 git 原始碼的 `builtin/hook.c` 逐個 tag 查：v2.36 至 v2.39 沒有，v2.40 起有；`git hook run` 本身從 2.36 起）。早於 2.40（含讀不出版本號）時，在「設定」那一步（動任何東西之前）查 hook：`git rev-parse --git-path hooks/post-rewrite`（照 `core.hooksPath` 與 linked worktree 算出路徑；相對路徑以 repo 根目錄為準，`sh` 在同一個目錄執行），再 `sh -c 'test -f "$1" && test -x "$1"' sh <路徑>`（git 只跑可執行的檔案）。判斷失敗封閉，與 `isDir` 區分 0、1、其他的做法相同：結束碼 0（可執行的檔案，hook 會生效）就拒絕：`This repository has a post-rewrite hook; running it here needs git 2.40 or later (found <版本>).`（`<版本>` 是 `git version` 的原文去掉 `git version `），什麼都不動；只有結束碼 1（不存在或不可執行）才照常，notes 照樣複製，hook 那一步略過；其他結束碼（-1 的逾時或啟動失敗、127 等）與 `rev-parse --git-path` 失敗都是讀取失敗：`failed`，附指令與原文，什麼都不動。
@@ -210,33 +213,35 @@ reflog 訊息是 `agita: Edit Commit Message`、`agita: Squash Commits`（JetBra
 - git 的版本與 `post-rewrite` hook：`git version`，由 `git.js` 的 `parseGitVersion` 取出版本號，`versionAtLeast` 與 2.40.0 比較。2.40 以上不再查；早於 2.40 或讀不出版本號時，查 repo 有沒有生效的 `post-rewrite` hook，有就拒絕（下面「改寫之後」）。`git version` 本身失敗時當讀取失敗，不做。實測 `commit-tree` 與 `update-ref` 都不跑 `post-rewrite`、不複製 notes，所以由面板自己跑。
 - 註解行：`commit-tree -m` 不刪 `#` 開頭的行（實測逐字保留），所以面板不需要處理 `core.commentChar`；使用者在視窗裡打的 `#` 行會留在訊息裡（D4 的整理也不刪，與 `git commit -F` 相同）。
 
-**共用的檢查**（`gitflow.js` 的 `editChecks(run, { branch, head, hashes, kind }, isDir)`，回傳 `{ ok: true, oldHead, oldest, chain }` 或 `{ ok: false, reason, … }`）：
+**共用的檢查**（`gitflow.js` 的 `editChecks(run, { branch, head, hashes, kind }, isDir)`，回傳 `{ ok: true, oldHead, oldest, newest, chain }`（丟提交只有 `oldHead`、`oldest`）或 `{ ok: false, reason, … }`）：
 
-1. 目前 HEAD 是 `branch` 而且雜湊等於 `head`（打開視窗時記下的）：不符合 `reason: "changed"`。`head` 是 `null`（D11 重新打開時讀不到 HEAD 或 HEAD 分離）一律 `changed`；只有丟提交不傳 `head`（`undefined`），才只比對分支名稱。
+1. 目前 HEAD 是 `branch` 而且雜湊等於 `head`（打開視窗時記下的）：不符合時，改訊息與壓縮的 `reason` 是 `"changed"`，丟提交沿用既有的 `"moved"`。`head` 是 `null`（D11 重新打開時讀不到 HEAD 或 HEAD 分離）一律 `changed`；只有丟提交不傳 `head`（`undefined`），才只比對分支名稱。
 2. `freshStart`（沒有進行中的操作、備份讀得到；讀取失敗 `failed`）。
 3. 重查父提交（`rev-list --no-walk --parents` → `selectionShape`）並重跑 D2 的查詢（單選時是既有的三項）：不在 HEAD 的歷史裡、受保護、之後有合併提交、合併提交、第一個提交（只對壓縮與丟提交）、不相鄰（只對壓縮），各有 `reason`。`oldest`：相鄰時是 `shape.oldest`，否則是 `merge-base --octopus` 的結果；單選時是那個提交。
 4. `chain`（只對改訊息與壓縮；丟提交不需要，從 `<oldest>^` 起的 rebase 自己重放）：`git rev-list --first-parent --reverse <shape.newest>..<head>`（它之後要重做的提交，由舊到新；單選時 `newest` 就是那個提交）。第 3 步已經確認這一段沒有合併提交。
 
-`Drop Commit` 既有的 `dropChecks` 改成呼叫同一個 `editChecks`（`kind: "drop"`）；單選時的檢查與現在相同，只是第 1 步照舊只比對分支名稱（`head` 不傳），維持既有行為。
+`Drop Commit` 既有的 `dropChecks` 改成收 `{ branch, hashes }`、呼叫同一個 `editChecks`（`kind: "drop"`），回傳多一個 `oldest`（`dropArgs` 的 `<最舊>^` 用它）；單選時的檢查與現在相同，只是第 1 步照舊只比對分支名稱（`head` 不傳），維持既有行為。
 
 ### D4 `Edit Commit Message…`
 
 點選單項目（只在單選時出現）：
 
 1. 第一個提交：先開確認視窗（D2），`view.pending = { kind: "rewordRoot", … }`；`Continue` 之後接第 2 步。
-2. 讀原訊息：`git cat-file commit <雜湊>`，經 `parseCommitObject` 與 `rewriteBlock`。讀取失敗或被擋：訊息區 `Could not Edit Commit Message` 加原因，不開視窗。這一步不取鎖（只讀）。開始時 `view.prepareSeq` 加一，記下這次的序號 `seq`，`view.preparing = seq`；`ask` 也會把 `view.prepareSeq` 加一。讀完時（`finally`）只在 `view.preparing === seq` 時把它清成 `null`，不會清掉後來那次讀取的標記；git-script 的等待看 `view.preparing`（D9）。開視窗的條件是 `view.prepareSeq === seq`、`view.pending` 是空的、面板沒被鎖住（`locked`，含有操作進行中）：期間又點了一次（序號變了）、問了別的問題、別的問題還開著，這次就不開。D11 的 `Reopen Message…` 共用序號規則，但鎖的條件不同：只看 `view.busy`（D11）。
-3. `view.pending = { kind: "reword", token, root, request: { branch, head: <HEAD 雜湊>, hash, subject }, at }`，開提交訊息視窗（D8）：標題 `Edit Commit Message`，標籤 `Edit message for commit <短雜湊> by <作者名稱>`，內容是原訊息的全文（不是只有標題），游標在開頭。
+2. 讀原訊息：`git cat-file commit <雜湊>`，經 `parseCommitObject` 與 `rewriteBlock`。讀取失敗或被擋：訊息區 `Could not Edit Commit Message` 加原因，不開視窗。這一步不取鎖（只讀）。開始時 `view.prepareSeq` 加一，記下這次的序號 `seq`，`view.preparing = seq`；`ask` 也會把 `view.prepareSeq` 加一。讀完時（`finally`）只在 `view.preparing === seq` 時把它清成 `null`，不會清掉後來那次讀取的標記；git-script 的等待看 `view.preparing`（D9）。開視窗的條件是 `view.prepareSeq === seq`、沒有開著的提交訊息視窗、面板沒被鎖住（`locked`，含有操作進行中）：期間又點了一次（序號變了）、已經有提交訊息視窗開著、面板被鎖住，這次就不開。「沒有開著的提交訊息視窗」是 `view.pending` 不是 `reword`／`squash`、而且沒有還開著的 `view.orphaned`（`messageOpen(view)`，D11）：確認視窗取消時不寫答案，它的 `view.pending` 會留著，只擋提交訊息視窗才不會讓取消過的確認視窗卡住之後的開窗。D11 的 `Reopen Message…` 共用序號規則，但鎖的條件不同：只看 `view.busy`（D11）。
+3. `view.pending = { kind: "reword", token, root, message, title, label, request: { branch, head, hash, subject }, at }`（`head` 是面板最後讀到的 `repo.head` 的雜湊，過期了 `editChecks` 就回 `changed`，草稿留著；`message`、`title`、`label` 是視窗的預設文字與兩個標題，git-script 的快照與草稿要用），開提交訊息視窗（D8）：標題 `Edit Commit Message`，標籤 `Edit message for commit <短雜湊> by <作者名稱>`，內容是原訊息的全文（不是只有標題），游標在開頭。
 
-答案回來（`answerPending` → `afterRender`）後，`gitactions.js` 的 `rewordFlow`：
+答案回來（`answerPending` → `afterRender`）後，`gitactions.js` 的 `rewriteFlow`（改訊息與壓縮共用一個函式，兩者的字串放在 `REWRITE` 表，以 `kind` 取用）：
 
 0. 面板被鎖住時拒絕，標題 `Could not Edit Commit Message`，下一行 `An operation is in progress. Nothing was changed.`（既有的 `refusedWhileLocked`）。這時也留草稿（D11）：`refusedWhileLocked` 多收一個 `actions` 參數，寫進 `repo.notice` 的那一種（有操作進行中，`!repo.smart && !view.busy`）帶上 `Reopen Message…`；寫進 `repo.status` 的兩種（`Keep Changes`／`Roll Back` 等著、面板在執行別的操作）不動那則訊息，草稿等訊息區空出來後由 `Commit message not applied` 那一列拿回（D11）。
 1. 在 `guarded(…, "Rewording")` 裡（狀態列 `Running: Rewording…`，JetBrains 的進度字串 `Rewording…`）呼叫 `gitflow.js` 的 `rewordCommit(run, { branch, head, hash, message, token }, io)`（`token` 是 `view.pending` 的代號，用在對照表暫存檔的檔名；`io` 見 D3 的執行環境）：
-   1. `cleanMessage(message)`（D8）；空的就拒絕（視窗已經擋，這裡再擋一次）。
+   1. `cleanMessage(message)`（D8）；空的就拒絕（`reason: "empty"`，視窗已經擋，這裡再擋一次）；整理後超過 256 KiB 也擋（`reason: "blocked"`，`The message is longer than 256 KB.`）。
    2. `editChecks`（`kind: "reword"`）。
    3. 讀設定（含 git 版本與 `post-rewrite` hook，D3）、讀目標與 `chain` 的每個提交、`rewriteBlock`。
    4. 目標換訊息重做，`chain` 逐一重做，逐一比對，樹相同，寫對照表的暫存檔，再確認起點，`update-ref` 比對交換（結果不明時重讀，D3）。
    5. `done` 時複製 notes、跑 `post-rewrite` hook；刪掉暫存檔（D3）。
-   6. 回傳 `{ outcome: "done", oldHead, newHead, base, notes, hook, updateRef }`（`updateRef` 是 `null`（`update-ref` 結束碼 0），或 `update-ref` 沒有回報成功而重讀是新 HEAD 時的指令與原文，完成訊息照它附上；`base` 是目標的第一個父提交 `parents[0]`，目標是合併提交的 HEAD 時也是 `parents[0]`，第一個提交時是 `null`，給 `Undo` 以 `--first-parent` 找最舊被改寫的提交，D7；實測 `git rev-list --reverse --first-parent <P1>..<M>` 對合併提交 HEAD 回傳 `[M]`；`notes`、`hook` 是 `null` 或失敗的指令與原文），或 `{ outcome: "refused", reason, … }`、`{ outcome: "failed", failed }`、`{ outcome: "uncertain", oldHead, newHead, current, failed }`（`current` 是重讀到的第三個雜湊，重讀失敗時是 `null`，D3 的第一行照它選最後一句；`failed` 是 `update-ref` 的指令與原文，重讀失敗時再加重讀的指令與原文）。
+   6. 回傳 `{ outcome: "done", oldHead, newHead, base, notes, hook, updateRef }`（`updateRef` 是 `null`（`update-ref` 結束碼 0），或 `update-ref` 沒有回報成功而重讀是新 HEAD 時的指令與原文，完成訊息照它附上；`base` 是目標的第一個父提交 `parents[0]`，目標是合併提交的 HEAD 時也是 `parents[0]`，第一個提交時是 `null`，給 `Undo` 以 `--first-parent` 找最舊被改寫的提交，D7；實測 `git rev-list --reverse --first-parent <P1>..<M>` 對合併提交 HEAD 回傳 `[M]`；`notes`、`hook` 是 `null` 或失敗的指令與原文），或 `{ outcome: "refused", reason, text? }`、`{ outcome: "failed", failed }`、`{ outcome: "uncertain", oldHead, newHead, current, failed, rereadFailed }`（`current` 是重讀到的第三個雜湊，重讀失敗時是 `null`，D3 的第一行照它選最後一句；`failed` 是 `update-ref` 的指令與原文，`rereadFailed` 是重讀失敗時重讀的指令與原文，否則 `null`）。
+
+   所有拒絕都是 `outcome: "refused"`，`changed` 也是；`reason` 有 `changed`、`failed`、`not-ancestor`、`protected`、`merges`、`merge-commit`、`root`、`not-adjacent`、`empty`（整理後訊息是空的）、`blocked`（`text` 是整句說明：`rewriteBlock`、設定、git 版本與 hook、訊息過長）等；`merge-commit`、`root` 帶 `hash` 與父提交數。提交改寫後逐一比對不符時是 `failed`，帶 `text`（D3 的 `A rewritten commit did not come out as expected. Nothing was changed.`）與 `commit`（那個提交的雜湊）；暫存檔寫不了也是 `failed`，帶 `text`。
 2. 顯示：
 
 | 結果 | 顯示 |
@@ -244,8 +249,8 @@ reflog 訊息是 `agita: Edit Commit Message`、`agita: Squash Commits`（JetBra
 | 完成 | 訊息區（`info`）`Commit message changed`，沒有內文（`updateRef` 不是 `null` 時附它的指令與原文），按鈕 `Undo` |
 | 完成，但 notes 或 hook 失敗 | 訊息區改成 `error`，標題照樣是 `Commit message changed`，下一行 `Copying notes to the rewritten commits failed.` 或 `The post-rewrite hook failed.`（兩個都失敗就兩行），各加指令與原文，按鈕 `Undo` |
 | HEAD 變了（`changed`：`editChecks` 或移動前的再確認；`update-ref` 之後重讀出第三個值不算，那是 `uncertain`） | 訊息區 `Could not Edit Commit Message`，下一行 `Cannot edit selected commit: repository state was changed` |
-| 其他拒絕 | 同標題，下一行是 D2／D3 的原因 |
-| 失敗 | 同標題，加指令與 git 的原文 |
+| 其他拒絕 | 同標題，下一行是 D2／D3 的原因（整理後只剩標題的訊息是 `empty`，只有標題，沒有說明行） |
+| 失敗 | 同標題，加指令與 git 的原文；逐一比對不符時第一行是 D3 的 `A rewritten commit did not come out as expected. …`，第二行 `Commit <短雜湊>`，再接指令與原文 |
 | 不確定（`uncertain`，D3） | 同標題，下面是 D3 的兩行（原本、改寫後、現在的短雜湊；notes 與 hook 沒有執行），再加 git 的原文；沒有 `Undo` |
 
 完成以外的結果（含第 0 步被鎖住時的拒絕）都把視窗交回來的訊息留成草稿，訊息區多一個按鈕 `Reopen Message…`（D11）。
@@ -257,13 +262,13 @@ reflog 訊息是 `agita: Edit Commit Message`、`agita: Squash Commits`（JetBra
 1. 讀每個選取的原訊息（`cat-file commit`，經 `rewriteBlock`），不取鎖，`view.preparing` 與開視窗的條件同 D4 第 2 步的序號規則。失敗或被擋：`Could not Squash Commits` 加原因。
 2. 預設訊息 `git.js` 的 `squashMessage(messages)`，照 JetBrains `GitSquashedCommitsMessage.prettySquash`：
    - 輸入順序是清單順序，**最新的在最前面**（JetBrains 用選取的順序，log 是新到舊）。
-   - 每則訊息先去掉結尾的空白與換行（JetBrains 的 `fullMessage` 不帶結尾換行）。
+   - 每則訊息先去掉結尾的空白與換行（JetBrains 的 `fullMessage` 不帶結尾換行）；結果的結尾也不加換行，存進提交前一律經 `cleanMessage` 補上。
    - autosquash 的標題規則照做：一則訊息的第一行符合 `^(fixup|squash|amend)! (.+)`，而且 `(.+)` 等於這批裡另一則訊息的第一行時，去掉這一則的第一行與緊接在後的空行（`amend!` 的內文保留，例如 `amend! Add parser\n\nExtra body` 剩 `Extra body`）；去掉之後是空的就整則略過。目標不在這批裡時整則照原樣保留。
    - 完全相同的訊息只留第一次出現的那一則。
    - 以 `"\n\n\n"`（兩個空行）連接，不加作者、雜湊或 `#` 註解。
-3. `view.pending = { kind: "squash", token, root, request: { branch, head, hashes }, at }`，開提交訊息視窗：標題 `Squashed Commit Message`，標籤 `Edit message for squashed commit`，內容是預設訊息，游標在開頭。
+3. `view.pending = { kind: "squash", token, root, message, title, label, request: { branch, head, hashes }, at }`（`head` 同 D4），開提交訊息視窗：標題 `Squashed Commit Message`，標籤 `Edit message for squashed commit`，內容是預設訊息，游標在開頭。
 
-答案回來後 `squashFlow`（`guarded(…, "Squashing")`，JetBrains 的 `Squashing…`）呼叫 `gitflow.js` 的 `squashCommits(run, { branch, head, hashes, message, token }, io)`（`token` 同 D4）；第 0 步被鎖住時的拒絕與草稿同 D4：
+答案回來後同一個 `rewriteFlow`（`guarded(…, "Squashing")`，JetBrains 的 `Squashing…`）呼叫 `gitflow.js` 的 `squashCommits(run, { branch, head, hashes, message, token }, io)`（`token` 同 D4）；第 0 步被鎖住時的拒絕與草稿同 D4：
 
 1. `cleanMessage`；`editChecks`（`kind: "squash"`，含相鄰、沒有第一個提交）。
 2. 讀最舊的選取（作者、父提交）與最新的選取（樹）。
@@ -318,7 +323,7 @@ git 以 `sh -c '<值> "$@"' <值> <待辦清單的路徑>` 執行它（最後的
 - 停在衝突：`done` 的最後一行是 `pick <完整雜湊> # <主旨>`，`git-rebase-todo` 只剩 `pick` 行（說明行在 git 第一次改寫清單時就不在了），所以 `rebaseProgress` 的 `controls` 為真，`Continue`／`Skip`／`Abort` 可用；解完 `GIT_EDITOR=true git rebase --continue` 完成；沒有被選的 `fixup! …` 提交照原順序保留，另一個分支沒有被移動。
 - 工作目錄有未提交的修改：與既有的單一 `Drop Commit` 相同的 `error: cannot rebase: You have unstaged changes.`，沒有留下 rebase 狀態，所以既有的 `blockedBy` 與 `Show Files`／`Stash Changes and Retry` 照常接手。
 
-**單選也走同一條**：既有的 `dropArgs(hash)`（`--onto <雜湊>^ <雜湊>`）換成 `dropArgs(hashes, oldest)` 加 `DROP_EDITOR`。帶著 `--empty=drop`，兩者對單一提交的結果相同（重放的都是 `<雜湊>..HEAD`，接在 `<雜湊>^` 上，之後變空的提交都略過，實測），但這樣單選也得到 `--no-update-refs` 與上面那些設定的保護，而且只有一條要測。字串與確認視窗不變；`Undo` 多一道受保護分支的檢查（D7）。狀態列的執行中說明從整串指令改成 `Dropping commit`／`Dropping commits`（JetBrains 的 `Dropping {0,choice,1#commit|2#commits}…`），因為指令前面多了四個 `-c`。訊息區被擋住時顯示的指令仍是實際的參數。
+**單選也走同一條**：既有的 `dropArgs(hash)`（`--onto <雜湊>^ <雜湊>`）換成 `dropArgs(hashes, oldest)`，回傳 `{ args, env }`（`hashes` 只用在環境變數 `AIDEA_DROP`，`DROP_EDITOR` 放在 `GIT_SEQUENCE_EDITOR`）。帶著 `--empty=drop`，兩者對單一提交的結果相同（重放的都是 `<雜湊>..HEAD`，接在 `<雜湊>^` 上，之後變空的提交都略過，實測），但這樣單選也得到 `--no-update-refs` 與上面那些設定的保護，而且只有一條要測。字串與確認視窗不變；`Undo` 多一道受保護分支的檢查（D7）。狀態列的執行中說明從整串指令改成 `Running: Dropping commit…`／`Running: Dropping commits…`（JetBrains 的 `Dropping {0,choice,1#commit|2#commits}…`，前綴 `Running:` 沿用 `guarded`），因為指令前面多了四個 `-c`。訊息區被擋住時顯示的指令仍是實際的參數。
 
 **流程**：`dropFlow` 不變的骨架（鎖 → `editChecks` → `executeApply` → 顯示），`label` 單選是短雜湊（既有）、多選是 `<n> commits`（用在 `Stash Changes and Retry` 的 stash 說明）。
 
@@ -331,7 +336,7 @@ git 以 `sh -c '<值> "$@"' <值> <待辦清單的路徑>` 執行它（最後的
 1. 目前 HEAD 是 `branch` 而且雜湊是 `newHead`，`freshStart` 通過：不符合 `changed`；讀取失敗 `failed`。
 2. 受保護分支（JetBrains `checkUndoPossibility` 的 `findProtectedRemoteBranchContainingCommit`）：最舊被改寫的提交是 `git rev-list --reverse --first-parent <base>..<newHead>` 的第一行（`base` 是 `null` 時不帶 `<base>..`）；沒有任何一行時（例如只丟掉 HEAD）略過這一步。對它跑 `for-each-ref --format=%(refname:lstrip=2) --contains <它> refs/remotes`，經 `protectedIn`：在受保護分支裡就 `pushed`，帶分支名稱；讀取失敗 `failed`。`undoDrop` 用同一個函式（D6）。
 3. `oldHead` 與 `newHead` 的樹相同（防呆；兩個操作都不改樹）：不同就 `failed`，不動。
-4. 緊接著再確認一次第 1 步，然後 `git update-ref -m "agita: Undo" refs/heads/<branch> <oldHead> <newHead>`：結束碼 0 是完成；其餘照 D3 的表重讀，只看重讀的值（角色對調：先比 `newHead`，是 `newHead` 算沒有移動 `failed`，再比 `oldHead`，是 `oldHead` 算完成，第三個值或重讀失敗一律 `uncertain`，不報 `changed`）。`uncertain` 不重試、不回滾。回傳 `{ outcome: "done" }`、`{ outcome: "changed" | "pushed" | "failed", … }` 或 `{ outcome: "uncertain", current, failed }`（`current` 同 D4）。
+4. 緊接著再確認一次第 1 步，然後 `git update-ref -m "agita: Undo" refs/heads/<branch> <oldHead> <newHead>`：結束碼 0 是完成；其餘照 D3 的表重讀，只看重讀的值（角色對調：先比 `newHead`，是 `newHead` 算沒有移動 `failed`，再比 `oldHead`，是 `oldHead` 算完成，第三個值或重讀失敗一律 `uncertain`，不報 `changed`）。`uncertain` 不重試、不回滾。回傳 `{ outcome: "done" }`、`{ outcome: "changed" | "pushed" | "failed", … }` 或 `{ outcome: "uncertain", current, failed, rereadFailed }`（`current`、`rereadFailed` 同 D4）。
 
 工作目錄與索引都不碰，已暫存的修改照樣保留，所以不需要 `undoDrop` 那一道「有已暫存的修改就拒絕」（實測 `reset --keep` 在兩邊樹相同時仍會把索引改回提交的內容，只存在索引裡的版本會不見；這裡不用它）。
 
@@ -353,7 +358,7 @@ git 以 `sh -c '<值> "$@"' <值> <待辦清單的路徑>` 執行它（最後的
 
 ### D8 提交訊息視窗（`mods/aidea/messageview.js`，`view: "message"`）
 
-開法：`openOverlay({ mod: "aidea", kind: "window", key: "aidea-message", frame: "none", width: 600, height: 420, props })`；props `{ view: "message", token, title, label, message }`。與 `Git Reset` 視窗相同：只有標題列（標題與右上的 `Esc`）能拖，拖過之後依 key 記住位置（KI-57）。與 `ResetView` 不同的一點：標題列以下的內容 `on_mouse_down("left")` 只 `stop_propagation()`，不呼叫 `this.handle.focus()`，否則點輸入區會把焦點從 `Textarea` 搶走。
+開法：`openOverlay({ mod: "aidea", kind: "window", key: "aidea-message", frame: "none", width: 600, height: 420, props })`；props `{ view: "message", token, title, label, message }`。與 `Git Reset` 視窗相同：只有標題列（標題與右上的 `Esc`）能拖，拖過之後依 key 記住位置（KI-57）。與 `ResetView` 不同的一點是焦點：視窗根節點 `track_focus` 自己的焦點控制代碼，讓它可以被點中；根節點與標題列以下的內容都在 `on_mouse_down("left")` 時呼叫 `keepFocus`（立刻把焦點給 `Textarea`，60 ms 後再給一次），只有標題列以下的內容另外 `stop_propagation()`（根節點的按下要讓 Herdr 收到才能拖動視窗）。不這樣做，點標題列時沒有可聚焦的根節點，鍵盤會跑到後面的窗格（2026-12-16 實機看到）；而呼叫 `this.handle.focus()` 會把焦點從 `Textarea` 搶走。
 
 內容由上到下：標題；標籤（D4、D5）；多行輸入；右下 `Cancel` 與 `OK`。訊息超過 256 KiB 時輸入下方顯示 `The message is longer than 256 KB.`，`OK` 停用；整理後是空的（`cleanMessage` 結果是空字串）時 `OK` 停用（JetBrains `isOKActionEnabled = !comment.isBlank()`）。
 
@@ -362,7 +367,7 @@ git 以 `sh -c '<值> "$@"' <值> <待辦清單的路徑>` 執行它（最後的
 - `init` 裡 `TextareaState.new({ value: p.message })`（不能在 `render` 建立），`set_soft_wrap(true)`，元素用 `.flex_1()` 給高度（不給高度只有一行）。
 - 焦點與游標：`init` 裡 `state.focus()`，再 `set_selected_range({ start: 0, end: 0 })`（JetBrains 游標在開頭）；與 `ResetView` 一樣用 `cx.timer.after(120, …)` 再取一次焦點，防止視窗剛開時焦點被拿走。
 - `on("change")` 時 `cx.notify()`，讓 `OK` 的停用跟上。
-- 按鍵：`Enter` 是換行（交給 `Textarea`）；`Cmd+Enter` 是 `OK`；`Esc` 是 `Cancel`。`Textarea` 的 `submit` 事件帶修飾鍵（`InputEvent.secondary`、`shift`），哪個鍵觸發 `submit`、`Esc` 會不會被 `Textarea` 吃掉都沒有文件，tasks 的探針先確認：`submit` 帶 `secondary` 時當 `OK`；否則在視窗根節點的 `on_key_down` 收 `cmd-enter` 與 `escape`；`Textarea` 吃掉 `Esc` 時在根節點用 `capture_key_down`（有就用）或只留 `Cancel` 按鈕，結果記進 `docs/internals.md`。
+- 按鍵：`Enter` 是換行（交給 `Textarea`）；`Cmd+Enter` 是 `OK`；`Esc` 是 `Cancel`。實機探針（2026-12-16）的結果：`Enter`、`Shift+Enter`、`Cmd+Enter` 都先觸發 `change`（插入一個換行，`Cmd+Enter` 也一樣）、再觸發 `submit {secondary, shift}`，兩者同一毫秒、`change` 在前；`Cmd+Enter` 的 `submit` 是 `secondary === true`。所以 `OK` 的快捷鍵是 `submit` 且 `secondary === true`，訊息取最近一次 `change` 之前的值（視窗在每次 `change` 時記下前一個值），否則訊息中間多一個換行。`Esc` 沒有被 `Textarea` 吃掉，在視窗根節點的 `on_key_down` 收到 `"escape"`；`Enter` 類的鍵不會到根節點。gpui-kit 沒有 capture 階段的按鍵 handler，不需要。props 傳約 200 KiB 的訊息可以，`Textarea` 顯示正常。
 - 關閉時 `state.release()`。
 
 回答：`OK` 時 `setShared("aidea.message", { token, message: state.value(), at: Date.now() })` 並關閉；`Cancel`（含 `Esc`）寫 `{ token, message: null, at }` 並關閉，面板要靠它知道重新打開的視窗被取消、清掉草稿（D11）。面板的 `takeAnswers` 依 `pending.kind` 選 shared 鍵：`reset` 讀 `aidea.reset`，`reword`、`squash` 讀 `aidea.message`，其餘讀 `aidea.confirm`。答案的 `message` 是 `null`：當作 `Cancel`（`pending.reopened` 時經 D11 的 `clearDraft` 清掉草稿，連同訊息區上的 `Reopen Message…`，否則不做事）；不是字串也不是 `null`、或超過 256 KiB：當作沒有答案（`view.pending` 已清，不做事）。
@@ -374,7 +379,7 @@ shared 的值會存進 `shared.json` 並跨重啟保留，所以 `aidea.message`
 
 Herdr 在答案寫入之後、清掉之前結束時，訊息會留在 `shared.json` 裡，到下次有面板啟動才清掉（Risks）。
 
-shared 的大小：`herdr.d.ts` 與 Herdr 的 `AGENTS.md` 沒有寫上限，`shared.json` 是整份原子寫入；256 KiB 的上限同時也是這裡的保護。props 的大小同樣沒有文件，預設訊息超過 256 KiB 時仍照樣傳入（使用者要縮短才能按 `OK`）；實機以 200 KiB 的預設訊息試一次開窗（tasks）。
+shared 的大小：`herdr.d.ts` 與 Herdr 的 `AGENTS.md` 沒有寫上限，`shared.json` 是整份原子寫入；256 KiB 的上限同時也是這裡的保護。props 的大小同樣沒有文件，預設訊息超過 256 KiB 時仍照樣傳入（使用者要縮短才能按 `OK`）；實機以約 200 KiB 的預設訊息開窗成功（D8 的探針）。
 
 `cleanMessage(text)`（`git.js`）照 `git commit -F` 的預設整理（`whitespace`：不是在編輯器裡打的訊息就不刪註解行）：每行去掉結尾的空格、`\t`、`\r`（git 的 `isspace` 只認這幾個與 `\n`；實測 `git stripspace` 保留行尾的 `\v`、`\f`），連續的空行併成一行，去掉開頭與結尾的空行，結尾補一個換行；全部是空白時回傳空字串。`#` 開頭的行保留。`tests/gitflow.test.mjs` 對一組固定的輸入與 `git stripspace`（預設就是這個模式）逐字比對。這次的訊息一律整理後才交給 `commit-tree`；JetBrains 記憶體路徑是否整理沒有查到（Open Questions）。
 
@@ -388,7 +393,7 @@ shared 的大小：`herdr.d.ts` 與 Herdr 的 `AGENTS.md` 沒有寫上限，`sha
 - 腳本執行期間（`view.scripting`）點 `Edit Commit Message…`、`Squash Commits…`、`Drop Commits` 照舊只記 `view.pending`、不開視窗。
 - 等待（`idle`）多看 `view.preparing`（D4、D5 讀原訊息的那一段，以及 D11 `Reopen Message…` 讀目前 HEAD 的那一段，不是 `null` 就還在讀），讀完、`view.pending` 出現才算完成。
 - 快照的 `notice` 改成目前顯示的那一則：`gitactions.js` 匯出 `shownNotice(repo)`（`repo.notice ?? draftNotice(repo)`），`gitscript.js` 把它傳給 `scriptSnapshot` 的新參數 `notice`，不再由 `scriptSnapshot` 讀 `repo.notice`；`renderNotice`、`noticeButtons` 也經過它，所以失敗訊息關掉之後快照看得到 `Commit message not applied` 那一列與它的按鈕。
-- 快照多兩個欄位：`picked`（`pickedOf(repo)` 依清單順序的完整雜湊）；`question`：`view.pending` 是這個 repo 的問題時 `{ "kind": "reword" | "squash" | "rewordRoot" | "drop" | "reset" | "deleteBackup", "message": <提交訊息視窗的預設文字，其他是 null> }`，否則 `null`。`commit` 照舊是焦點。用來在實機確認壓縮的預設訊息。
+- 快照多兩個欄位（`scriptSnapshot` 多收 `pending` 與 `notice` 兩個參數）：`picked`（`pickedOf(repo)` 依清單順序的完整雜湊）；`question`：`view.pending` 是這個 repo 的問題時 `{ "kind": "reword" | "squash" | "rewordRoot" | "drop" | "reset" | "deleteBackup", "message": <提交訊息視窗的預設文字，其他是 null> }`，否則 `null`。`commit` 照舊是焦點。用來在實機確認壓縮的預設訊息。
 - `docs/internals.md` 12.12 補上步驟與欄位。
 
 ### D10 測試
@@ -402,26 +407,27 @@ shared 的大小：`herdr.d.ts` 與 Herdr 的 `AGENTS.md` 沒有寫上限，`sha
   - `cleanMessage` 對 `git stripspace` 逐字比對。
   - 丟提交：單選的既有案例全部照舊通過（中間、HEAD、衝突後 `Abort`、被修改擋住後以 `saved` 重做、條件已變）；多選：不相鄰的兩個、含 HEAD 的全部、停在衝突時 `rebaseProgress` 的 `controls` 為真並能 `Continue` 完成；上面列的每個使用者設定都打開時的結果（同 D6 的實測，含帶換行與 `exec` 的 `rebase.instructionFormat`：`exec` 沒有執行，`saved` 重試的路徑也是）；丟掉的提交讓之後的提交變成空的（單選與多選都略過、完成、沒有 `rebase-merge`），原本就是空的提交保留；雜湊對不到時什麼都沒變；`rebase.updateRefs=true` 時其他分支不動；`undoDrop` 對多選的結果、丟掉之後推到受保護分支（`pushed`）、只丟 HEAD 後推送（沒有被改寫的提交，照常復原）。
   - `editChecks`：每個 `reason`；`head: null`（重新打開時讀不到 HEAD）是 `changed`，丟提交不傳 `head` 時只比對分支名稱。
-- `tests/gitscript.test.mjs`：`with` 與 `message` 步驟（`null` 解析成 `{ message: null }`）、沒有等著的問題時的錯誤、`question` 欄位。
-- 面板（`gitactions.js`、`gitview.js`）與視窗（`messageview.js`）沒有單元測試：多選的修飾鍵由探針與 Kay 實機確認，其餘接線（含草稿與 `Reopen Message…`；不關失敗訊息、直接按它上面的 `Reopen Message…` 再送 `{ "message": null }` 之後，快照的 `notice` 仍是那則失敗訊息、`buttons` 沒有 `Reopen Message…`；有操作進行中時 `Reopen Message…` 照樣開窗）由 git-script 在丟棄式 repo 上走過，視窗由 Kay 手動確認並在 `pixel-hq` 的複製品上看位置與大小。
+- `tests/gitscript.test.mjs`：`with` 與 `message` 步驟（`null` 解析成 `{ message: null }`）、`question` 欄位。沒有等著的問題時的兩句錯誤由 `gitscript.js` 產生，測試檔只匯入 `git.js`，所以由實機的 git-script 確認。
+- 面板（`gitactions.js`、`gitview.js`）與視窗（`messageview.js`）沒有單元測試：多選的修飾鍵由探針與 Kay 實機確認，其餘接線（含草稿與 `Reopen Message…`；不關失敗訊息、直接按它上面的 `Reopen Message…` 再送 `{ "message": null }` 之後，快照的 `notice` 仍是那則失敗訊息、`buttons` 沒有 `Reopen Message…`；有操作進行中時 `Reopen Message…` 照樣開窗）由 git-script 在丟棄式 repo 上走過，視窗由 Kay 手動確認，並在 `pixel-hq` 上看位置與大小。
 
 ### D11 失敗時留下訊息（草稿）
 
 Kay 2026-12-15 決定。JetBrains 的對話框在檢查不通過時不關，打好的訊息不會丟；這裡按 `OK` 視窗就關了（D8：視窗不執行 git），改用草稿達到同樣的效果。
 
-- **什麼時候留**：`rewordFlow`、`squashFlow` 的結果不是 `done` 就留：面板被鎖住（D4 第 0 步）、`changed`、其他拒絕（受保護、之後有合併提交、git 版本與 hook 等）、`failed`（簽章失敗、逐一比對不符、寫不了暫存檔、`commit-tree` 失敗）、`uncertain`。留的是視窗交回來的原文（`cleanMessage` 之前的），重新打開時與按 `OK` 時看到的相同。
-- **放哪裡**：`repo.draft = { kind: "reword" | "squash", message, request, title, label }`，`request` 是原本的請求（分支、HEAD、`hash` 或 `hashes`）。只在記憶體：不寫 shared（D8 的清理規則會清掉過了 20 秒的 `aidea.message`），也不寫 localStorage。每個 repo 有自己的 `repo` 物件，不同 repo 的草稿不互蓋；同一個 repo 只留一份，新的失敗蓋掉舊的。面板重新載入（含安裝）或 Herdr 關掉時草稿就沒有了（Risks）。面板一直開著時草稿不會因為切換 repo 而不見：`GitView.show` 淘汰 repo 物件（`MAX_WORKSPACES` 是 8）時保留的集合改由 `git.js` 的純函式 `repoKeep(repos, { busyRoot, pendingRoot })` 算，在既有的 `r.smart`、執行中、`pending` 之外加上 `r.draft`；草稿清掉之後下一次 `show` 就照常可以淘汰。
+- **什麼時候留**：`rewriteFlow` 的結果不是 `done` 就留：面板被鎖住（D4 第 0 步）、`changed`、其他拒絕（受保護、之後有合併提交、git 版本與 hook 等）、`failed`（簽章失敗、逐一比對不符、寫不了暫存檔、`commit-tree` 失敗）、`uncertain`。留的是視窗交回來的原文（`cleanMessage` 之前的），重新打開時與按 `OK` 時看到的相同。
+- **放哪裡**：`repo.draft = { kind: "reword" | "squash", message, request, title, label, action }`，`request` 是原本的請求（分支、HEAD、`hash` 或 `hashes`）；`action` 是 `Reopen Message…` 按鈕的處理函式（`shownNotice(repo)` 拿不到 `view`，按鈕要自己帶它）。只在記憶體：不寫 shared（D8 的清理規則會清掉過了 20 秒的 `aidea.message`），也不寫 localStorage。每個 repo 有自己的 `repo` 物件，不同 repo 的草稿不互蓋；同一個 repo 只留一份，新的失敗蓋掉舊的。面板重新載入（含安裝）或 Herdr 關掉時草稿就沒有了（Risks）。面板一直開著時草稿不會因為切換 repo 而不見：`GitView.show` 淘汰 repo 物件（`MAX_WORKSPACES` 是 8）時保留的集合改由 `git.js` 的純函式 `repoKeep(repos, { busyRoot, pendingRoot })` 算，在既有的 `r.smart`、執行中、`pending` 之外加上 `r.draft`；草稿清掉之後下一次 `show` 就照常可以淘汰。
 - **按鈕**：留下草稿的那則失敗訊息多一個按鈕 `Reopen Message…`（`actions` 裡的 `{ id: "reopen", label: "Reopen Message…", safe: true, … }`；`uncertain` 也有；完成以外的結果都沒有 `Undo`，不會擠在一起；D4 第 0 步被鎖住時經 `refusedWhileLocked` 的 `actions` 帶上）。那則訊息被關掉或被別的訊息換掉之後，只要 `repo.draft` 還在而 `repo.notice` 是 `null`，訊息區就顯示一列 `Commit message not applied`（`info`，`closable: false`，沒有 `✕`：它不存在 `repo.notice`，`✕` 清掉 `repo.notice` 之後同一列會馬上再畫出來，是沒有作用的按鈕）帶同一個按鈕，草稿不會因為關掉訊息而拿不回來。`noticeButtons`、`renderNotice` 與 git-script 的快照都經過 `shownNotice(repo)`（`repo.notice ?? draftNotice(repo)`，D9），所以兩者 git-script 都看得到、按得到。不自動開窗。按鈕的處理函式開頭先看 `repo.draft`，已經是 `null` 就不做事（防呆；正常情況下 `clearDraft` 已經把按鈕拿掉）。
 - **`Reopen Message…` 標 `safe: true`**：按下只讀 HEAD、開視窗，不寫 repo；所以有操作進行中或備份待處理時仍能按，使用者隨時可以複製草稿或按 `Cancel` 丟掉它。按 `OK` 之後照樣經過 D4 第 0 步，被鎖住時拒絕。面板正在執行別的操作（`busy`）時照 `noticeDisabled` 的既有規則停用。開視窗的條件因此也只看 `view.busy`，不用 `locked(view, repo)`（它含 `inProgress` 與 `repo.smart`，用了會讓按得下去的按鈕在有操作進行中時點了沒反應）。
-- **重新打開**：與 D4 第 2 步共用 `view.prepareSeq`／`view.preparing`：開始時序號加一、記下 `seq`、`view.preparing = seq`；先讀目前的分支與 HEAD（非同步）；`finally` 只在 `view.preparing === seq` 時清成 `null`；開視窗的條件是 `view.prepareSeq === seq`、`view.pending` 是空的、`view.busy` 是空的（與 `safe: true` 一致，不是 D4 第 2 步的 `locked`），連點兩次、讀的途中點了別的項目、或期間開始了別的操作，這次就不開。git-script 的等待因此會等到 `view.pending` 出現（D9）。開視窗照 `ask` 的規則（git-script 執行中只記 `view.pending`）。讀到的 HEAD 是分支：`view.pending = { kind: draft.kind, token, root, request: { ...draft.request, head: <目前的 HEAD 雜湊> }, reopened: true, at }`；HEAD 分離或讀取失敗：照樣開窗，`request.head` 是 `null`，讓使用者複製文字或按 `Cancel` 丟掉草稿，按 `OK` 時 `editChecks` 第 1 步回 `changed`，草稿留著。以草稿的標題、標籤、訊息開提交訊息視窗。對象（`hash`／`hashes`）與分支照草稿原本的，不看面板現在選了什麼；目前分支已經不是原本的分支時，按 `OK` 由 `editChecks` 第 1 步回 `changed`，不會改到別的分支。
-- **按 `OK`**：走第一次的同一條流程（`rewordFlow`／`squashFlow`），`editChecks` 對重新打開時讀到的 HEAD 與原本的選取重跑全部檢查（D3），不沿用失敗那次的結果，也不是把舊請求的 HEAD 換成現在的就直接執行。成功就清掉草稿；又失敗就換成這次打的訊息，照樣有 `Reopen Message…`。
+- **重新打開**：與 D4 第 2 步共用 `view.prepareSeq`／`view.preparing`：開始時序號加一、記下 `seq`、`view.preparing = seq`；先讀目前的分支與 HEAD（非同步）；`finally` 只在 `view.preparing === seq` 時清成 `null`；開視窗的條件是 `view.prepareSeq === seq`、沒有開著的提交訊息視窗（`messageOpen(view)`，同 D4 第 2 步）、`view.busy` 是空的（與 `safe: true` 一致，不是 D4 第 2 步的 `locked`），連點兩次、讀的途中點了別的項目、已經有提交訊息視窗開著、或期間開始了別的操作，這次就不開。git-script 的等待因此會等到 `view.pending` 出現（D9）。開視窗照 `ask` 的規則（git-script 執行中只記 `view.pending`）。讀到的 HEAD 是分支：`view.pending = { kind: draft.kind, token, root, request: { ...draft.request, head: <目前的 HEAD 雜湊> }, reopened: true, at }`；HEAD 分離或讀取失敗：照樣開窗，`request.head` 是 `null`，讓使用者複製文字或按 `Cancel` 丟掉草稿，按 `OK` 時 `editChecks` 第 1 步回 `changed`，草稿留著。以草稿的標題、標籤、訊息開提交訊息視窗。對象（`hash`／`hashes`）與分支照草稿原本的，不看面板現在選了什麼；目前分支已經不是原本的分支時，按 `OK` 由 `editChecks` 第 1 步回 `changed`，不會改到別的分支。
+- **視窗開著時問題被換掉**：提交訊息視窗開著時，面板又問了別的問題（`ask` 把 `view.pending` 換成新問題）時，原本的 `view.pending` 不丟，改放進 `view.orphaned`，所以那個視窗按 `OK` 的訊息不會無聲消失。`GitView.takeOrphan`（在 `tick` 裡，先於 `aidea.message` 的清理）讀 `aidea.message`，由 `git.js` 的純函式 `orphanAnswer(orphaned, answer, now)` 判斷（代號要與 `orphaned.token` 相同）：`OK` 的字串答案（不超過 256 KiB）回 `"draft"`，把訊息經 `answerOrphaned` 留成草稿（`keepDraft`），不執行；`Cancel`（`message: null`）或不合格的值回 `"discard"`，丟掉，這個視窗是重新打開的就清掉草稿；答案已過 20 秒（`MESSAGE_TTL`）回 `"expire"`，連同這個 `view.orphaned` 一起忘掉。`ask` 在 git-script 執行中（`view.scripting`）不開窗，所以不產生 `view.orphaned`。`view.orphaned` 還在時視為有提交訊息視窗開著（`messageOpen`），不會再開第二個。
+- **按 `OK`**：走第一次的同一條流程（`rewriteFlow`），`editChecks` 對重新打開時讀到的 HEAD 與原本的選取重跑全部檢查（D3），不沿用失敗那次的結果，也不是把舊請求的 HEAD 換成現在的就直接執行。成功就清掉草稿；又失敗就換成這次打的訊息，照樣有 `Reopen Message…`。
 - **選取已經不成立**（例如原本的提交在終端機被改寫，不在目前分支的歷史裡；HEAD 分離、讀不到 HEAD 也是）：視窗照樣打開，`OK` 不另外停用；使用者可以在輸入區選取、複製文字，按 `Cancel` 丟掉草稿。按 `OK` 時由 `editChecks` 拒絕並說明原因，草稿留著。選這個做法是因為視窗不執行 git（D8），要停用 `OK` 得在開窗前另跑一次查詢，按 `OK` 之後還是要再查一次。
 - **清掉**：只有兩種：重新打開後的操作成功；重新打開的視窗按 `Cancel`（含 `Esc`，答案 `message: null`，D8）。第一次打開的視窗按 `Cancel` 不碰草稿；同一個 repo 另外做的改訊息或壓縮成功，也不清掉別的草稿。兩種都經過 `gitactions.js` 的 `clearDraft(repo)`：`repo.draft = null`，再把 `repo.notice` 換成 `git.js` 的純函式 `withoutAction(repo.notice, "reopen")` 的結果（`notice` 是 `null` 或沒有這個按鈕時原樣回傳；有的話回傳去掉它的新物件，標題、內文、其他按鈕與 `closable` 不變）。使用者沒有關掉失敗訊息就直接按它上面的 `Reopen Message…`、再按 `Cancel` 時，失敗訊息留著可以讀，但不再有點了沒作用的 `Reopen Message…`；`repo.notice` 本來就是 `null` 時，`draftNotice` 因為草稿已清而不再畫出那一列。成功時新的完成訊息本來就會換掉 `repo.notice`，仍照樣經過 `clearDraft`。
 
 ## Risks / Trade-offs
 
-- [修飾鍵的事件順序沒有文件] → 第一組任務是探針；兩個備案與「做不到時只交 `Edit Commit Message…`」都寫在 D1。
-- [`Textarea` 的按鍵（`Enter`、`Cmd+Enter`、`Esc`）沒有文件] → 探針確認，D8 寫了每種結果的做法。
+- [修飾鍵的事件順序沒有文件] → 實機探針確認外層 `on_mouse_down` 在 `on_item_click` 之前、修飾鍵取按下那一刻的（D1）；之後若 gpui-kit 改了順序，多選的點擊會錯，要重做探針。
+- [`Textarea` 的按鍵（`Enter`、`Cmd+Enter`、`Esc`）沒有文件] → 探針確認了每個鍵的事件順序，D8 照它處理；`Cmd+Enter` 會先插入一個換行，所以 `OK` 取最近一次 `change` 之前的值。若 gpui-kit 改了這個順序，訊息裡會多或少一個換行。
 - [改寫一個很舊的提交要重做它之後的每個提交，每個三個 git 指令] → 幾百個提交要幾秒，狀態列顯示 `Running: Rewording…`；受保護分支的限制讓這種情況少見。沒有上限。
 - [notes 與 `post-rewrite` hook 在分支移動之後才跑，可能失敗] → 不回滾（git 也不看 `post-rewrite` 的結束碼），完成訊息說明哪一個失敗並附原文，`Undo` 照樣有（D3）。hook 跑超過 `OP_TIMEOUT` 會被中止，可能只做了一部分。
 - [git 早於 2.40 沒有 `--to-stdin`] → 有生效的 `post-rewrite` hook 時動手前拒絕，說明要 2.40 以上；Husky、Lefthook 這類工具放的 hook 也算，用舊版 git 的人在這種 repo 不能改訊息與壓縮。沒有 hook 時照常，notes 照樣複製。
@@ -459,3 +465,20 @@ Kay 2026-12-15 決定。JetBrains 的對話框在檢查不通過時不關，打�
 - 審查第一輪 2026-12-15（Antigravity、Codex，唯讀）：Antigravity 6 Important、1 Minor，Codex 6 Important、2 Minor。採納：選取的形狀改由已載入的父提交同步算，不相鄰時沒有 `oldest`／`newest`，丟提交不算 `chain`（D2、D3）；讀原訊息的標記改成序號，避免舊的讀取清掉新的標記或開出過期的視窗（D4、D5、D9）；作者行不是 UTF-8 時拒絕（D3）；移動分支前再確認 HEAD 與進行中的操作，保證縮成分支自己的比對交換（D3、D7）；`update-ref` 結果不明時重讀分支（D3、D7）；丟提交加 `--empty=drop` 與 `-c rebase.instructionFormat=%s`，`DROP_EDITOR` 遇到 `pick` 以外的指令就放棄（D6）；`cleanMessage` 只去空格、`\t`、`\r`（D8）；壓縮預設訊息的兩個空行存進提交是一個，規格照實寫（D5）；`aidea.message` 沒人接時的清理（D8）；三個操作的 `Undo` 都查受保護分支，照 JetBrains（D6、D7）；D0 補上確認按鈕的差異、詳情欄改標未查證；視窗內容不搶 `Textarea` 的焦點（D8）；`amend!` 去掉標題後的空行（D5）；git-script 多選的等待條件（D9）；降級時只跳過多選的選單（tasks）。未採納：Antigravity 說 `commit-tree -m` 會把 `\r\n` 與行中的 `\r` 轉成 `\n`，實測 git 2.50.1 逐位元組保留（`hello\r\nworld\r\n`、`a\rb\n`、`a\r\n` 讀回都相同），所以 `rewriteBlock` 不擋 `\r`。審查提出、由 Kay 決定的兩個問題（失敗時留草稿、notes 與 `post-rewrite` hook）已決定，見上面兩條「已決定」。
 - 審查第二輪 2026-12-15（Antigravity、Codex，唯讀）：兩者都是 0 Critical、3 Important；Antigravity 另有 1 Minor（4 點）。採納：`Reopen Message…` 讀目前 HEAD 與 D4 第 2 步共用 `view.prepareSeq`／`view.preparing`，git-script 的等待與連點不會競態（D11、D9）；HEAD 分離或讀不到 HEAD 時 `Reopen Message…` 照樣開窗（`head: null`），讓人複製或 `Cancel`，按 `OK` 由 `editChecks` 拒絕、草稿留著，`Commit message not applied` 那一列 `closable: false`，`Reopen Message…` 標 `safe: true`（D3、D11）；舊版 git 檢查 `post-rewrite` hook 失敗封閉，只有結束碼 1 算沒有 hook，其他是 `failed`（D3）；有草稿的 repo 不被 `GitView.show` 淘汰（`repoKeep`），清掉草稿後解除（D11）；D4 第 0 步被鎖住時 `refusedWhileLocked` 帶上 `Reopen Message…`（D4）；`rewordCommit`／`squashCommits` 的請求帶 `token`，合併提交 HEAD 的 `base` 是 `parents[0]`（D3、D4、D5）；測試版的 `sh` 帶與 `makeRun` 相同的隔離環境（D3）；接到答案後只在 shared 的值仍是同一份（`token`、`at` 相同）時清掉，過期清理對再讀到的值判斷（`clearIfSame`、`messageSweep`，D8）；`update-ref` 沒有回報成功時只看重讀的值，第三個值一律 `uncertain`，訊息列出三個雜湊並說明 notes 與 hook 沒有執行，`changed` 不再來自 `update-ref`，`Undo` 同一條規則，補上 `reference-transaction` hook 的真 repo 測試（D3、D4、D7、D10）。Antigravity 以原始位元組重測後撤回第一輪 `commit-tree -m` 會轉換 `\r\n` 的說法（第一輪是 Python `text=True` 的 universal newlines 造成的誤判），與上一條的實測一致。
 - 審查第三輪 2026-12-15（Antigravity，唯讀，範圍限定）：0 Critical、2 Important、1 Minor，已修：`Reopen Message…` 開窗只看 `view.busy`、不用含 `inProgress` 的 `locked`，與 `safe: true` 一致（D4、D11）；清掉草稿時經 `clearDraft` 與 `withoutAction` 一併拿掉訊息區上的 `Reopen Message…`（D8、D11、D10）；快照的 `notice` 經 `shownNotice`，回傳帶 `current` 與 `updateRef`，`update-ref` 沒有回報成功時先比原本的 HEAD 再比新 HEAD（`Undo` 先比 `newHead`），`clearIfSame` 檢查接到的答案的 `token`、`at` 型別，git-script 的取消交 `{ message: null }`（D3、D4、D5、D7、D8、D9、D10）。
+- 收尾審查留下、這次沒有處理的小項目（程式內部，不影響行為，之後有機會再整理）：
+  - `repoKeep` 在 `root` 與 `busyRoot` 都是 `undefined` 時會保留 `root` 是 `undefined` 的 repo。
+  - `gitflow.js` 裡改寫後比對不符的判斷有兩處重複的三元式；失敗的 `failed.command` 已由 `shownArg` 截短，不另處理。
+  - 失敗指令的參數很長時（含整則訊息）由 `shownArg` 截短；它的截短門檻（超過 80 字或含換行就截成前 60 字加 `…`）沒有測試。
+  - `messageview.js` 的 `current`／`previous` 由 `p.message` 初始化，不是讀 `Textarea` 的狀態。
+  - `pickedInOrder` 與 `scriptSnapshot` 各排一次選取的順序，重複；`askSelection` 與 `askAncestry` 的單選分支各有一份相似的查詢。
+  - `empty` 的拒絕（整理後訊息是空的）只有標題、沒有說明行；要加說明行得有新字串，需 Kay 同意。
+  - `herdr-app check` 的 stranded script tasks 警告在這次之前就有。
+  - `Cmd+Enter` 在不能確定的情況下會留下一個換行（`OK` 取最近一次 `change` 之前的值，D8，但這個做法沒有涵蓋所有情況）。
+  - 訊息沒有改變時仍然重做整條鏈、換掉每個提交；JetBrains 怎麼處理沒有查。
+  - 新舊 HEAD 相同時，完成後的 `Undo` 沒有作用。
+  - `request.head` 是面板最後讀到的 `repo.head`，可能比 git 實際的 HEAD 落後一次輪詢；落後時按 `OK` 由 `editChecks` 回 `changed`，草稿留著。
+  - 被取代的訊息視窗（`view.orphaned`）的 repo 不在 `repoKeep` 裡：視窗開著時連切九個 repo 才會丟訊息。
+  - 訊息視窗開著時跑 git-script，視窗的 `OK` 沒有人接。
+- 實機 2026-12-16：Task 7 的 git-script 與 Kay 的手動清單都通過；`Cmd+W` 關不掉提交訊息視窗；沒有實機試過的：linked worktree（git-script 讀不到 `.git` 檔，靠 `gitflow.test.mjs`）、舊版 git、超過 256 KB 的提示、被取代的視窗按 `OK`。
+- tasks 7.4：Kay 2026-12-16 決定免做 `pixel-hq` 複製品與 `main` 那一輪（實機驗證就在 `pixel-hq` 本尊上做；提交訊息視窗不屬於 layout）；`main` 上沒有實機看過。
+- 切 layout 會關掉視窗而不寫答案：這時 `view.pending`／`view.orphaned` 會擋住之後的提交訊息視窗直到面板重新載入（`docs/spec.md` GP-151）；解法要新字串，待 Kay 決定。

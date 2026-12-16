@@ -40,4 +40,4 @@
 - [ ] 7.1 `node --test tests/*.test.mjs` 與 `bash tests/install.test.sh` 全綠；`herdr-app check ~/.config/herdr-app/mods/aidea`
 - [x] 7.2 丟棄式 repo 上用 git-script 走主要路徑（安裝前先問 Kay）：多選的四種點法與快照的 `picked`；右鍵在選取裡外；改中間、HEAD、第一個提交的訊息與 `Undo`；壓縮的預設訊息（快照的 `question`）、完成與 `Undo`；不相鄰時 `Squash Commits…` 停用；`Drop Commits` 的確認、完成訊息、停在衝突時的 `Continue`、`Undo`；單選 `Drop Commit` 的既有腳本照舊通過；視窗開著時在終端機做新的提交再按 `OK`，訊息區有 `Reopen Message…`，按了之後快照的 `question.message` 是剛才打的訊息，再按 `OK` 完成、草稿清掉；再做一次失敗，不關失敗訊息直接按它上面的 `Reopen Message…`、送 `{ "message": null }`，快照的 `notice` 仍是失敗訊息而 `buttons` 沒有 `Reopen Message…`；有停在衝突的 merge 時按 `Reopen Message…` 照樣開窗；repo 放一個把參數與 stdin 寫進檔案的 `post-rewrite` hook、設 `notes.rewriteRef`，改訊息與壓縮後檢查 hook 的輸出與 note；結果寫回 `docs/spec.md`
 - [x] 7.3 Kay 手動確認：cmd／shift 點擊、提交訊息視窗的打字、換行、`Cmd+Enter`、`Esc`、拖曳與記住位置、`OK` 的停用
-- [ ] 7.4 在 `pixel-hq` 的複製品上確認多選、選單與提交訊息視窗的位置與大小（複製品用完刪掉）；在 Herdr 預設的 `main` layout 上開一次提交訊息視窗
+- [x] 7.4 在 `pixel-hq` 的複製品上確認多選、選單與提交訊息視窗的位置與大小（複製品用完刪掉）；在 Herdr 預設的 `main` layout 上開一次提交訊息視窗（Kay 2026-12-16 決定免做這一輪：實機驗證就在 `pixel-hq` 本尊上做，這次沒有新增 layout 節點；`main` 上沒有實機看過，列在 `docs/spec.md` KI-73）
