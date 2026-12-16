@@ -21,14 +21,14 @@
 
 ## 5. 面板（`mods/aidea/gitview.js`、`mods/aidea/gitactions.js`、`mods/aidea/gitscript.js`）
 
-- [ ] 5.1 多選：1.2 選定的修飾鍵做法、`clickCommit(repo, hash, cx, mods)` 經 `pickClick`、列的底色、詳情欄的 `<n> commits selected`、`loadLog` 從頭重讀時 `pickRetain`（design D1）
-- [ ] 5.2 右鍵：在選取裡保留、在選取外先改成只選那一列；`menuTarget` 帶 `hashes`；`queryAncestry` 接受雜湊陣列（四個指令、同一套快取與 `ancestryGen`）（design D1、D2）
-- [ ] 5.3 選單（design D2）：單選：`Edit Commit Message…` 的位置與停用原因，其餘項目不變；多選（1.2 降級時不做）：項目與順序、前五項停用、`Drop Commits` 與 `Squash Commits…` 的原因（`selectionShape` 由已載入的父提交同步算）
-- [ ] 5.4 `Edit Commit Message…`：第一個提交的確認（`rewordRoot`）、讀原訊息（`view.prepareSeq`／`view.preparing` 的序號規則）、開視窗、`takeAnswers` 讀 `aidea.message`、`afterRender` 裡再讀一次、`clearIfSame` 成立才清成 `null`、`init` 與 `tick` 對再讀的值重跑 `messageSweep` 才清掉沒人接的過期答案、`rewordFlow`（`io` 由 `gitactions.js` 提供 `sh` 與 `writeTextFile`）、各種結果的訊息（含 `uncertain` 的三個雜湊與 notes、hook 沒有執行那一行、notes 或 hook 失敗時的 `error` 完成訊息、git 版本與 hook 的拒絕）、`Undo`（含 `pushed`）（design D3、D4、D7、D8）
-- [ ] 5.5 `Squash Commits…`：讀各提交的訊息、`squashMessage`、開視窗、`squashFlow`、各種結果的訊息（同 5.4）、`Undo`（design D3、D5、D7）
-- [ ] 5.6 `Drop Commits`：確認視窗的單複數、`request.hashes`、`dropFlow` 用新的 `dropArgs` 與環境變數、`label`、狀態列的 `Dropping commit(s)`、`showDropped` 的標題與最多 10 行主旨、`Could not Drop Commits`、`Undo` 的資料帶 `base` 與受保護分支被擋時的訊息；單選的字串與行為不變（design D6、D7）
-- [ ] 5.7 git-script：`commit` 的 `with`、`menu: "commit"` 以選取為目標並等多選的查詢（答案不是 `undefined` 就算回來）、`message` 步驟、`confirm` 回答 `rewordRoot`、`message: null` 交給 `answerPending` 的是 `{ message: null }`、`idle` 看 `view.preparing`（含 `Reopen Message…` 讀 HEAD 的那一段）、快照的 `picked` 與 `question`、快照的 `notice` 由 `shownNotice(repo)` 傳入 `scriptSnapshot`（design D8、D9）
-- [ ] 5.8 草稿：完成以外的結果把原文存進 `repo.draft`（含 D4 第 0 步：`refusedWhileLocked` 的 `actions` 帶上按鈕）、失敗訊息的 `Reopen Message…`（`safe: true`）、`repo.notice` 是 `null` 時的 `Commit message not applied` 列（`closable: false`，`noticeButtons`、`renderNotice` 與 git-script 的快照經 `shownNotice(repo)`）、重新打開（與 D4 第 2 步共用 `view.prepareSeq`／`view.preparing`、`ask` 的規則、開窗條件只看 `view.busy` 而不用 `locked`，有操作進行中時照樣開窗、處理函式在 `repo.draft` 是 `null` 時不做事、讀目前的 HEAD，HEAD 分離或讀不到時以 `head: null` 照樣開窗、`pending.reopened`）、成功或重新打開的視窗 `Cancel` 時經 `clearDraft` 清掉，連同 `repo.notice` 上的 `Reopen Message…`（`withoutAction`）、`GitView.show` 的淘汰改用 `repoKeep`（有草稿的 repo 不淘汰）（design D4、D11）
+- [x] 5.1 多選：1.2 選定的修飾鍵做法、`clickCommit(repo, hash, cx, mods)` 經 `pickClick`、列的底色、詳情欄的 `<n> commits selected`、`loadLog` 從頭重讀時 `pickRetain`（design D1）
+- [x] 5.2 右鍵：在選取裡保留、在選取外先改成只選那一列；`menuTarget` 帶 `hashes`；`queryAncestry` 接受雜湊陣列（四個指令、同一套快取與 `ancestryGen`）（design D1、D2）
+- [x] 5.3 選單（design D2）：單選：`Edit Commit Message…` 的位置與停用原因，其餘項目不變；多選（1.2 降級時不做）：項目與順序、前五項停用、`Drop Commits` 與 `Squash Commits…` 的原因（`selectionShape` 由已載入的父提交同步算）
+- [x] 5.4 `Edit Commit Message…`：第一個提交的確認（`rewordRoot`）、讀原訊息（`view.prepareSeq`／`view.preparing` 的序號規則）、開視窗、`takeAnswers` 讀 `aidea.message`、`afterRender` 裡再讀一次、`clearIfSame` 成立才清成 `null`、`init` 與 `tick` 對再讀的值重跑 `messageSweep` 才清掉沒人接的過期答案、`rewordFlow`（`io` 由 `gitactions.js` 提供 `sh` 與 `writeTextFile`）、各種結果的訊息（含 `uncertain` 的三個雜湊與 notes、hook 沒有執行那一行、notes 或 hook 失敗時的 `error` 完成訊息、git 版本與 hook 的拒絕）、`Undo`（含 `pushed`）（design D3、D4、D7、D8）
+- [x] 5.5 `Squash Commits…`：讀各提交的訊息、`squashMessage`、開視窗、`squashFlow`、各種結果的訊息（同 5.4）、`Undo`（design D3、D5、D7）
+- [x] 5.6 `Drop Commits`：確認視窗的單複數、`request.hashes`、`dropFlow` 用新的 `dropArgs` 與環境變數、`label`、狀態列的 `Dropping commit(s)`、`showDropped` 的標題與最多 10 行主旨、`Could not Drop Commits`、`Undo` 的資料帶 `base` 與受保護分支被擋時的訊息；單選的字串與行為不變（design D6、D7）
+- [x] 5.7 git-script：`commit` 的 `with`、`menu: "commit"` 以選取為目標並等多選的查詢（答案不是 `undefined` 就算回來）、`message` 步驟、`confirm` 回答 `rewordRoot`、`message: null` 交給 `answerPending` 的是 `{ message: null }`、`idle` 看 `view.preparing`（含 `Reopen Message…` 讀 HEAD 的那一段）、快照的 `picked` 與 `question`、快照的 `notice` 由 `shownNotice(repo)` 傳入 `scriptSnapshot`（design D8、D9）
+- [x] 5.8 草稿：完成以外的結果把原文存進 `repo.draft`（含 D4 第 0 步：`refusedWhileLocked` 的 `actions` 帶上按鈕）、失敗訊息的 `Reopen Message…`（`safe: true`）、`repo.notice` 是 `null` 時的 `Commit message not applied` 列（`closable: false`，`noticeButtons`、`renderNotice` 與 git-script 的快照經 `shownNotice(repo)`）、重新打開（與 D4 第 2 步共用 `view.prepareSeq`／`view.preparing`、`ask` 的規則、開窗條件只看 `view.busy` 而不用 `locked`，有操作進行中時照樣開窗、處理函式在 `repo.draft` 是 `null` 時不做事、讀目前的 HEAD，HEAD 分離或讀不到時以 `head: null` 照樣開窗、`pending.reopened`）、成功或重新打開的視窗 `Cancel` 時經 `clearDraft` 清掉，連同 `repo.notice` 上的 `Reopen Message…`（`withoutAction`）、`GitView.show` 的淘汰改用 `repoKeep`（有草稿的 repo 不淘汰）（design D4、D11）
 
 ## 6. 文件
 
