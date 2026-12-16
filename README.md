@@ -20,7 +20,7 @@
 
 - 分支樹、提交清單、提交詳情與每個檔案的 diff。
 - 切換分支、從分支或提交建立新分支、`Fetch`；有未提交的修改時提供 Smart Checkout；被修改擋住時也可以 `Force Checkout`（丟掉修改，但先留一份備份）。
-- 提交清單可以多選（cmd 點加入或移出、shift 點選範圍）。提交的右鍵選單有 `Reset Current Branch to Here…`（`Soft`、`Mixed`、`Hard`、`Keep` 四種模式的 `Git Reset` 視窗）、`Edit Commit Message…`（改一個提交的訊息）、`Squash Commits…`（把相鄰的幾個提交併成一個）與 `Drop Commit`／`Drop Commits`（丟掉一個或好幾個提交），完成後都可以 `Undo`。改訊息與壓縮不碰工作目錄與索引，有未提交的修改也能做；訊息在獨立的視窗裡編輯（`Cmd+Enter` 確定、`Esc` 取消），失敗時打好的訊息會留成草稿，訊息區的 `Reopen Message…` 可以重新打開（草稿只在記憶體，面板重新載入就沒有了）。已經推到遠端 `main` 或 `master` 的提交不能改。`Hard` 重設與 `Force Checkout` 丟掉的修改留在 `refs/aidea/discarded/`，面板頂端有 `Restore Changes` 與 `Delete Backup`；目標會覆蓋未追蹤的檔案時直接拒絕。
+- 提交清單可以多選（cmd 點加入或移出、shift 點選範圍）。提交的右鍵選單有 `Reset Current Branch to Here…`（`Soft`、`Mixed`、`Hard`、`Keep` 四種模式的 `Git Reset` 視窗）、`Edit Commit Message…`（改一個提交的訊息）、`Squash Commits…`（把相鄰的幾個提交併成一個）與 `Drop Commit`／`Drop Commits`（丟掉一個或好幾個提交），完成後可以 `Undo`（丟提交只在一次乾淨完成時才有 `Undo`，結果無法確定或修改還在備份裡等著處理時沒有）。改訊息與壓縮不碰工作目錄與索引，有未提交的修改也能做；訊息在獨立的視窗裡編輯（`Cmd+Enter` 確定、`Esc` 取消），失敗時打好的訊息會留成草稿，訊息區的 `Reopen Message…` 可以重新打開（草稿只在記憶體，面板重新載入就沒有了）。已經推到遠端 `main` 或 `master` 的提交不能改。`Hard` 重設與 `Force Checkout` 丟掉的修改留在 `refs/aidea/discarded/`，面板頂端有 `Restore Changes` 與 `Delete Backup`；目標會覆蓋未追蹤的檔案時直接拒絕。
 - 遠端分支 `Checkout` 時，同名的本地分支有遠端沒有的提交，會問 `Rebase onto Remote`、`Drop Local Commits` 或 `Cancel`。
 - cherry-pick、revert、merge，以及進行到一半時的 `Continue`、`Skip`、`Abort`。
 - 衝突檔案可以整個選一邊，或打開三欄的合併視窗逐塊處理。
@@ -122,7 +122,7 @@ Herdr 那邊的檔案或快捷鍵如果被手動改過，腳本會停下來（�
 ## 開發
 
 ```sh
-node --test tests/*.test.mjs   # 邏輯與 git 流程的測試，約 7 分鐘
+node --test tests/*.test.mjs   # 邏輯與 git 流程的測試，約 6 分鐘
 bash tests/install.test.sh     # 安裝腳本的測試
 ```
 
