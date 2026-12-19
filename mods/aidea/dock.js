@@ -20,6 +20,14 @@ export function panelState(tree, id = PANEL_ID) {
   return node.hidden ? "hidden" : "shown";
 }
 
+// Herdr's two tab bars draw their own buttons differently: sheet-tabs centres them in the bottom 35 px of a
+// taller bar and has no bottom line. The button copies the bar it sits beside, so the row lines up.
+export function buttonLook(tree) {
+  return findNode(tree, "tabs")?.content?.mod === "sheet-tabs"
+    ? { strip: 35, h: 28, px: 9, gap: 6, rounded: 7, text: 12.5, icon: 14 }
+    : { strip: 0, h: 26, px: 8, gap: 5, rounded: 6, text: 12, icon: 16 };
+}
+
 // A mod pane reports no folder, so focus landing on one must not drag the panel to the space's
 // folder, which is often a different project from the terminal the person was just in.
 export function nextContext(prev, focus, activeSpace) {
