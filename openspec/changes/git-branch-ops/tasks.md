@@ -10,8 +10,8 @@
 
 ## 3. 會改動 repo 的流程（`mods/aidea/gitflow.js`、`tests/gitflow.test.mjs`）
 
-- [ ] 3.1 先寫真 repo 的測試：`readBranches`、`readWorktreeHeads`、`deleteBranch`、`forceDeleteBranch`、`restoreBranch`、`renameBranch`（D7 列的每一項）
-- [ ] 3.2 實作，`node --test tests/gitflow.test.mjs` 全過
+- [x] 3.1 先寫真 repo 的測試：`readBranches`、`readWorktreeHeads`、`deleteBranch`、`forceDeleteBranch`、`restoreBranch`、`renameBranch`（D7 列的每一項）
+- [x] 3.2 實作，`node --test tests/gitflow.test.mjs` 全過
 
 ## 4. 面板與視窗（`mods/aidea/renameview.js`、`mods/aidea/confirmview.js`、`mods/aidea/gitactions.js`、`mods/aidea/gitview.js`、`mods/aidea/gitscript.js`、`mods/aidea/main.js`）
 
