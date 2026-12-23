@@ -5,8 +5,8 @@
 
 ## 2. 純邏輯（`mods/aidea/git.js`、`tests/git.test.mjs`、`tests/gitscript.test.mjs`）
 
-- [ ] 2.1 先寫測試：`branchMenuState`（D1）；刪除確認視窗的行與基準的短名稱（D2）；`cleanBranchTyping`、`cleanBranchName`、`validBranchName`、`caseTwin`、`renameError`（D2、D5 每一條與順序）；刪除、復原、改名的訊息文字；git-script 的 `rename` 步驟的解析與快照的 `question`（D6）
-- [ ] 2.2 實作，`node --test tests/git.test.mjs tests/gitscript.test.mjs` 全過
+- [x] 2.1 先寫測試：`branchMenuState`（D1）；刪除確認視窗的行與基準的短名稱（D2）；`cleanBranchTyping`、`cleanBranchName`、`validBranchName`、`caseTwin`、`renameError`（D2、D5 每一條與順序）；刪除、復原、改名的訊息文字；git-script 的 `rename` 步驟的解析與快照的 `question`（D6）
+- [x] 2.2 實作，`node --test tests/git.test.mjs tests/gitscript.test.mjs` 全過
 
 ## 3. 會改動 repo 的流程（`mods/aidea/gitflow.js`、`tests/gitflow.test.mjs`）
 
