@@ -682,10 +682,11 @@ export function renameError(name, { old, locals, remotes }) {
 // The file system may treat both spellings as one name; git's own checks only compare the exact spelling.
 export function caseTwin(name, names) {
   const folded = foldPath(name);
-  return names.find((other) => other !== name && !folderRelated(name, other) && (() => {
+  const sameFolded = (other) => {
     const f = foldPath(other);
     return f === folded || folderRelated(f, folded);
-  })()) ?? null;
+  };
+  return names.find((other) => other !== name && !folderRelated(name, other) && sameFolded(other)) ?? null;
 }
 
 export function targetClash(name, used, { except = [] } = {}) {

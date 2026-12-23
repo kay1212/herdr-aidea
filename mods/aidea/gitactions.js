@@ -1248,7 +1248,11 @@ async function undoFlow(view, cx, repo, args) {
 // A running operation's notice stays: these flows say on the status line why they did not start.
 function refusedBranchOp(view, repo, cx) {
   if (!locked(view, repo)) return false;
-  repo.status = blocked(view, repo) ? BUSY_REASON : PROGRESS_REASON;
+  const text = blocked(view, repo) ? BUSY_REASON : PROGRESS_REASON;
+  // The status line shows only "Running: …" while this repo is busy, and the operation's own status replaces the line
+  // when it ends; finish() says these again afterwards.
+  if (view.busy?.root === repo.root) view.busy.refused = [...(view.busy.refused ?? []), text];
+  repo.status = text;
   cx.notify();
   return true;
 }
@@ -1261,14 +1265,22 @@ function nothingChanged(repo, kept) {
 
 const gitText = (res) => (res.failed ? failureLines(res.failed) : []);
 
+// The question waits until the lock is gone: asked inside it, a Delete pressed as the window opens would be refused.
+// Nothing has changed yet, so the notice cleared by begin() comes back, and Cancel leaves the panel as it was.
 async function deleteBranchFlow(view, cx, repo, branch) {
   if (refusedBranchOp(view, repo, cx)) return;
   const kept = repo.notice;
+  let unmerged = null;
   await guarded(view, repo, cx, async () => {
     const res = await deleteBranch(gitRunner(repo.root), branch, isDir(repo.root));
-    if (res.outcome === "unmerged") askDeleteBranch(view, repo, branch, res);
+    if (res.outcome === "unmerged") unmerged = res;
     else showDeleted(view, repo, branch, res, kept);
   }, deletingStatus(branch.name));
+  // Whatever started in the meantime owns the notice now, and the list read before it may no longer hold.
+  if (!unmerged || refusedBranchOp(view, repo, cx)) return;
+  repo.notice = kept;
+  askDeleteBranch(view, repo, branch, unmerged);
+  cx.notify();
 }
 
 // The base's branch and hash as they were when git compared, not the panel's HEAD, which may be older.

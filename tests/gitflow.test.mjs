@@ -6017,20 +6017,20 @@ test("renameBranch：新名稱是某個 worktree 還沒有提交的 HEAD 時是 
   assert.ok(!resolves(wt, "HEAD"));
 });
 
-test("renameBranch：被別的 worktree 以相同拼法簽出的分支只改大小寫，照 git 的結果，那個 worktree 的 HEAD 跟著", async (t) => {
+test("renameBranch：被別的 worktree 以相同拼法簽出的分支只改大小寫是 done，那個 worktree 的 HEAD 跟著", async (t) => {
+  if (!caseInsensitiveFs) {
+    t.skip("this filesystem keeps both spellings apart");
+    return;
+  }
   const { base, dir, run, main } = branchRepo(t);
   git(dir, "branch", "mycase", main);
   const wt = path.join(base, "wt");
   git(dir, "worktree", "add", "-q", wt, "mycase");
   git(dir, "pack-refs", "--all");
   const res = await rename(run, "mycase", "MyCase", main);
-  if (res.outcome === "done") {
-    assert.equal(ownHead(wt), "MyCase");
-    assert.equal(tipOf(wt, "HEAD"), main);
-  } else {
-    assert.equal(res.outcome, "failed");
-    assert.ok(heads(dir).includes("mycase"));
-  }
+  assert.equal(res.outcome, "done");
+  assert.equal(ownHead(wt), "MyCase");
+  assert.equal(tipOf(wt, "HEAD"), main);
 });
 
 test("renameBranch：設定檔被鎖住時是 partial", async (t) => {

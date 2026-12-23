@@ -25,7 +25,8 @@ export class ConfirmView {
     const t = theme();
     const p = this.p;
     const lines = Array.isArray(p.lines) ? p.lines.map(String) : [];
-    const multiline = typeof p.detail === "string" && p.detail.includes("\n");
+    // Only the newer callers send several lines in detail; the older ones keep the exact look they always had.
+    const multiline = (lines.length > 0 || Boolean(p.window)) && typeof p.detail === "string" && p.detail.includes("\n");
     const button = (id, label, bg, fg, onClick) => h_flex().id(id).h(32).px(14).items_center().rounded(8).bg(bg).text_color(fg).cursor_pointer()
       .hover((s) => s.opacity(0.88)).on_click(onClick).child(label);
     const title = h_flex().items_center().gap(8)
@@ -45,7 +46,8 @@ export class ConfirmView {
       .bg(t.popover).text_size(13)
       .on_key_down((e, cx) => {
         const k = e.keystroke;
-        if (k === "enter") this.confirm();
+        // A window takes focus when it opens, maybe while Enter is being typed elsewhere; its answer needs a click.
+        if (k === "enter" && !p.window) this.confirm();
         else if (k === "escape") this.cancel();
         else return;
         cx.stop_propagation();
