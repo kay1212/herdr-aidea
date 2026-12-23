@@ -32,11 +32,14 @@ import {
   mergeAvailability,
   outputMayBeCut,
   parseAttrs,
+  parseBranchList,
   parseCommitObject,
+  parseConfigValues,
   parseGitVersion,
   parseParents,
   parseUpstream,
   parseUnmerged,
+  parseWorktreeHeads,
   pathClashes,
   protectedIn,
   resetArgs,
@@ -46,6 +49,8 @@ import {
   rewriteMap,
   selectionShape,
   sequenceArgs,
+  sourceClash,
+  targetClash,
   unmergedPathArgs,
   upstreamConfigArgs,
   utf8Length,
@@ -1465,4 +1470,260 @@ export async function updateOther(net, run, { remote, name, local }) {
   const after = await revision(run, ["rev-parse", localRef]);
   if (after === null) return { outcome: "failed", failed: failure(["rev-parse", localRef], { code: -1, stdout: "", stderr: `Could not read ${localRef} after the fetch.` }) };
   return { outcome: after === before ? "up-to-date" : "updated" };
+}
+
+// ---- deleting, restoring and renaming branches ----
+
+const HEADS = "refs/heads/";
+const UPSTREAM_KEYS = ["remote", "merge"];
+const OWN_CONFIG = ["--local", "--no-includes"];
+const NO_UPSTREAM = { remote: [], merge: [] };
+
+const branchOutcome = (outcome, fields = {}) => ({ outcome, failed: null, other: null, ...fields });
+const refusedBy = (cause) => branchOutcome("failed", { failed: cause });
+
+export async function readBranches(run) {
+  const args = ["for-each-ref", "--format=%(refname)%00%(objectname)%00%(symref)", HEADS];
+  const listed = await run(args);
+  if (failed(listed)) return { ok: false, failed: failure(args, listed) };
+  return { ok: true, items: parseBranchList(listed.stdout) };
+}
+
+async function ownBranch(run) {
+  const args = ["symbolic-ref", "-q", "HEAD"];
+  const head = await run(args);
+  if (head.code === 1) return { name: null };
+  if (failed(head)) return { failed: failure(args, head) };
+  const ref = head.stdout.trim();
+  return { name: ref.startsWith(HEADS) ? ref.slice(HEADS.length) : null };
+}
+
+// The first worktree listed is the main one, not necessarily this one, so this worktree's branch is read from its HEAD.
+export async function readWorktreeHeads(run) {
+  const args = ["worktree", "list", "--porcelain", "-z"];
+  const listed = await run(args);
+  if (failed(listed)) return { ok: false, failed: failure(args, listed) };
+  const own = await ownBranch(run);
+  if (own.failed) return { ok: false, failed: own.failed };
+  return { ok: true, names: parseWorktreeHeads(listed.stdout), own: own.name };
+}
+
+// The panel polls every few seconds, so a merge or rebase just started in a terminal may not have disabled the menu yet.
+async function branchStart(run, isDir) {
+  const start = await cleanStart(run, isDir);
+  if (start.failed) return refusedBy(start.failed);
+  if (!start.clean) return branchOutcome("busy");
+  const backups = await readBackupRefs(run);
+  if (!backups.ok) return refusedBy(backups.failed);
+  if (backups.items.some((backup) => backup.phase !== "saved")) return branchOutcome("busy");
+  return null;
+}
+
+async function readSettings(run, name, scope) {
+  const settings = {};
+  for (const key of UPSTREAM_KEYS) {
+    const args = ["config", ...scope, "--null", "--get-all", "--", `branch.${name}.${key}`];
+    const result = await run(args);
+    if (result.code === 1) settings[key] = [];
+    else if (failed(result)) return { failed: failure(args, result) };
+    else settings[key] = parseConfigValues(result.stdout);
+  }
+  return { settings };
+}
+
+// Only the repository's own file is written back: `git branch -d` clears just that one, so values from an include or
+// the global file survive and would be doubled. The effective values are kept only to compare after a restore.
+async function readUpstreamSettings(run, name) {
+  const own = await readSettings(run, name, OWN_CONFIG);
+  if (own.failed) return own;
+  const effective = await readSettings(run, name, []);
+  if (effective.failed) return effective;
+  const { remote, merge } = own.settings;
+  return { upstream: remote.length === 0 && merge.length === 0 ? null : own.settings, effective: effective.settings };
+}
+
+const sameSettings = (a, b) => {
+  const left = a ?? NO_UPSTREAM;
+  const right = b ?? NO_UPSTREAM;
+  return UPSTREAM_KEYS.every((key) => Array.isArray(left[key]) && Array.isArray(right[key]) && sameList(left[key], right[key]));
+};
+
+// git branch -d compares with the upstream when it resolves and with HEAD otherwise. HEAD's branch is kept too: the
+// string "HEAD" stays the same when the user switches to another branch on the same commit.
+async function readBase(run, name) {
+  // Without --end-of-options a name like -f is taken as an option and the lookup fails as if there were no upstream.
+  const upstreamArgs = ["rev-parse", "--symbolic-full-name", "--verify", "--quiet", "--end-of-options", `${name}@{upstream}`];
+  const upstream = await run(upstreamArgs);
+  if (upstream.code !== 0 && upstream.code !== 1) return { failed: failure(upstreamArgs, upstream) };
+  const base = upstream.code === 0 ? upstream.stdout.trim() : "HEAD";
+  const hashArgs = ["rev-parse", "--verify", "--quiet", "--end-of-options", `${base}^{commit}`];
+  const resolved = await run(hashArgs);
+  if (resolved.code !== 0 && resolved.code !== 1) return { failed: failure(hashArgs, resolved) };
+  const baseHash = resolved.code === 0 ? resolved.stdout.trim() : null;
+  if (base !== "HEAD") return { base, baseHash, baseHead: null };
+  const head = await ownBranch(run);
+  if (head.failed) return { failed: head.failed };
+  return { base, baseHash, baseHead: head.name };
+}
+
+async function readUsedNames(run) {
+  const branches = await readBranches(run);
+  if (!branches.ok) return { failed: branches.failed };
+  const worktrees = await readWorktreeHeads(run);
+  if (!worktrees.ok) return { failed: worktrees.failed };
+  // A worktree without commits names a branch that is not a ref yet; creating that name would graft history onto it.
+  const used = [...new Set([...branches.items.map((item) => item.name), ...worktrees.names])];
+  return { items: branches.items, used, own: worktrees.own };
+}
+
+// Exact spelling only: on a case-insensitive file system another spelling can resolve to a different ref. A symbolic
+// ref that is checked out shows up as its target in HEAD and the worktree list, so deleting it would break that HEAD.
+async function checkSource(run, { name, hash }, deleting) {
+  const state = await readUsedNames(run);
+  if (state.failed) return { refusal: refusedBy(state.failed) };
+  const item = state.items.find((entry) => entry.name === name);
+  if (!item || item.hash !== hash) return { refusal: branchOutcome("changed") };
+  if (deleting && item.symref !== "") return { refusal: branchOutcome("symref", { other: item.symref }) };
+  const clash = sourceClash(name, state.used);
+  if (clash) return { refusal: branchOutcome("twin", { other: clash.other }) };
+  if (deleting && state.own === name) return { refusal: branchOutcome("changed") };
+  return { used: state.used };
+}
+
+// The range uses the recorded hashes, so the list, the count and the base checked before -D are the same snapshot.
+async function unmergedCommits(run, baseHash, hash) {
+  if (baseHash === null) return { count: null, commits: null, failed: null };
+  const range = `${baseHash}..${hash}`;
+  const countArgs = ["rev-list", "--count", range, "--"];
+  const counted = await run(countArgs);
+  if (failed(counted)) return { count: null, commits: null, failed: failure(countArgs, counted) };
+  const logArgs = ["log", "--format=%h%x00%s", "-n", "10", range, "--"];
+  const logged = await run(logArgs);
+  if (failed(logged)) return { count: null, commits: null, failed: failure(logArgs, logged) };
+  const commits = linesOf(logged.stdout).map((line) => {
+    const cut = line.indexOf("\0");
+    return { hash: line.slice(0, cut), subject: line.slice(cut + 1) };
+  });
+  return { count: Number(counted.stdout.trim()), commits, failed: null };
+}
+
+// git exits 0 when the branch is gone but its settings could not be removed (another git holds the config lock).
+const configWarning = (result) => (result.stderr.includes("update of config-file failed") ? result.stderr.trim() : null);
+
+export async function deleteBranch(run, { name, hash }, isDir) {
+  const busy = await branchStart(run, isDir);
+  if (busy) return busy;
+  const settings = await readUpstreamSettings(run, name);
+  if (settings.failed) return refusedBy(settings.failed);
+  const base = await readBase(run, name);
+  if (base.failed) return refusedBy(base.failed);
+  const source = await checkSource(run, { name, hash }, true);
+  if (source.refusal) return source.refusal;
+
+  const args = ["branch", "-d", "--", name];
+  const result = await run(args);
+  const kept = { upstream: settings.upstream, effective: settings.effective };
+  if (result.code === 0) return branchOutcome("done", { forced: false, ...kept, warning: configWarning(result) });
+  if (result.code !== -1 && result.stderr.includes("is not fully merged")) {
+    const list = await unmergedCommits(run, base.baseHash, hash);
+    return branchOutcome("unmerged", {
+      base: base.base,
+      baseHash: base.baseHash,
+      baseHead: base.baseHead,
+      ...kept,
+      count: list.count,
+      commits: list.commits,
+      failed: list.failed,
+    });
+  }
+  return refusedBy(failure(args, result));
+}
+
+// The user agreed to lose the commits listed against that base, and Restore writes back the settings read then.
+export async function forceDeleteBranch(run, { name, hash, upstream, base, baseHash, baseHead }, isDir) {
+  const busy = await branchStart(run, isDir);
+  if (busy) return busy;
+  const settings = await readUpstreamSettings(run, name);
+  if (settings.failed) return refusedBy(settings.failed);
+  if (!sameSettings(settings.upstream, upstream)) return branchOutcome("changed");
+  const now = await readBase(run, name);
+  if (now.failed) return refusedBy(now.failed);
+  if (now.base !== base || now.baseHash !== baseHash || now.baseHead !== baseHead) return branchOutcome("changed");
+  const source = await checkSource(run, { name, hash }, true);
+  if (source.refusal) return source.refusal;
+
+  const args = ["branch", "-D", "--", name];
+  const result = await run(args);
+  if (failed(result)) return refusedBy(failure(args, result));
+  return branchOutcome("done", { forced: true, upstream: settings.upstream, effective: settings.effective, warning: configWarning(result) });
+}
+
+// Settings are written as values, not through --set-upstream-to: a short name like origin/feature can resolve to a
+// local branch of that name once the remote-tracking ref is pruned. --replace-all also clears values left behind when
+// the delete could not lock the config file.
+async function writeUpstream(run, name, upstream) {
+  for (const key of UPSTREAM_KEYS) {
+    for (const [i, value] of (upstream[key] ?? []).entries()) {
+      const args = ["config", "--local", i === 0 ? "--replace-all" : "--add", "--", `branch.${name}.${key}`, value];
+      const result = await run(args);
+      if (failed(result)) return failure(args, result);
+    }
+  }
+  return null;
+}
+
+export async function restoreBranch(run, { name, hash, upstream, effective }, isDir) {
+  const busy = await branchStart(run, isDir);
+  if (busy) return busy;
+  const state = await readUsedNames(run);
+  if (state.failed) return refusedBy(state.failed);
+  const clash = targetClash(name, state.used);
+  if (clash) return branchOutcome(clash.kind, { other: clash.other });
+
+  const args = ["branch", "--no-track", "--", name, hash];
+  const created = await run(args);
+  if (failed(created)) return refusedBy(failure(args, created));
+  if (upstream) {
+    const cause = await writeUpstream(run, name, upstream);
+    if (cause) return branchOutcome("upstream", { failed: cause });
+  }
+  // A value from an include that sorted after the old section now comes first, so git may track something else.
+  const after = await readSettings(run, name, []);
+  if (after.failed) return branchOutcome("differs", { unchecked: true, failed: after.failed });
+  if (!sameSettings(after.settings, effective)) return branchOutcome("differs", { unchecked: false });
+  return branchOutcome("done");
+}
+
+// A failed exit does not prove nothing happened: git renames the ref before it moves the settings.
+async function afterFailedRename(run, { old, name, hash }, cause) {
+  const reread = await readBranches(run);
+  if (!reread.ok) return branchOutcome("uncertain", { failed: cause, rereadFailed: reread.failed });
+  const find = (wanted) => reread.items.find((item) => item.name === wanted);
+  const source = find(old);
+  const target = find(name);
+  if (source && source.hash === hash) return branchOutcome("failed", { failed: cause });
+  if (!source && target?.hash === hash && cause.result.stderr.includes("update of config-file failed")) {
+    return branchOutcome("partial", { failed: cause });
+  }
+  return branchOutcome("uncertain", { failed: cause, rereadFailed: null });
+}
+
+export async function renameBranch(run, { old, name, unset, hash }, isDir) {
+  const busy = await branchStart(run, isDir);
+  if (busy) return busy;
+  const source = await checkSource(run, { name: old, hash }, false);
+  if (source.refusal) return source.refusal;
+  // Worktrees on the source carry its exact name, so leaving it out also leaves them out; a case-only rename goes to git.
+  const clash = targetClash(name, source.used, { except: [old] });
+  if (clash) return branchOutcome(clash.kind, { other: clash.other });
+
+  const args = ["branch", "-m", "--", old, name];
+  const moved = await run(args);
+  if (failed(moved)) return afterFailedRename(run, { old, name, hash }, failure(args, moved));
+  if (!unset) return branchOutcome("done");
+  const unsetArgs = ["branch", "--unset-upstream", "--", name];
+  const cleared = await run(unsetArgs);
+  const hadNone = cleared.code !== -1 && cleared.stderr.includes("has no upstream information");
+  if (failed(cleared) && !hadNone) return branchOutcome("unset", { failed: failure(unsetArgs, cleared) });
+  return branchOutcome("done");
 }
