@@ -1,7 +1,7 @@
 ## 1. 探針：輸入變動時改寫內容（實機，改名視窗建在它的結果上）
 
-- [ ] 1.1 暫時的 `renameview.js` 探針：`InputState` 在 `init` 建立（`value` 是舊名稱）、`focus()`、`set_selected_range` 全選；`on("change")` 裡在內容含空格時 `set_value` 換成 `-` 並把游標放到結尾，記下 `change` 有沒有再被觸發、游標位置、`Enter` 觸發的是不是 `submit`、`Esc` 由誰收到，寫在視窗裡；安裝前先問 Kay，請 Kay 打字、貼上含空格的文字、按 `Enter` 與 `Esc`
-- [ ] 1.2 依 1.1 的結果選定 D5 的主案或備案；拿掉探針，結果記在 SDD 的 ledger，由第 5 組寫進 `docs/internals.md`
+- [x] 1.1 暫時的 `renameview.js` 探針：`InputState` 在 `init` 建立（`value` 是舊名稱）、`focus()`、`set_selected_range` 全選；`on("change")` 裡在內容含空格時 `set_value` 換成 `-` 並把游標放到結尾，記下 `change` 有沒有再被觸發、游標位置、`Enter` 觸發的是不是 `submit`、`Esc` 由誰收到，寫在視窗裡；安裝前先問 Kay，請 Kay 打字、貼上含空格的文字、按 `Enter` 與 `Esc`
+- [x] 1.2 依 1.1 的結果選定 D5 的主案或備案；拿掉探針，結果記在 SDD 的 ledger，由第 5 組寫進 `docs/internals.md`
 
 ## 2. 純邏輯（`mods/aidea/git.js`、`tests/git.test.mjs`、`tests/gitscript.test.mjs`）
 
@@ -32,5 +32,5 @@
 
 - [ ] 6.1 `node --test tests/*.test.mjs` 與 `bash tests/install.test.sh` 全綠；`herdr-app check ~/.config/herdr-app/mods/aidea`
 - [ ] 6.2 丟棄式 repo 上用 git-script 走主要路徑（安裝前先問 Kay）：本地分支選單的項目與順序、目前分支沒有 `Delete`、遠端分支兩項都沒有；刪已合併的分支與 `Restore`；刪未合併的分支（快照的 `question.lines`）、`confirm` 後的訊息與 `Restore`（上游恢復）；合併進 HEAD 但沒推到上游的分支；改名（上游保留）、改目前分支的名稱、`unset`、名稱已存在時這一步回報錯誤；問題等著時在別的終端機開始 merge 再回答（D7：`busy`，分支不變）；結果寫回 `docs/spec.md`
-- [ ] 6.3 Kay 手動確認：兩個視窗的大小與位置、改名視窗打開時全選、打空格變 `-`、不合法的字元被拿掉、錯誤訊息與 `Rename` 停用、`Enter` 與 `Esc`、勾選框；確認視窗的未合併清單看得清楚；改名視窗開著時在終端機開始一個停在衝突的 merge，等提示列出現再按 `Rename`（D7：分支不變、提示列與訊息還在、狀態列說明原因）
+- [ ] 6.3 Kay 手動確認：兩個視窗的大小與位置、拖標題列移動與記住位置、拖完之後打字仍進輸入、改名視窗打開時全選、打空格變 `-`、不合法的字元被拿掉、錯誤訊息與 `Rename` 停用、`Enter` 與 `Esc`、勾選框；確認視窗的未合併清單看得清楚；改名視窗開著時在終端機開始一個停在衝突的 merge，等提示列出現再按 `Rename`（D7：分支不變、提示列與訊息還在、狀態列說明原因）
 - [ ] 6.4 在 `pixel-hq` 上確認選單與兩個視窗（這次沒有新的 layout 節點；`main` 上是否要看由 Kay 決定）

@@ -26,7 +26,7 @@
 
 ### Requirement: 刪除本地分支
 
-選了 `Delete` 之後，分支上的提交都已合併（依 `git branch -d` 的判斷：有上游時對上游，否則對 HEAD）時，面板 SHALL 直接刪掉分支，不詢問。有未合併的提交時，面板 SHALL NOT 先刪除，SHALL 打開確認視窗，說明分支沒有完全合併到哪裡並列出未合併的提交（最多 10 個，超過時註明還有更多）；按 `Delete` 後 SHALL 刪掉分支，按 `Cancel` 或 `Esc` SHALL 什麼都不改。刪掉之後訊息區 SHALL 顯示 `Deleted Branch: <名稱>`，未合併的提交被丟掉時 SHALL 多一行 `Unmerged commits were discarded`。未合併的提交讀不出來時（例如沒有上游而目前的分支還沒有任何提交），確認視窗 SHALL 說明清單讀不到，SHALL NOT 顯示成沒有提交。動手之前面板 SHALL 重新確認：分支已經不在選單打開時的提交上、已經變成目前分支、有另一個只差大小寫的分支名稱（含目前所在的分支與別的 worktree 簽出的分支）、分支是指向另一個分支的 symbolic ref、或確認視窗打開之後分支的上游設定或比較的基準變了，面板 SHALL NOT 刪除並 SHALL 說明。HEAD 分離時 SHALL 照常可以刪除。git 拒絕刪除時（例如分支被別的 worktree 簽出），面板 SHALL 顯示 `Branch <名稱> wasn't deleted` 與 git 的訊息，分支 SHALL 不變。刪除 SHALL NOT 改動工作目錄、索引與遠端。
+選了 `Delete` 之後，分支上的提交都已合併（依 `git branch -d` 的判斷：有上游時對上游，否則對 HEAD）時，面板 SHALL 直接刪掉分支，不詢問。有未合併的提交時，面板 SHALL NOT 先刪除，SHALL 打開確認視窗，說明分支沒有完全合併到哪裡並列出未合併的提交（最多 10 個，超過時註明還有更多），這個視窗 SHALL 可以拖標題列移動；按 `Delete` 後 SHALL 刪掉分支，按 `Cancel` 或 `Esc` SHALL 什麼都不改。刪掉之後訊息區 SHALL 顯示 `Deleted Branch: <名稱>`，未合併的提交被丟掉時 SHALL 多一行 `Unmerged commits were discarded`。未合併的提交讀不出來時（例如沒有上游而目前的分支還沒有任何提交），確認視窗 SHALL 說明清單讀不到，SHALL NOT 顯示成沒有提交。動手之前面板 SHALL 重新確認：分支已經不在選單打開時的提交上、已經變成目前分支、有另一個只差大小寫的分支名稱（含目前所在的分支與別的 worktree 簽出的分支）、分支是指向另一個分支的 symbolic ref、或確認視窗打開之後分支的上游設定或比較的基準變了，面板 SHALL NOT 刪除並 SHALL 說明。HEAD 分離時 SHALL 照常可以刪除。git 拒絕刪除時（例如分支被別的 worktree 簽出），面板 SHALL 顯示 `Branch <名稱> wasn't deleted` 與 git 的訊息，分支 SHALL 不變。刪除 SHALL NOT 改動工作目錄、索引與遠端。
 
 #### Scenario: 已經合併的分支
 - **WHEN** `feature` 的提交都已合併進目前的 `main`，`feature` 沒有上游，對它選 `Delete`
@@ -146,7 +146,7 @@
 
 ### Requirement: 改名視窗
 
-改名視窗 SHALL 是不屬於 layout 的彈窗，在任何 layout 上都能開。標題 SHALL 是 `Rename Branch <舊名稱>`，有一個標籤 `Branch Name:` 的單行輸入，打開時內容 SHALL 是舊名稱並全選、輸入有焦點；分支有上游時 SHALL 有勾選框 `Unset upstream branch`，預設不勾；按鈕 SHALL 是 `Cancel` 與 `Rename`。`Enter` SHALL 等於 `Rename`，`Esc` SHALL 等於 `Cancel`。輸入的空白 SHALL 換成 `-`，git 分支名稱不允許的字元與組合 SHALL 被拿掉，送出的名稱 SHALL 是整理後的結果。名稱是空的、是 `HEAD`、與遠端分支的名稱相同、與別的本地分支的資料夾衝突、已經是某個本地分支的名稱（含舊名稱本身）、或整理之後仍不是合法的分支名稱時，`Rename` SHALL 不能按，`Enter` SHALL NOT 送出，視窗 SHALL 顯示對應的錯誤。剛打開、還沒動過輸入時 `Rename` SHALL 不能按，視窗 SHALL NOT 顯示錯誤。
+改名視窗 SHALL 是不屬於 layout 的獨立視窗，在任何 layout 上都能開，SHALL 可以拖標題列移動；視窗開著時面板 SHALL 仍可操作。標題 SHALL 是 `Rename Branch <舊名稱>`，有一個標籤 `Branch Name:` 的單行輸入，打開時內容 SHALL 是舊名稱並全選、輸入有焦點；分支有上游時 SHALL 有勾選框 `Unset upstream branch`，預設不勾；按鈕 SHALL 是 `Cancel` 與 `Rename`。`Enter` SHALL 等於 `Rename`，`Esc` SHALL 等於 `Cancel`。輸入的空白 SHALL 換成 `-`，git 分支名稱不允許的字元與組合 SHALL 被拿掉，送出的名稱 SHALL 是整理後的結果。名稱是空的、是 `HEAD`、與遠端分支的名稱相同、與別的本地分支的資料夾衝突、已經是某個本地分支的名稱（含舊名稱本身）、或整理之後仍不是合法的分支名稱時，`Rename` SHALL 不能按，`Enter` SHALL NOT 送出，視窗 SHALL 顯示對應的錯誤。剛打開、還沒動過輸入時 `Rename` SHALL 不能按，視窗 SHALL NOT 顯示錯誤。
 
 #### Scenario: 打開
 - **WHEN** 對 `feature/x` 選 `Rename…`

@@ -85,10 +85,10 @@ JetBrains 的做法查自 intellij-community master（2026-12-23）：`GitDelete
 5. 結束碼非 0 而 stderr 有 `is not fully merged`：沒有刪。讀 `git rev-list --count <baseHash>..<hash>` 與 `git log --format=%h%x00%s -n 10 <baseHash>..<hash>`：範圍用記下的雜湊，不用會移動的名稱，這樣視窗列的清單、數目與之後核對的 `baseHash` 是同一份。回傳 `outcome: "unmerged"`，帶 `base`、`baseHash`、`baseHead`、`upstream`、`effective`、`count`、`commits`。`baseHash` 是 `null` 或讀取失敗時 `count` 與 `commits` 是 `null`，照樣問，但視窗不假裝有清單。
 6. 其他非 0：`outcome: "failed"`，帶 git 的原文。
 
-`unmerged` 時 `deleteBranchFlow` 開確認視窗（`ask`，`kind: "deleteBranch"`，`request: { name, hash, upstream, effective, base, baseHash, baseHead }`）：
+`unmerged` 時 `deleteBranchFlow` 開確認視窗（可以移動的獨立視窗：`kind: "window"`，key `aidea-delete-branch`，`frame: "none"`；`ask`，`pending.kind` 是 `deleteBranch`，`request: { name, hash, upstream, effective, base, baseHash, baseHead }`）：
 
 - 標題 `Branch Is Not Fully Merged`；內容第一行 `The branch <名稱> is not fully merged to <基準的短名稱>.`，第二行 `Below is the list of unmerged commits.`，接著每個提交一行 `<短雜湊> <主旨>`（最多 10 個，超過時最後一行 `...`；主旨超過 60 字截短）；清單讀不到時第二行改成 `Could not read the list of unmerged commits.`，沒有提交的行；按鈕 `Delete` 與 `Cancel`。基準的短名稱：`refs/remotes/` 或 `refs/heads/` 開頭的去掉前綴，`HEAD` 顯示目前分支的名稱，分離時顯示短雜湊。
-- `ConfirmView` 加一個 props `lines`（字串陣列）：有的時候畫在 `detail` 下面，一行一個、不折行、超出的部分截掉，區塊可以捲動；有 `lines` 時 `detail` 改成 `flex_none`，由 `lines` 的區塊拿 `flex_1().min_h(0)`（現在 `detail` 自己是 `flex_1`，不改會兩個平分高度）。視窗 520 × 320。
+- `ConfirmView` 加一個 props `lines`（字串陣列）：有的時候畫在 `detail` 下面，一行一個、不折行、超出的部分截掉，區塊可以捲動；有 `lines` 時 `detail` 改成 `flex_none`，由 `lines` 的區塊拿 `flex_1().min_h(0)`（現在 `detail` 自己是 `flex_1`，不改會兩個平分高度）。視窗 520 × 320。`ConfirmView` 另加 props `window`（布林）：為真時標題那一列以下的內容在 `on_mouse_down("left")` 取焦點並 `stop_propagation()`，只有標題列能拖（照 `ResetView`）；`Drop Commit` 等既有的確認仍是彈窗，不帶這個 props，畫面與行為不變。
 - 按 `Delete`（`answerPending` 的新分支，經 `afterRender`）→ `forceDeleteFlow`：`gitflow.js` 的 `forceDeleteBranch(run, request, isDir)` 先做 D2 的第 2 項，再讀上游設定與基準並要求與視窗打開時相同：上游設定逐值相同、基準是同一個名稱、`baseHash` 相同、`baseHead` 相同（視窗列的清單是對那個基準算的，使用者同意的是那一份；`-D` 會把現在的設定清掉，`Restore` 寫回的卻是當時記下的）。任何一項不同：`changed`。**最後**才做 D2 的第 3 項（來源的清單、worktree 與 HEAD），緊接著 `git branch -D <名稱>`，中間不再跑別的指令；結束碼 0 而有 `update of config-file failed` 時同樣帶 `warning`。來源的檢查與 `-D` 之間沒有比對交換（`git branch -D` 才會連 `branch.<名稱>.*` 設定一起清掉，`update-ref -d` 不會）；這段空窗內分支若被移動，丟掉的是新的位置，`Restore` 回到的是舊的位置，見 Risks。
 - 按 `Cancel` 或 `Esc`：什麼都不做（確認視窗取消不寫答案，與 `Drop Commit` 相同）。
 
@@ -110,9 +110,9 @@ JetBrains 的做法查自 intellij-community master（2026-12-23）：`GitDelete
 
 ### D4 `Rename…`
 
-**問**：`askRename(view, repo, ref)` → `ask`，`kind: "rename"`，`request: { name: ref.short, hash: ref.hash }`，開 `view: "rename"` 的彈窗（`kind: "dialog"`，`frame: "none"`，寬 460，高 200；沒有勾選框時 170），props `{ view: "rename", token, name, locals, remotes, hasUpstream }`（`name` 也是 `renameError` 的 `old`）：`locals` 是所有本地分支的短名稱，`remotes` 是所有遠端分支的短名稱（如 `origin/foo`），`hasUpstream` 是 `ref.upstream !== ""`。
+**問**：`askRename(view, repo, ref)` → `ask`，`kind: "rename"`，`request: { name: ref.short, hash: ref.hash }`，開 `view: "rename"` 的獨立視窗（`kind: "window"`，key `aidea-rename`，`frame: "none"`，寬 460，高 200；沒有勾選框時 170；`ask` 的 overlay 參數蓋掉它預設的 `kind: "dialog"`），props `{ view: "rename", token, name, locals, remotes, hasUpstream }`（`name` 也是 `renameError` 的 `old`）：`locals` 是所有本地分支的短名稱，`remotes` 是所有遠端分支的短名稱（如 `origin/foo`），`hasUpstream` 是 `ref.upstream !== ""`。
 
-**答**：`Rename` 把 `{ token, name: <整理後的名稱>, unset: <勾選框>, at }` 寫進 shared 的 `aidea.rename` 並關閉；`Cancel` 與 `Esc` 只關閉。`takeAnswers` 在 `pending.kind === "rename"` 時讀 `aidea.rename`，比對規則同既有的 `answersDelete`。`answerPending` → `afterRender` → `renameFlow`。
+**答**：`Rename` 把 `{ token, name: <整理後的名稱>, unset: <勾選框>, at }` 寫進 shared 的 `aidea.rename` 並關閉；`Cancel` 與 `Esc` 只關閉。視窗開著時面板可以照常操作；這時面板問了別的問題（`ask` 換掉 `view.pending`），舊視窗的答案代號對不上，按 `Rename` 不會執行任何事（沒有要保留的東西，不需要提交訊息視窗那種 `orphaned`）。`takeAnswers` 在 `pending.kind === "rename"` 時讀 `aidea.rename`，比對規則同既有的 `answersDelete`。`answerPending` → `afterRender` → `renameFlow`。
 
 **做**（`gitflow.js` 的 `renameBranch(run, { old, name, unset, hash }, isDir)`）：
 
@@ -127,7 +127,9 @@ JetBrains 的做法查自 intellij-community master（2026-12-23）：`GitDelete
 
 ### D5 改名視窗（`mods/aidea/renameview.js`，`view: "rename"`）
 
-視窗是 `kind: "dialog"`，點視窗外面時 Herdr 會直接關掉它而不經過 `cancel()`：`InputState` 在 `confirm()`、`cancel()` 與 view 的 `close()` 都要 `release()`（重複呼叫要安全），`render` 開頭在已經結束時回傳空的 `div()`（同 `MessageView`）。
+視窗是可以移動的獨立視窗，與提交訊息視窗同一種（Kay 2026-12-23 決定：探針時彈窗擋住後面的畫面又不能移開）：只有標題列能拖，拖過之後 Herdr 依 key 記住位置；點視窗外面與 Herdr 自己的 `Esc` 都不會關掉它。做法照 `MessageView`：根節點 `track_focus(this.handle)`（沒有可以接焦點的根節點時，按標題列會讓後面的窗格拿走焦點），根節點與標題列以下的區塊在 `on_mouse_down("left")` 把焦點還給輸入（當下一次、60 ms 後再一次），標題列以下另外 `stop_propagation()`。切換 layout 會關掉視窗而不寫答案，那時 `view.pending` 留著一個沒有人回答的問題，下一個問題會換掉它，不影響別的操作。`InputState` 在 `confirm()`、`cancel()` 與 view 的 `close()` 都要 `release()`（重複呼叫要安全），`render` 開頭在已經結束時回傳空的 `div()`。
+
+按鍵（探針實測）：`Enter` 觸發輸入的 `submit` 事件，根節點的 `on_key_down` 也會收到同一個 `enter`，所以 `Enter` 只在 `submit` 處理；`Esc` 由根節點的 `on_key_down` 收（`keystroke === "escape"`）。
 
 由上到下：標題 `Rename Branch <舊名稱>`（右上 `Esc`）；一列 `Branch Name:` 與單行輸入（`InputState`，初始值是舊名稱、全選、有焦點）；錯誤訊息那一行（沒有錯誤時空著，高度保留）；`hasUpstream` 時勾選框 `Unset upstream branch`（預設不勾）；右下 `Cancel` 與 `Rename`。`Enter` 等於 `Rename`，`Esc` 等於 `Cancel`。
 
@@ -149,7 +151,7 @@ JetBrains 的做法查自 intellij-community master（2026-12-23）：`GitDelete
 
   六條都是每次輸入變動後立刻顯示；有任何一條成立時 `Rename` 停用，`Enter` 不送出。例外只有剛打開、還沒動過輸入的時候：視窗記一個 `touched`（第一次 `change` 之後為真），還沒動過時 `Rename` 一律停用、`Enter` 不送出，錯誤那一行空著。這不靠「名稱等於舊名稱」來判斷：舊名稱本身可能會被整理規則改寫（合法的 `a./b` 會變成 `a/b`），那樣一打開就能按 `Rename`（一打開就顯示紅字的 `already exists` 沒有意義）；動過一次之後就照規則顯示，改回舊名稱也會顯示。JetBrains 的第 1、2 條是按了 `Rename` 才顯示，這裡不照做：按鈕既然停用就按不到，那兩句永遠出不來（t1d 指出）。第 4 條的後半（別的本地分支是它的上層）JetBrains 的原始碼沒有確認到，這裡加上是因為那個 ref 還在時 git 會拒絕。
 
-輸入變動時在 `change` 事件裡呼叫 `set_value` 會不會再觸發 `change`、游標位置對不對，沒有文件：tasks 的探針先確認。不行時的備案：打字時不改輸入內容，只在錯誤那一行顯示整理後的名稱 `Will be renamed to <整理後的名稱>`（自己訂的字串），按 `Rename` 時送出整理後的名稱。
+探針的結果（Kay 2026-12-23 實機）：`change` 事件裡 `set_value(整理後)` 再 `set_selected_range` 到結尾可行；`set_value` 會再觸發一次 `change`，那一次內容已經乾淨、不再改寫，不會無限迴圈；打 `ab cd` 得 `ab-cd`，貼上 `hello world test` 得 `hello-world-test`，游標在結尾；`InputState.new({ value })` 之後 `set_selected_range({ start: 0, end: 長度 })` 全選有效。採用這個做法，原本準備的備案（不改輸入、只顯示會改成什麼）不需要。
 
 ### D6 git-script
 
@@ -189,6 +191,8 @@ JetBrains 的做法查自 intellij-community master（2026-12-23）：`GitDelete
 
 ## Open Questions
 
+- Kay 2026-12-23：改名視窗與未合併的確認視窗都改成可以移動的獨立視窗（探針時彈窗擋住畫面又不能移動）。探針確認 D5 的主案可行。
+
 - 審查第 5 輪（t2n，2026-12-23）：F1–F4 確認解決；新增 1 Critical（來源是 symbolic ref）與 2 個實作注意事項，全部寫入：`readBranches` 多讀 `%(symref)`、刪除拒絕 symbolic ref、`caseTwin` 不含原字串的上下層、復原後讀有效值失敗的說明。t2n 註明其餘可留到實作驗收。
 
 - 審查第 4 輪（t2n，2026-12-23）：1 Critical、2 Important、1 Minor，全部採納：`caseTwin` 用既有的 `foldPath` 折疊（`Σ` 與 `ς`）、目標對所有用到的名稱做拼法相同的上下層資料夾檢查（還沒有提交的 HEAD）、復原後比對有效的上游設定、同名一律先回 `exists` 並另測 git 拒絕的情況、`deleteBranch` 的步驟編號改成與實際順序一致。
@@ -200,6 +204,6 @@ JetBrains 的做法查自 intellij-community master（2026-12-23）：`GitDelete
 - 審查第 1 輪（t2n，2026-12-23）：1 Critical、5 Important、2 Minor，全部採納：大小寫別名（`exactBranch`）、`Restore` 寫回設定值而不是短名稱、上游以設定為準、比較基準照 git 的規則自己決定、設定檔被鎖住時的部分完成、答案回來時重看鎖、中間一段的 `.lock`、目錄衝突不算舊名稱自己。
 - 審查第 1 輪（t1d，2026-12-23）：1 Critical、5 Important、1 Minor，全部採納；與 t2n 重複的三條之外新增：所有指令加 `--`（`-f` 會被當成選項）、名稱整理改成兩段加不動點迴圈、錯誤一律立刻顯示（剛打開時例外）、`core.ignorecase` 時擋掉與別的分支只差大小寫的新名稱、四個函式動手前跑 `cleanStart`、Context 對 `ref.upstream` 的說明、`ConfirmView` 的排版、`RenameView` 的釋放、git-script 的訊息與快照形狀、兩項測試。`Restore` 的上游兩位的建議是傳完整的 ref 名稱給 `--set-upstream-to`；這裡改成直接寫回兩個設定值，因為上游的遠端分支在刪除前就已經不在時，完整名稱也設不回去（t2n R3）。
 
-- 自己訂的字串，用詞由 Kay 過目：`Branch Is Not Fully Merged`；`The branch <名稱> is not fully merged to <基準>.`；`Below is the list of unmerged commits.`（後兩句改寫自 JetBrains 的 `The branch {0} was not fully merged to {1}.` 與 `Below is the list of unmerged commits.`）；`Restored branch <名稱>`；`Restored <名稱>, but could not set its upstream`；`Restored <名稱>, but its upstream settings are not the same as before`；`Restored <名稱>, but its upstream settings could not be checked`；`Branch <名稱> is a symbolic ref to <目標>`；`Could not read the list of unmerged commits.`；`The branch settings could not be removed:`；`Branch <舊> was renamed to <新>, but its settings could not be moved`；`The result could not be confirmed`；`Branch names <甲> and <乙> collide on a case-insensitive file system`；`Use the terminal for these branches`；`Repository has already been changed`（沿用既有的句子）；`Deleting <名稱>`、`Renaming <舊>`（狀態列，執行中）；備案才用的 `Will be renamed to <名稱>`。
+- 自己訂的字串，用詞由 Kay 過目：`Branch Is Not Fully Merged`；`The branch <名稱> is not fully merged to <基準>.`；`Below is the list of unmerged commits.`（後兩句改寫自 JetBrains 的 `The branch {0} was not fully merged to {1}.` 與 `Below is the list of unmerged commits.`）；`Restored branch <名稱>`；`Restored <名稱>, but could not set its upstream`；`Restored <名稱>, but its upstream settings are not the same as before`；`Restored <名稱>, but its upstream settings could not be checked`；`Branch <名稱> is a symbolic ref to <目標>`；`Could not read the list of unmerged commits.`；`The branch settings could not be removed:`；`Branch <舊> was renamed to <新>, but its settings could not be moved`；`The result could not be confirmed`；`Branch names <甲> and <乙> collide on a case-insensitive file system`；`Use the terminal for these branches`；`Repository has already been changed`（沿用既有的句子）；`Deleting <名稱>`、`Renaming <舊>`（狀態列，執行中）；
 - 照 JetBrains 原文的字串：`Rename…`、`Delete`、`Deleted Branch: <名稱>`、`Unmerged commits were discarded`、`Restore`、`Branch <名稱> wasn't deleted`、`Could not Restore <名稱>`、`Rename Branch <名稱>`、`Branch Name:`、`Unset upstream branch`、`Rename`、`Cancel`、六句名稱錯誤（含 `Branch name <名稱> is not valid`）、`Branch <舊> was renamed to <新>`、`Could not rename <舊> to <新>`、`Could not unset upstream of branch <名稱>`。
 - JetBrains 沒有確認到的：`button.delete` 的值（推定 `Delete`）；`findRemoteBranch` 是否只比對完整的遠端分支名稱（推定是）；官方說明頁沒有查。

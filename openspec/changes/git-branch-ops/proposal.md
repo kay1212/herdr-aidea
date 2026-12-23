@@ -25,5 +25,5 @@ agita 的分支樹只能切換、建立、合併、更新與推送分支；用�
 - 新增：`mods/aidea/renameview.js`（改名視窗，`view: "rename"`）。
 - 修改：`mods/aidea/git.js`（名稱的整理與檢查、選單狀態、只差大小寫的名稱的判斷、訊息的文字、git-script 的新步驟）、`mods/aidea/gitflow.js`（刪除、強制刪除、復原、改名）、`mods/aidea/gitactions.js`（選單項目、兩個流程、確認與改名的問題）、`mods/aidea/gitview.js`（接改名視窗的答案）、`mods/aidea/confirmview.js`（內容可以有多行）、`mods/aidea/gitscript.js`、`mods/aidea/main.js`；對應的測試檔。
 - 文件：`docs/spec.md`（新條目、改寫 GP-35、KI-58，SC-02）、`docs/internals.md`、`RECIPE.md`、`README.md`、`AGENTS.md`。
-- 不新增 layout 節點，不改 `keys.json`、`setup.js`；兩個視窗都是不屬於 layout 的彈窗，任何 layout 都能開。
+- 不新增 layout 節點，不改 `keys.json`、`setup.js`；兩個視窗都是不屬於 layout、可以移動的獨立視窗，任何 layout 都能開。
 - 刪除分支會讓只在該分支上的提交變成無法從任何分支到達；只在使用者點選單（未合併時再確認）後執行，完成後可以 `Restore`。兩個操作都不連到遠端。
