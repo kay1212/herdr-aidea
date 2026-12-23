@@ -7,13 +7,15 @@ import {
   REBASE_FILES, gitPathArgs, mergeOidArgs, rebaseArgs, splitRemote, refsArgs, parseRefs, resetArgs, dropArgs, rebaseOntoArgs,
   dropLocalPlan, protectedIn, classifyBackups, backupsBlocked, backupsFingerprint, pickAutoRestore, discardedPanel, noticeDisabled,
   pickedOf, selectionShape, selectionMenuState, parseCommitObject, rewriteBlock, squashMessage, MESSAGE_LIMIT, utf8Length,
-  dropNoticeLines, clearIfSame, withoutAction, headArgs, headState,
+  dropNoticeLines, clearIfSame, withoutAction, headArgs, headState, branchMenuState, caseTwin, unmergedLines, deletedNotice,
+  deleteFailure, restoreFailure, renameFailure, BUSY_STATUS, deletingStatus, renamingStatus, restoringStatus, renamedStatus,
+  restoredStatus,
 } from "./git.js";
 import {
   runPlan, smartCheckout, keepChanges, rollBack, applyChange, applyWithChangesSaved, restoreChanges, finishRestore, keepSide,
   continueOp, endOp, settleApplying, stashBackup, onBranch, readUpstream, fetchBranch, updateOther, readBackupRefs, readDiscarded,
   reconcileDuplicates, resetTo, forceCheckout, restoreDiscarded, deleteDiscarded, dropChecks, undoDrop, refsUnchanged,
-  rewordCommit, squashCommits, undoRewrite,
+  rewordCommit, squashCommits, undoRewrite, deleteBranch, forceDeleteBranch, restoreBranch, renameBranch,
 } from "./gitflow.js";
 import { menuPosition } from "./tree.js";
 import { openFile } from "./lib.js";
@@ -346,7 +348,14 @@ export function menuItems(view, repo, target) {
   if (ref.kind === "tag") return withMerge;
   const sync = syncMenuState(ref, { head: repo.head, blocked: busy, inProgress: inProgress(repo), remotes: repo.remotes });
   if (ref.kind === "local") {
-    return [...withMerge, { id: "update", label: "Update", ...sync.update }, { id: "push", label: "Push…", ...sync.push }];
+    const branch = branchMenuState(ref, { blocked: busy, inProgress: inProgress(repo) });
+    return [
+      ...withMerge,
+      { id: "update", label: "Update", ...sync.update },
+      { id: "push", label: "Push…", ...sync.push },
+      { id: "rename", label: "Rename…", ...branch.rename },
+      ...(branch.delete.hidden ? [] : [{ id: "delete", label: "Delete", disabled: branch.delete.disabled, reason: branch.delete.reason }]),
+    ];
   }
   return [...withMerge, { id: "pullMerge", ...sync.pullMerge }, { id: "pullRebase", ...sync.pullRebase }];
 }
@@ -417,6 +426,11 @@ function act(view, repo, id, target, cx) {
   const ref = currentRef(repo, target.ref);
   if (!ref) return;
   if (id === "update") return updateBranch(view, cx, repo, ref);
+  if (id === "rename") return askRename(view, repo, ref);
+  if (id === "delete") {
+    cx.spawn(async (cx) => deleteBranchFlow(view, cx, repo, { name: ref.short, hash: ref.hash }));
+    return;
+  }
   if (id === "pullMerge" || id === "pullRebase") return pullInto(view, cx, repo, ref, id === "pullRebase" ? "rebase" : "merge");
   if (id === "push") {
     openOverlay({
@@ -702,6 +716,12 @@ export function answerPending(view, repo, pending, answer, cx) {
     });
   } else if (pending.kind === "deleteBackup") {
     afterRender(cx, (cx) => deleteBackupFlow(view, cx, repo, pending.backup));
+  } else if (pending.kind === "deleteBranch") {
+    afterRender(cx, (cx) => forceDeleteFlow(view, cx, repo, pending.request));
+  } else if (pending.kind === "rename") {
+    if (typeof answer?.name !== "string" || answer.name === "") return;
+    const request = { old: pending.request.name, name: answer.name, unset: answer.unset === true, hash: pending.request.hash };
+    afterRender(cx, (cx) => renameFlow(view, cx, repo, request));
   }
 }
 
@@ -1221,6 +1241,141 @@ async function undoFlow(view, cx, repo, args) {
     else if (res.outcome === "pushed") repo.notice = notice("error", "Cannot undo drop", [PUSHED(res.protectedBy)]);
     else repo.notice = notice("error", "Undo drop failed", res.failed ? failureLines(res.failed) : []);
   }, "Undo");
+}
+
+// ---- deleting, restoring and renaming a branch ------------------------
+
+// A running operation's notice stays: these flows say on the status line why they did not start.
+function refusedBranchOp(view, repo, cx) {
+  if (!locked(view, repo)) return false;
+  repo.status = blocked(view, repo) ? BUSY_REASON : PROGRESS_REASON;
+  cx.notify();
+  return true;
+}
+
+// begin() has already cleared the notice, and a flow that changed nothing must not take it away.
+function nothingChanged(repo, kept) {
+  repo.notice = kept;
+  repo.status = BUSY_STATUS;
+}
+
+const gitText = (res) => (res.failed ? failureLines(res.failed) : []);
+
+async function deleteBranchFlow(view, cx, repo, branch) {
+  if (refusedBranchOp(view, repo, cx)) return;
+  const kept = repo.notice;
+  await guarded(view, repo, cx, async () => {
+    const res = await deleteBranch(gitRunner(repo.root), branch, isDir(repo.root));
+    if (res.outcome === "unmerged") askDeleteBranch(view, repo, branch, res);
+    else showDeleted(view, repo, branch, res, kept);
+  }, deletingStatus(branch.name));
+}
+
+// The base's branch and hash as they were when git compared, not the panel's HEAD, which may be older.
+function baseHeadState(res) {
+  if (res.baseHead) return { kind: "branch", branch: res.baseHead };
+  return res.baseHash ? { kind: "detached", hash: res.baseHash } : null;
+}
+
+function askDeleteBranch(view, repo, { name, hash }, res) {
+  const { detail, lines } = unmergedLines({ name, base: res.base, head: baseHeadState(res), count: res.count, commits: res.commits });
+  const request = {
+    name, hash, upstream: res.upstream, effective: res.effective, base: res.base, baseHash: res.baseHash, baseHead: res.baseHead,
+  };
+  const id = token();
+  ask(view, { kind: "deleteBranch", token: id, root: repo.root, request, lines, at: Date.now() }, {
+    kind: "window", key: "aidea-delete-branch", width: 520, height: 320,
+    props: { view: "confirm", token: id, title: "Branch Is Not Fully Merged", detail, lines, yes: "Delete", wrap: true, window: true },
+  });
+}
+
+async function forceDeleteFlow(view, cx, repo, request) {
+  if (refusedBranchOp(view, repo, cx)) return;
+  const kept = repo.notice;
+  await guarded(view, repo, cx, async () => {
+    const res = await forceDeleteBranch(gitRunner(repo.root), request, isDir(repo.root));
+    showDeleted(view, repo, request, res, kept);
+  }, deletingStatus(request.name));
+}
+
+function showDeleted(view, repo, { name, hash }, res, kept) {
+  if (res.outcome === "busy") {
+    nothingChanged(repo, kept);
+    return;
+  }
+  if (res.outcome === "done") {
+    const shown = deletedNotice({ name, forced: res.forced, warning: res.warning ? res.warning.split("\n") : null });
+    const saved = { name, hash, upstream: res.upstream, effective: res.effective };
+    const restore = { id: "restore", label: "Restore", run: (cx) => cx.spawn(async (cx) => restoreBranchFlow(view, cx, repo, saved)) };
+    repo.notice = notice("info", shown.title, shown.lines, [restore]);
+    return;
+  }
+  const context = { name, other: res.other, target: res.other, extra: gitText(res) };
+  const failure = deleteFailure(res.outcome, context) ?? deleteFailure("failed", context);
+  repo.notice = notice("error", failure.title, failure.lines);
+}
+
+async function restoreBranchFlow(view, cx, repo, saved) {
+  if (refusedBranchOp(view, repo, cx)) return;
+  const kept = repo.notice;
+  await guarded(view, repo, cx, async () => {
+    const res = await restoreBranch(gitRunner(repo.root), saved, isDir(repo.root));
+    if (res.outcome === "busy") {
+      nothingChanged(repo, kept);
+      return;
+    }
+    if (res.outcome === "done") {
+      repo.notice = null;
+      repo.status = restoredStatus(saved.name);
+      return;
+    }
+    const outcome = res.outcome === "differs" && res.unchecked ? "uncertain" : res.outcome;
+    const context = { name: saved.name, other: res.other, extra: gitText(res) };
+    const failure = restoreFailure(outcome, context) ?? restoreFailure("failed", context);
+    repo.notice = notice("error", failure.title, failure.lines);
+  }, restoringStatus(saved.name));
+}
+
+// The window checks the name against these lists; a script answering for it checks against the same ones.
+function askRename(view, repo, ref) {
+  const locals = repo.refs.filter((r) => r.kind === "local").map((r) => r.short);
+  const remotes = repo.refs.filter((r) => r.kind === "remote").map((r) => r.short);
+  const hasUpstream = ref.upstream !== "";
+  const id = token();
+  ask(view, {
+    kind: "rename", token: id, root: repo.root, request: { name: ref.short, hash: ref.hash }, locals, remotes, at: Date.now(),
+  }, {
+    kind: "window", key: "aidea-rename", width: 460, height: hasUpstream ? 200 : 170,
+    props: { view: "rename", token: id, name: ref.short, locals, remotes, hasUpstream },
+  });
+}
+
+async function renameFlow(view, cx, repo, request) {
+  if (refusedBranchOp(view, repo, cx)) return;
+  const kept = repo.notice;
+  await guarded(view, repo, cx, async () => {
+    const res = await renameBranch(gitRunner(repo.root), request, isDir(repo.root));
+    showRenamed(repo, request, res, kept);
+  }, renamingStatus(request.old));
+}
+
+function showRenamed(repo, { old, name }, res, kept) {
+  if (res.outcome === "busy") {
+    nothingChanged(repo, kept);
+    return;
+  }
+  if (res.outcome === "done") {
+    repo.status = renamedStatus(old, name);
+    return;
+  }
+  const extra = [...gitText(res), ...(res.rereadFailed ? failureLines(res.rereadFailed) : [])];
+  const context = { old, name, other: res.other, extra };
+  const failure = renameFailure(res.outcome, context) ?? renameFailure("failed", context);
+  // renameBranch reports a twin of either name the same way. The source is checked first against every used name,
+  // so a twin of the old name can only come from that check.
+  const sourceTwin = res.outcome === "twin" && caseTwin(old, [res.other]) !== null;
+  const lines = sourceTwin ? renameFailure("twin", { ...context, name: old }).lines : failure.lines;
+  repo.notice = notice("error", failure.title, lines);
 }
 
 // ---- editing a commit message and squashing --------------------------

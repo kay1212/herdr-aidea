@@ -438,7 +438,8 @@ export class GitView {
     const orphan = this.takeOrphan(cx);
     const pending = this.pending;
     if (!pending) return orphan;
-    const key = pending.kind === "reset" ? "aidea.reset" : pending.kind === "reword" || pending.kind === "squash" ? "aidea.message" : "aidea.confirm";
+    const key = pending.kind === "reset" ? "aidea.reset" : pending.kind === "reword" || pending.kind === "squash" ? "aidea.message"
+      : pending.kind === "rename" ? "aidea.rename" : "aidea.confirm";
     const answer = shared(key);
     if (!answersDelete(pending, answer, Date.now())) return orphan;
     this.pending = null;
