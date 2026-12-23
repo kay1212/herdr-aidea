@@ -24,9 +24,9 @@
 
 ## 5. 文件
 
-- [ ] 5.1 `docs/spec.md`：新條目（選單、刪除、復原、改名、改名視窗、git-script）標〔未驗證〕；改寫 GP-35 與 KI-58（拿掉「刪除、改名分支」，加上這次不做的）、SC-02（`"rename"`）；D2 Risks 的空窗列為已知問題
-- [ ] 5.2 `docs/internals.md`：新的小節（兩個流程、改名視窗、名稱的規則、探針結果）、12.12 的新步驟、與 JetBrains 的差異表
-- [ ] 5.3 `RECIPE.md`（模組、`view: "rename"` 的 props、分支選單的表）、`README.md`、`AGENTS.md`（`gitflow.js` 涵蓋的流程、測試時間有變就更新）
+- [x] 5.1 `docs/spec.md`：新條目（選單、刪除、復原、改名、改名視窗、git-script）標〔未驗證〕；改寫 GP-35 與 KI-58（拿掉「刪除、改名分支」，加上這次不做的）、SC-02（`"rename"`）；D2 Risks 的空窗列為已知問題
+- [x] 5.2 `docs/internals.md`：新的小節（兩個流程、改名視窗、名稱的規則、探針結果）、12.12 的新步驟、與 JetBrains 的差異表
+- [x] 5.3 `RECIPE.md`（模組、`view: "rename"` 的 props、分支選單的表）、`README.md`、`AGENTS.md`（`gitflow.js` 涵蓋的流程、測試時間有變就更新）
 
 ## 6. 驗證
 
