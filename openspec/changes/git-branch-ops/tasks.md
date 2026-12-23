@@ -15,12 +15,12 @@
 
 ## 4. 面板與視窗（`mods/aidea/renameview.js`、`mods/aidea/confirmview.js`、`mods/aidea/gitactions.js`、`mods/aidea/gitview.js`、`mods/aidea/gitscript.js`、`mods/aidea/main.js`）
 
-- [ ] 4.1 `renameview.js`：改名視窗（D5，照 1.2 選定的做法；三個出口都釋放輸入狀態），`main.js` 在 `view: "rename"` 時使用它
-- [ ] 4.2 `confirmview.js`：props `lines` 與有 `lines` 時的排版（D2）
-- [ ] 4.3 `gitactions.js`：`menuItems` 加 `Rename…` 與 `Delete`（D1）；`deleteBranchFlow`、確認視窗的問題與 `forceDeleteFlow`、`Restore`（D2、D3）；`askRename` 與 `renameFlow`（D4）；`answerPending` 的兩個新分支；四個寫入流程動手前重看 `locked`、只寫狀態列，`busy` 時把原本的訊息放回去（D2）
-- [ ] 4.4 `gitview.js`：`takeAnswers` 在 `rename` 時讀 `aidea.rename`
-- [ ] 4.5 `gitscript.js`：`rename` 步驟、`confirm` 多認 `deleteBranch`、快照的 `question`（D6）
-- [ ] 4.6 `herdr-app check` 對暫存的 `HERDR_APP_HOME` 通過（不寫入 Kay 的 Herdr）
+- [x] 4.1 `renameview.js`：改名視窗（D5，照 1.2 選定的做法；三個出口都釋放輸入狀態），`main.js` 在 `view: "rename"` 時使用它
+- [x] 4.2 `confirmview.js`：props `lines` 與有 `lines` 時的排版（D2）
+- [x] 4.3 `gitactions.js`：`menuItems` 加 `Rename…` 與 `Delete`（D1）；`deleteBranchFlow`、確認視窗的問題與 `forceDeleteFlow`、`Restore`（D2、D3）；`askRename` 與 `renameFlow`（D4）；`answerPending` 的兩個新分支；四個寫入流程動手前重看 `locked`、只寫狀態列，`busy` 時把原本的訊息放回去（D2）
+- [x] 4.4 `gitview.js`：`takeAnswers` 在 `rename` 時讀 `aidea.rename`
+- [x] 4.5 `gitscript.js`：`rename` 步驟、`confirm` 多認 `deleteBranch`、快照的 `question`（D6）
+- [x] 4.6 `herdr-app check` 對暫存的 `HERDR_APP_HOME` 通過（不寫入 Kay 的 Herdr）
 
 ## 5. 文件
 
