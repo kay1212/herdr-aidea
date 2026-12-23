@@ -444,3 +444,36 @@ test("scriptSnapshot：notice 以傳入的為準，不讀 repo.notice", () => {
   const stale = repoState({ notice: { tone: "error", title: "old", lines: [], actions: [], closable: true } });
   assert.equal(scriptSnapshot(baseSnapshot({ repo: stale })).notice, null);
 });
+
+test("parseScript：rename 步驟", () => {
+  const ok = (step) => assert.deepEqual(parseScript(JSON.stringify({ steps: [step] })).steps, [step]);
+  ok({ rename: "new-name" });
+  ok({ rename: "new-name", unset: true });
+  ok({ rename: "new-name", unset: false });
+  ok({ rename: null });
+  ok({ rename: null, unset: true });
+  const bad = (step) => assert.match(parseScript(JSON.stringify({ steps: [step] })).error, /^step 1 /);
+  bad({ rename: 5 });
+  bad({ rename: true });
+  bad({ rename: ["a"] });
+  bad({ rename: "a", unset: "yes" });
+  bad({ rename: "a", unset: 1 });
+  bad({ rename: "a", unset: null });
+  bad({ rename: "a", extra: 1 });
+  bad({ unset: true });
+  bad({ rename: "a", name: "b" });
+});
+
+test("scriptSnapshot：question.lines 只在 deleteBranch 出現", () => {
+  const repo = repoState();
+  const ask = (pending) => scriptSnapshot(baseSnapshot({ repo, pending })).question;
+  const lines = ["abc1234 subject", "..."];
+  assert.deepEqual(ask({ kind: "deleteBranch", root: repo.root, lines }), { kind: "deleteBranch", message: null, lines });
+  assert.deepEqual(ask({ kind: "deleteBranch", root: repo.root }), { kind: "deleteBranch", message: null, lines: [] });
+  assert.deepEqual(ask({ kind: "rename", root: repo.root, lines }), { kind: "rename", message: null });
+  assert.deepEqual(ask({ kind: "drop", root: repo.root, lines }), { kind: "drop", message: null });
+  const copy = ["x"];
+  const snap = ask({ kind: "deleteBranch", root: repo.root, lines: copy });
+  copy.push("y");
+  assert.deepEqual(snap.lines, ["x"]);
+});

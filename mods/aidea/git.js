@@ -634,6 +634,169 @@ export function mergeMenuState(ref, { head, blocked, inProgress }) {
   return { label, disabled };
 }
 
+// ---- local branch menu, rename and delete ----
+
+export function branchMenuState(ref, { blocked, inProgress }) {
+  const reason = blocked ? "Another operation is running" : inProgress ? "Finish the operation in progress first" : null;
+  const state = { disabled: reason !== null, reason };
+  return { rename: { ...state }, delete: { hidden: Boolean(ref.current), ...state } };
+}
+
+// A fixed point, so that removing one piece cannot leave a forbidden one behind (`a@@{{b`, `~-f`).
+export function cleanBranchTyping(text) {
+  let name = text.replace(/[\x00-\x20\x7f]/g, "-").replace(/[~:^?*"[\\]/g, "");
+  for (let previous = null; previous !== name;) {
+    previous = name;
+    name = name.replaceAll("@{", "").replaceAll("//", "/").replaceAll("..", ".").replaceAll("/.", "/").replaceAll("./", "/").replace(/^[.\-/]+/, "");
+  }
+  return name;
+}
+
+export function cleanBranchName(text) {
+  let name = cleanBranchTyping(text);
+  for (let previous = null; previous !== name;) {
+    previous = name;
+    name = name.replace(/(\.lock|[./])$/, "");
+  }
+  return name;
+}
+
+export function validBranchName(name) {
+  if (name === "" || name.startsWith("-") || /[./]$/.test(name)) return false;
+  if (name.includes("@{") || name.includes("..") || /[\x00-\x20\x7f~^:?*[\\]/.test(name)) return false;
+  return name.split("/").every((part) => part !== "" && !part.startsWith(".") && !part.endsWith(".lock"));
+}
+
+const folderRelated = (a, b) => a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+
+export function renameError(name, { old, locals, remotes }) {
+  if (name === "") return "Specify name for the new branch";
+  if (foldPath(name) === "head") return "HEAD is a reserved keyword";
+  if (remotes.includes(name)) return `Branch name ${name} conflicts with remote branch with the same name`;
+  if (locals.some((other) => other !== old && folderRelated(name, other))) return `Branch name ${name} conflicts with local branch directory with the same name`;
+  if (locals.includes(name)) return `Branch name ${name} already exists`;
+  if (!validBranchName(name)) return `Branch name ${name} is not valid`;
+  return null;
+}
+
+// The file system may treat both spellings as one name; git's own checks only compare the exact spelling.
+export function caseTwin(name, names) {
+  const folded = foldPath(name);
+  return names.find((other) => other !== name && !folderRelated(name, other) && (() => {
+    const f = foldPath(other);
+    return f === folded || folderRelated(f, folded);
+  })()) ?? null;
+}
+
+export function targetClash(name, used, { except = [] } = {}) {
+  const rest = used.filter((other) => !except.includes(other));
+  if (rest.includes(name)) return { kind: "exists", other: name };
+  const twin = caseTwin(name, rest);
+  if (twin !== null) return { kind: "twin", other: twin };
+  const dir = rest.find((other) => folderRelated(name, other));
+  return dir === undefined ? null : { kind: "dir", other: dir };
+}
+
+export function sourceClash(name, used) {
+  const twin = caseTwin(name, used);
+  return twin === null ? null : { kind: "twin", other: twin };
+}
+
+const HEADS = "refs/heads/";
+
+export function parseBranchList(stdout) {
+  const items = [];
+  for (const line of stdout.split("\n")) {
+    const [ref, hash, symref] = line.split("\0");
+    if (ref?.startsWith(HEADS)) items.push({ name: ref.slice(HEADS.length), hash, symref: symref ?? "" });
+  }
+  return items;
+}
+
+// A path may hold a newline, so fields are split on NUL only; a worktree without commits still names its branch.
+export function parseWorktreeHeads(stdout) {
+  return stdout.split("\0").filter((field) => field.startsWith(`branch ${HEADS}`)).map((field) => field.slice(`branch ${HEADS}`.length));
+}
+
+export function parseConfigValues(stdout) {
+  const values = stdout.split("\0");
+  if (values.at(-1) === "") values.pop();
+  return values;
+}
+
+export function baseLabel(base, head) {
+  if (base === "HEAD") return head?.kind === "branch" ? head.branch : head?.kind === "detached" ? shortHash(head.hash) : head?.branch ?? "HEAD";
+  return base.replace(/^refs\/(remotes|heads)\//, "");
+}
+
+const UNMERGED_SHOWN = 10;
+
+export function unmergedLines({ name, base, head, count, commits }) {
+  const first = `The branch ${name} is not fully merged to ${baseLabel(base, head)}.`;
+  if (count === null || commits === null) return { detail: `${first}\nCould not read the list of unmerged commits.`, lines: [] };
+  const lines = commits.slice(0, UNMERGED_SHOWN).map((c) => `${c.hash} ${clip(c.subject, 60)}`);
+  if (count > UNMERGED_SHOWN) lines.push("...");
+  return { detail: `${first}\nBelow is the list of unmerged commits.`, lines };
+}
+
+export const BUSY_STATUS = "An operation is in progress. Nothing was changed.";
+export const deletingStatus = (name) => `Deleting ${name}`;
+export const renamingStatus = (name) => `Renaming ${name}`;
+export const restoringStatus = (name) => `Restoring ${name}`;
+export const renamedStatus = (old, name) => `Branch ${old} was renamed to ${name}`;
+export const restoredStatus = (name) => `Restored branch ${name}`;
+
+export function deletedNotice({ name, forced, warning }) {
+  const lines = forced ? ["Unmerged commits were discarded"] : [];
+  const extra = [warning ?? []].flat();
+  if (extra.length) lines.push("The branch settings could not be removed:", ...extra);
+  return { title: `Deleted Branch: ${name}`, lines };
+}
+
+// `extra` holds git's own output, already formatted by the caller.
+function refusalLines(outcome, { name, other, target, extra = [] }) {
+  switch (outcome) {
+    case "changed": return ["Repository has already been changed"];
+    case "exists": return [`Branch name ${name} already exists`];
+    case "dir": return [`Branch name ${name} conflicts with local branch directory with the same name`];
+    case "twin": return [`Branch names ${name} and ${other} collide on a case-insensitive file system`, "Use the terminal for these branches"];
+    case "symref": return [`Branch ${name} is a symbolic ref to ${target}`, "Use the terminal for these branches"];
+    case "uncertain": return ["The result could not be confirmed", ...extra];
+    case "failed": return [...extra];
+    default: return null;
+  }
+}
+
+export function deleteFailure(outcome, context) {
+  const lines = refusalLines(outcome, context);
+  return lines && { title: `Branch ${context.name} wasn't deleted`, lines };
+}
+
+export function restoreFailure(outcome, context) {
+  const { name, extra = [] } = context;
+  switch (outcome) {
+    case "upstream": return { title: `Restored ${name}, but could not set its upstream`, lines: [...extra] };
+    case "differs": return { title: `Restored ${name}, but its upstream settings are not the same as before`, lines: [] };
+    case "uncertain": return { title: `Restored ${name}, but its upstream settings could not be checked`, lines: [...extra] };
+    default: {
+      const lines = refusalLines(outcome, context);
+      return lines && { title: `Could not Restore ${name}`, lines };
+    }
+  }
+}
+
+export function renameFailure(outcome, context) {
+  const { old, name, extra = [] } = context;
+  switch (outcome) {
+    case "partial": return { title: `Branch ${old} was renamed to ${name}, but its settings could not be moved`, lines: [...extra] };
+    case "unset": return { title: `Could not unset upstream of branch ${name}`, lines: [...extra] };
+    default: {
+      const lines = refusalLines(outcome, context);
+      return lines && { title: `Could not rename ${old} to ${name}`, lines };
+    }
+  }
+}
+
 // ---- discarding operations: reset, force checkout, drop ----
 
 export const OUTPUT_LIMIT = 7 * 1024 * 1024;
@@ -1152,6 +1315,13 @@ const STEP_KINDS = {
   search: { keys: ["search"], check: (s) => typeof s.search === "string" || '"search" must be text' },
   reset: { keys: ["reset"], check: (s) => s.reset === null || ["soft", "mixed", "hard", "keep"].includes(s.reset) || '"reset" must be "soft", "mixed", "hard", "keep" or null' },
   confirm: { keys: ["confirm"], check: (s) => typeof s.confirm === "boolean" || '"confirm" must be true or false' },
+  rename: {
+    keys: ["rename", "unset"],
+    check: (s) => {
+      if (s.rename !== null && typeof s.rename !== "string") return '"rename" must be text or null';
+      return s.unset === undefined || typeof s.unset === "boolean" || '"unset" must be true or false';
+    },
+  },
   conflict: { keys: ["conflict", "pick"], check: (s) => (nonEmpty(s.conflict) ? nonEmpty(s.pick) || '"pick" must be a button label' : '"conflict" must be a path') },
 };
 
@@ -1214,7 +1384,13 @@ export function scriptSnapshot({
     error: repo.error ?? repo.log.error ?? null,
     notice: n ? { level: n.tone, title: n.title, lines: [...n.lines], buttons: [...noticeButtons] } : null,
     picked: [...pickedOf(repo)].sort((a, b) => position(a) - position(b)),
-    question: asked ? { kind: asked.kind, message: asked.kind === "reword" || asked.kind === "squash" ? asked.message ?? null : null } : null,
+    question: asked
+      ? {
+        kind: asked.kind,
+        message: asked.kind === "reword" || asked.kind === "squash" ? asked.message ?? null : null,
+        ...(asked.kind === "deleteBranch" ? { lines: [...(asked.lines ?? [])] } : {}),
+      }
+      : null,
     progress: progress
       ? {
         kind: progress.kind,
