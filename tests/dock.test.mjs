@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   PANEL_ID, MAX_WORKSPACES, REQUEST_TTL, findNode, panelState, nextContext, touch, pickEviction, requestFor,
-  requestDir, contextAfterRequest, crumbParts,
+  requestDir, contextAfterRequest, crumbParts, buttonLook,
 } from "../mods/aidea/dock.js";
 
 const tree = {
@@ -20,6 +20,16 @@ test("findNode returns null for a missing id or a non-tree", () => {
   assert.equal(findNode(tree, "nope"), null);
   assert.equal(findNode(null, "aidea"), null);
   assert.equal(findNode("text", "aidea"), null);
+});
+
+test("buttonLook copies the tab bar the button sits beside", () => {
+  const withBar = (mod) => ({ id: "root", children: [{ id: "tabs-row", children: [{ id: "tabs", content: { mod } }, { id: "aidea-toggle" }] }] });
+  assert.equal(buttonLook(withBar("sheet-tabs")).strip, 35);
+  assert.equal(buttonLook(withBar("sheet-tabs")).h, 28);
+  assert.equal(buttonLook(withBar("tabs")).strip, 0);
+  assert.equal(buttonLook(withBar("tabs")).h, 26);
+  assert.equal(buttonLook({ id: "root" }).strip, 0);
+  assert.equal(buttonLook(null).strip, 0);
 });
 
 test("panelState reads hidden, shown and missing", () => {
