@@ -123,7 +123,7 @@ Herdr 那邊的檔案或快捷鍵如果被手動改過，腳本會停下來（�
 ## 開發
 
 ```sh
-node --test tests/*.test.mjs   # 邏輯與 git 流程的測試，約 13 分鐘
+node --test tests/*.test.mjs   # 邏輯與 git 流程的測試，約 6 分鐘
 bash tests/install.test.sh     # 安裝腳本的測試
 ```
 
