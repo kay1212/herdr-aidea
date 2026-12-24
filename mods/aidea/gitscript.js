@@ -156,9 +156,23 @@ async function runStep(view, repo, step, cx) {
     return answer(view, repo, ["reset"], reply, cx) ? null : "no Reset Current Branch to Here… is waiting for an answer";
   }
   if ("confirm" in step) {
-    return answer(view, repo, ["drop", "deleteBackup", "rewordRoot"], step.confirm ? {} : null, cx)
+    return answer(view, repo, ["drop", "deleteBackup", "rewordRoot", "deleteBranch"], step.confirm ? {} : null, cx)
       ? null
-      : "no Drop Commit, Delete Backup or Editing Initial Commit is waiting for an answer";
+      : "no Drop Commit, Delete Backup, Editing Initial Commit or Branch Is Not Fully Merged is waiting for an answer";
+  }
+  if ("rename" in step) {
+    const pending = view.pending;
+    if (pending?.kind !== "rename" || pending.root !== repo.root) return "no Rename… is waiting for an answer";
+    if (step.rename === null) {
+      answer(view, repo, ["rename"], null, cx);
+      return null;
+    }
+    // The window would not let a name with an error through, so the question stays open as it would on screen.
+    const name = G.cleanBranchName(step.rename);
+    const error = G.renameError(name, { old: pending.request.name, locals: pending.locals ?? [], remotes: pending.remotes ?? [] });
+    if (error) return error;
+    answer(view, repo, ["rename"], { name, unset: step.unset === true }, cx);
+    return null;
   }
   if ("message" in step) {
     // Always an object, Cancel included, so answerPending runs and a reopened window's Cancel drops the draft.

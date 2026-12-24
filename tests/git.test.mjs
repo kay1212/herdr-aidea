@@ -17,6 +17,9 @@ import {
   pickClick, pickRetain, pickedOf, selectionShape, parseParents, selectionMenuState, parseCommitObject, rewriteBlock, MESSAGE_LIMIT, utf8Length,
   cleanMessage, squashMessage, rewriteMap, parseGitVersion, versionAtLeast, DROP_EDITOR, dropNoticeLines, messageSweep, clearIfSame, withoutAction, repoKeep,
   orphanAnswer,
+  branchMenuState, cleanBranchTyping, cleanBranchName, validBranchName, renameError, caseTwin, targetClash, sourceClash,
+  parseBranchList, parseWorktreeHeads, parseConfigValues, baseLabel, unmergedLines,
+  deletedNotice, deleteFailure, restoreFailure, renameFailure, BUSY_STATUS, deletingStatus, renamingStatus, restoringStatus, renamedStatus, restoredStatus,
 } from "../mods/aidea/git.js";
 import { touch, pickEviction } from "../mods/aidea/dock.js";
 
@@ -1731,4 +1734,228 @@ test("parseScript：message 步驟", () => {
   assert.equal(ok({ message: "" }), undefined);
   assert.match(ok({ message: 1 }), /message/);
   assert.match(ok({ message: "x", extra: 1 }), /unknown key/);
+});
+
+test("branchMenuState：目前分支隱藏 Delete，停用原因與順序同其他選單", () => {
+  const ok = { disabled: false, reason: null };
+  assert.deepEqual(branchMenuState({ current: false }, {}), { rename: ok, delete: { hidden: false, ...ok } });
+  assert.deepEqual(branchMenuState({ current: true }, {}), { rename: ok, delete: { hidden: true, ...ok } });
+  const busy = { disabled: true, reason: "Another operation is running" };
+  const progress = { disabled: true, reason: "Finish the operation in progress first" };
+  assert.deepEqual(branchMenuState({ current: false }, { blocked: true, inProgress: true }), { rename: busy, delete: { hidden: false, ...busy } });
+  assert.deepEqual(branchMenuState({ current: true }, { inProgress: true }), { rename: progress, delete: { hidden: true, ...progress } });
+});
+
+test("cleanBranchTyping：第一段與不動點迴圈", () => {
+  assert.equal(cleanBranchTyping("a b\tc\x7fd"), "a-b-c-d");
+  assert.equal(cleanBranchTyping("a~b:c^d?e*f\"g[h\\i"), "abcdefghi");
+  for (const text of ["~-f", ":-f", '"-f"', "-f", ".-/f"]) assert.equal(cleanBranchTyping(text), "f", text);
+  assert.equal(cleanBranchTyping("a@@{{b"), "ab");
+  assert.equal(cleanBranchTyping("a//b"), "a/b");
+  assert.equal(cleanBranchTyping("a/./b"), "a/b");
+  assert.equal(cleanBranchTyping("a..b"), "a.b");
+  assert.equal(cleanBranchTyping("a...b"), "a.b");
+  assert.equal(cleanBranchTyping("a./b"), "a/b");
+  assert.equal(cleanBranchTyping("foo "), "foo-");
+  for (const clean of ["main", "feature/x-1", "a@b", "v1.2.3"]) assert.equal(cleanBranchTyping(clean), clean);
+  const once = cleanBranchTyping("..//-x@{/.y");
+  assert.equal(cleanBranchTyping(once), once);
+});
+
+test("cleanBranchName：結尾的 . / .lock 重複拿掉，不去頭尾空白", () => {
+  assert.equal(cleanBranchName("foo."), "foo");
+  assert.equal(cleanBranchName("foo/"), "foo");
+  assert.equal(cleanBranchName("foo.lock"), "foo");
+  assert.equal(cleanBranchName("foo.lock.lock"), "foo");
+  assert.equal(cleanBranchName("foo.lock/"), "foo");
+  assert.equal(cleanBranchName("foo/.lock/"), "foo/lock");
+  assert.equal(cleanBranchName("foo.lock/bar"), "foo.lock/bar");
+  assert.equal(cleanBranchName("foo "), "foo-");
+  assert.equal(cleanBranchName("foo "), cleanBranchName(cleanBranchTyping("foo ")));
+  assert.equal(cleanBranchName("main"), "main");
+  assert.equal(cleanBranchName("..."), "");
+});
+
+test("validBranchName：整理規則管不到的情況", () => {
+  for (const name of ["main", "a/b", "a@b", "@a", "v1.2", "a.lockx", "日本語"]) assert.equal(validBranchName(name), true, name);
+  for (const name of ["", "-f", "a/", "/a", "a//b", "a/.b", ".a", "a.", "foo.lock/bar", "a.lock.lock/b", "a.lock", "a@{b", "a..b", "a b", "a\x01b", "a\x7fb", "a~b", "a^b", "a:b", "a?b", "a*b", "a[b", "a\\b"]) {
+    assert.equal(validBranchName(name), false, JSON.stringify(name));
+  }
+});
+
+test("caseTwin：只差拼法的名稱，用 foldPath 折疊", () => {
+  assert.equal(caseTwin("feature", ["Feature", "other"]), "Feature");
+  assert.equal(caseTwin("Topic/sub", ["topic"]), "topic");
+  assert.equal(caseTwin("topic", ["Topic/sub"]), "Topic/sub");
+  assert.equal(caseTwin("ς", ["Σ"]), "Σ");
+  assert.equal(caseTwin("caf\u00e9", ["cafe\u0301".replace("e", "E")]), "cafE\u0301");
+  assert.equal(caseTwin("feature", ["feature", "other"]), null);
+  assert.equal(caseTwin("topic", ["topic/sub"]), null);
+  assert.equal(caseTwin("topic/sub", ["topic"]), null);
+  assert.equal(caseTwin("topic", ["topic/sub", "Topic/x"]), "Topic/x");
+  assert.equal(caseTwin("a", []), null);
+});
+
+test("renameError：六條依序", () => {
+  const ctx = { old: "old", locals: ["old", "main", "topic/sub", "x/y"], remotes: ["origin/foo", "origin/old"] };
+  assert.equal(renameError("", ctx), "Specify name for the new branch");
+  assert.equal(renameError("head", ctx), "HEAD is a reserved keyword");
+  assert.equal(renameError("Head", ctx), "HEAD is a reserved keyword");
+  assert.equal(renameError("origin/foo", ctx), "Branch name origin/foo conflicts with remote branch with the same name");
+  assert.equal(renameError("topic", ctx), "Branch name topic conflicts with local branch directory with the same name");
+  assert.equal(renameError("x/y/z", ctx), "Branch name x/y/z conflicts with local branch directory with the same name");
+  assert.equal(renameError("main", ctx), "Branch name main already exists");
+  assert.equal(renameError("old", ctx), "Branch name old already exists");
+  assert.equal(renameError("foo.lock/bar", ctx), "Branch name foo.lock/bar is not valid");
+  assert.equal(renameError("fresh", ctx), null);
+});
+
+test("renameError：條件重疊時取靠前的，舊名稱不算資料夾衝突", () => {
+  const ctx = { old: "old", locals: ["old", "main"], remotes: ["main"] };
+  assert.equal(renameError("main", ctx), "Branch name main conflicts with remote branch with the same name");
+  const own = { old: "topic", locals: ["topic"], remotes: [] };
+  assert.equal(renameError("topic/sub", own), null);
+  const sub = { old: "topic/sub", locals: ["topic/sub"], remotes: [] };
+  assert.equal(renameError("topic", sub), null);
+  const taken = { old: "x", locals: ["x", "topic", "topic/sub"], remotes: [] };
+  assert.equal(renameError("topic/sub", taken), "Branch name topic/sub conflicts with local branch directory with the same name");
+  assert.equal(renameError("topic/other", taken), "Branch name topic/other conflicts with local branch directory with the same name");
+  assert.equal(renameError("topic/sub/deep", { old: "o", locals: ["o", "topic/sub"], remotes: [] }), "Branch name topic/sub/deep conflicts with local branch directory with the same name");
+});
+
+test("targetClash：exists、twin、dir 依序，except 以原字串扣掉來源", () => {
+  assert.deepEqual(targetClash("Feature", ["Feature", "feature"]), { kind: "exists", other: "Feature" });
+  assert.deepEqual(targetClash("feature", ["Feature"]), { kind: "twin", other: "Feature" });
+  assert.deepEqual(targetClash("topic/sub", ["topic"]), { kind: "dir", other: "topic" });
+  assert.deepEqual(targetClash("topic", ["topic/sub"]), { kind: "dir", other: "topic/sub" });
+  assert.deepEqual(targetClash("topic", ["Topic/x", "topic/sub"]), { kind: "twin", other: "Topic/x" });
+  assert.equal(targetClash("fresh", ["main"]), null);
+  assert.equal(targetClash("topic/sub", ["topic"], { except: ["topic"] }), null);
+  assert.equal(targetClash("topic", ["topic/sub"], { except: ["topic/sub"] }), null);
+  assert.equal(targetClash("mycase", ["MyCase"], { except: ["MyCase"] }), null);
+  assert.deepEqual(targetClash("mycase", ["MyCase"], { except: ["mycase"] }), { kind: "twin", other: "MyCase" });
+  assert.deepEqual(targetClash("x", ["x"], { except: [] }), { kind: "exists", other: "x" });
+});
+
+test("sourceClash：只有 twin", () => {
+  assert.deepEqual(sourceClash("Feature", ["feature"]), { kind: "twin", other: "feature" });
+  assert.equal(sourceClash("feature", ["feature", "topic"]), null);
+  assert.equal(sourceClash("topic", ["topic/sub"]), null);
+});
+
+test("parseBranchList：refname、雜湊、symref", () => {
+  const out = `refs/heads/main\0${H1}\0\nrefs/heads/alias\0${H1}\0refs/heads/main\nrefs/heads/a/b\0${H2}\0\n`;
+  assert.deepEqual(parseBranchList(out), [
+    { name: "main", hash: H1, symref: "" },
+    { name: "alias", hash: H1, symref: "refs/heads/main" },
+    { name: "a/b", hash: H2, symref: "" },
+  ]);
+  assert.deepEqual(parseBranchList(""), []);
+});
+
+test("parseWorktreeHeads：只取 branch 欄位", () => {
+  const rec = (...fields) => fields.join("\0") + "\0\0";
+  const out = rec("worktree /path/to/main", `HEAD ${H1}`, "branch refs/heads/main")
+    + rec("worktree /path/to/bare", "bare")
+    + rec("worktree /path/to/detached", `HEAD ${H2}`, "detached")
+    + rec("worktree /path/to/new", `HEAD ${"0".repeat(40)}`, "branch refs/heads/Topic/sub")
+    + rec("worktree /path/to/line\nbranch refs/heads/fake", `HEAD ${H3}`, "branch refs/heads/real");
+  assert.deepEqual(parseWorktreeHeads(out), ["main", "Topic/sub", "real"]);
+  assert.deepEqual(parseWorktreeHeads(""), []);
+});
+
+test("parseConfigValues：--null 的輸出保留空值與順序", () => {
+  assert.deepEqual(parseConfigValues(""), []);
+  assert.deepEqual(parseConfigValues("origin\0"), ["origin"]);
+  assert.deepEqual(parseConfigValues("\0"), [""]);
+  assert.deepEqual(parseConfigValues("refs/heads/a\0refs/heads/b\0"), ["refs/heads/a", "refs/heads/b"]);
+  assert.deepEqual(parseConfigValues("\0x\0\0"), ["", "x", ""]);
+});
+
+test("baseLabel：基準的短名稱", () => {
+  const onBranch = { kind: "branch", branch: "main", hash: H1 };
+  assert.equal(baseLabel("refs/remotes/origin/main", onBranch), "origin/main");
+  assert.equal(baseLabel("refs/heads/dev", onBranch), "dev");
+  assert.equal(baseLabel("HEAD", onBranch), "main");
+  assert.equal(baseLabel("HEAD", { kind: "detached", hash: H2 }), "2222222");
+  assert.equal(baseLabel("HEAD", { kind: "unborn", branch: "topic" }), "topic");
+});
+
+test("unmergedLines：確認視窗的內容", () => {
+  const commits = (n) => Array.from({ length: n }, (_, i) => ({ hash: `abc123${i}`, subject: `subject ${i}` }));
+  const head = { kind: "branch", branch: "main", hash: H1 };
+  const three = unmergedLines({ name: "topic", base: "HEAD", head, count: 3, commits: commits(3) });
+  assert.equal(three.detail, "The branch topic is not fully merged to main.\nBelow is the list of unmerged commits.");
+  assert.deepEqual(three.lines, ["abc1230 subject 0", "abc1231 subject 1", "abc1232 subject 2"]);
+  assert.deepEqual(unmergedLines({ name: "t", base: "HEAD", head, count: 10, commits: commits(10) }).lines.length, 10);
+  const many = unmergedLines({ name: "t", base: "refs/remotes/origin/t", head, count: 25, commits: commits(10) });
+  assert.equal(many.lines.length, 11);
+  assert.equal(many.lines[10], "...");
+  assert.match(many.detail, /fully merged to origin\/t\./);
+  const long = unmergedLines({ name: "t", base: "HEAD", head, count: 1, commits: [{ hash: "abc1234", subject: "x".repeat(80) }] });
+  assert.equal(long.lines[0], `abc1234 ${"x".repeat(60)}…`);
+  const unread = unmergedLines({ name: "t", base: "HEAD", head, count: null, commits: null });
+  assert.equal(unread.detail, "The branch t is not fully merged to main.\nCould not read the list of unmerged commits.");
+  assert.deepEqual(unread.lines, []);
+});
+
+test("deletedNotice：完成的訊息", () => {
+  assert.deepEqual(deletedNotice({ name: "topic", forced: false }), { title: "Deleted Branch: topic", lines: [] });
+  assert.deepEqual(deletedNotice({ name: "topic", forced: true }), { title: "Deleted Branch: topic", lines: ["Unmerged commits were discarded"] });
+  assert.deepEqual(deletedNotice({ name: "t", forced: true, warning: ["error: could not lock config file"] }), {
+    title: "Deleted Branch: t",
+    lines: ["Unmerged commits were discarded", "The branch settings could not be removed:", "error: could not lock config file"],
+  });
+  assert.deepEqual(deletedNotice({ name: "t", forced: false, warning: [] }).lines, []);
+});
+
+test("deleteFailure：每一種 outcome 的標題與文字", () => {
+  const title = "Branch topic wasn't deleted";
+  assert.deepEqual(deleteFailure("changed", { name: "topic" }), { title, lines: ["Repository has already been changed"] });
+  assert.deepEqual(deleteFailure("twin", { name: "topic", other: "Topic" }), {
+    title, lines: ["Branch names topic and Topic collide on a case-insensitive file system", "Use the terminal for these branches"],
+  });
+  assert.deepEqual(deleteFailure("symref", { name: "alias", target: "refs/heads/main" }), {
+    title: "Branch alias wasn't deleted", lines: ["Branch alias is a symbolic ref to refs/heads/main", "Use the terminal for these branches"],
+  });
+  assert.deepEqual(deleteFailure("failed", { name: "topic", extra: ["error: cannot delete"] }), { title, lines: ["error: cannot delete"] });
+  assert.equal(deleteFailure("busy", { name: "topic" }), null);
+});
+
+test("restoreFailure：建回之前與之後的結果", () => {
+  const title = "Could not Restore topic";
+  assert.deepEqual(restoreFailure("exists", { name: "topic" }), { title, lines: ["Branch name topic already exists"] });
+  assert.deepEqual(restoreFailure("dir", { name: "topic" }), { title, lines: ["Branch name topic conflicts with local branch directory with the same name"] });
+  assert.deepEqual(restoreFailure("twin", { name: "topic", other: "Topic" }).lines, [
+    "Branch names topic and Topic collide on a case-insensitive file system", "Use the terminal for these branches",
+  ]);
+  assert.deepEqual(restoreFailure("changed", { name: "topic" }), { title, lines: ["Repository has already been changed"] });
+  assert.deepEqual(restoreFailure("failed", { name: "topic", extra: ["fatal: x"] }), { title, lines: ["fatal: x"] });
+  assert.deepEqual(restoreFailure("upstream", { name: "topic", extra: ["fatal: y"] }), { title: "Restored topic, but could not set its upstream", lines: ["fatal: y"] });
+  assert.deepEqual(restoreFailure("differs", { name: "topic" }), { title: "Restored topic, but its upstream settings are not the same as before", lines: [] });
+  assert.deepEqual(restoreFailure("uncertain", { name: "topic", extra: ["fatal: z"] }), { title: "Restored topic, but its upstream settings could not be checked", lines: ["fatal: z"] });
+});
+
+test("renameFailure：每一種 outcome 的標題與文字", () => {
+  const title = "Could not rename old to new";
+  const ctx = { old: "old", name: "new" };
+  assert.deepEqual(renameFailure("changed", ctx), { title, lines: ["Repository has already been changed"] });
+  assert.deepEqual(renameFailure("exists", ctx), { title, lines: ["Branch name new already exists"] });
+  assert.deepEqual(renameFailure("dir", ctx).lines, ["Branch name new conflicts with local branch directory with the same name"]);
+  assert.deepEqual(renameFailure("twin", { ...ctx, other: "New" }).lines, [
+    "Branch names new and New collide on a case-insensitive file system", "Use the terminal for these branches",
+  ]);
+  assert.deepEqual(renameFailure("failed", { ...ctx, extra: ["fatal: a"] }), { title, lines: ["fatal: a"] });
+  assert.deepEqual(renameFailure("uncertain", { ...ctx, extra: ["fatal: b"] }), { title, lines: ["The result could not be confirmed", "fatal: b"] });
+  assert.deepEqual(renameFailure("partial", { ...ctx, extra: ["fatal: c"] }), { title: "Branch old was renamed to new, but its settings could not be moved", lines: ["fatal: c"] });
+  assert.deepEqual(renameFailure("unset", { ...ctx, extra: ["fatal: d"] }), { title: "Could not unset upstream of branch new", lines: ["fatal: d"] });
+});
+
+test("狀態列文字", () => {
+  assert.equal(BUSY_STATUS, "An operation is in progress. Nothing was changed.");
+  assert.equal(deletingStatus("t"), "Deleting t");
+  assert.equal(renamingStatus("t"), "Renaming t");
+  assert.equal(restoringStatus("t"), "Restoring t");
+  assert.equal(renamedStatus("a", "b"), "Branch a was renamed to b");
+  assert.equal(restoredStatus("t"), "Restored branch t");
 });

@@ -67,6 +67,12 @@ import {
   undoDrop,
   undoRewrite,
   untrackedInTheWay,
+  readBranches,
+  readWorktreeHeads,
+  deleteBranch,
+  forceDeleteBranch,
+  restoreBranch,
+  renameBranch,
 } from "../mods/aidea/gitflow.js";
 
 const isDir = async (p) => fs.statSync(p, { throwIfNoEntry: false })?.isDirectory() ?? false;
@@ -5072,4 +5078,1005 @@ test("cleanMessage gives the same text as git stripspace", (t) => {
     const expected = execFileSync("git", ["stripspace"], { cwd: dir, env: ENV, input, encoding: "utf8" });
     assert.equal(cleanMessage(input), expected, JSON.stringify(input));
   }
+});
+
+// ---- deleting, restoring and renaming branches ----
+
+const caseInsensitiveFs = (() => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "aidea-case-"));
+  try {
+    fs.writeFileSync(path.join(dir, "a"), "");
+    return fs.existsSync(path.join(dir, "A"));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+})();
+
+function branchRepo(t) {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "aidea-branch-"));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const dir = path.join(base, "work");
+  const bare = path.join(base, "remote.git");
+  git(base, "init", "-q", "--bare", bare);
+  git(base, "init", "-q", "-b", "main", dir);
+  write(dir, "a.txt", "base\n");
+  commitAll(dir, "base");
+  git(dir, "remote", "add", "origin", bare);
+  return { base, dir, run: makeRun(dir), main: tipOf(dir, "HEAD") };
+}
+
+const tipOf = (dir, ref) => git(dir, "rev-parse", "--verify", "-q", `${ref}^{commit}`).trim();
+const resolves = (dir, ref) => {
+  try {
+    git(dir, "rev-parse", "--verify", "-q", ref);
+    return true;
+  } catch {
+    return false;
+  }
+};
+const heads = (dir) => git(dir, "for-each-ref", "--format=%(refname)", "refs/heads/")
+  .split("\n")
+  .filter(Boolean)
+  .map((ref) => ref.slice("refs/heads/".length));
+const headsWithTips = (dir) => git(dir, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads/");
+const ownHead = (dir) => {
+  try {
+    return git(dir, "symbolic-ref", "-q", "HEAD").trim().replace(/^refs\/heads\//, "");
+  } catch {
+    return null;
+  }
+};
+// Commits that share their parent's tree: reachability is all these flows look at, and nothing needs a checkout.
+const commitAfter = (dir, parent, subject) => git(dir, "commit-tree", `${parent}^{tree}`, "-p", parent, "-m", subject).trim();
+const configAll = (dir, key, ...scope) => {
+  try {
+    return git(dir, "config", ...scope, "--null", "--get-all", key).split("\0").slice(0, -1);
+  } catch (error) {
+    if (error.status === 1) return [];
+    throw error;
+  }
+};
+const setUpstream = (dir, name, remote, merges) => {
+  git(dir, "config", "--add", `branch.${name}.remote`, remote);
+  for (const merge of merges) git(dir, "config", "--add", `branch.${name}.merge`, merge);
+};
+const NO_SETTINGS = { remote: [], merge: [] };
+const branchCalls = (calls, flag) => calls.filter((args) => args[0] === "branch" && (flag === undefined || args[1] === flag));
+const isHeadsList = (args) => args[0] === "for-each-ref" && args.includes("refs/heads/");
+
+// Like `git worktree add <path> <other spelling>` on a case-insensitive file system; elsewhere only HEAD is pointed there.
+function otherSpellingWorktree(dir, wt, spelling) {
+  if (caseInsensitiveFs) {
+    git(dir, "worktree", "add", "-q", wt, spelling);
+  } else {
+    git(dir, "worktree", "add", "-q", "--detach", wt);
+    git(wt, "symbolic-ref", "HEAD", `refs/heads/${spelling}`);
+  }
+}
+
+function unbornWorktree(dir, wt, branch) {
+  git(dir, "worktree", "add", "-q", "--detach", wt);
+  git(wt, "switch", "-q", "--orphan", branch);
+}
+
+const firstCommitWorks = (wt) => {
+  write(wt, "first.txt", "first\n");
+  git(wt, "add", "first.txt");
+  git(wt, "commit", "-q", "-m", "first");
+  return resolves(wt, "HEAD");
+};
+
+const conflictedMerge = (dir) => {
+  git(dir, "switch", "-q", "-c", "side");
+  write(dir, "a.txt", "side\n");
+  commitAll(dir, "side");
+  git(dir, "switch", "-q", "main");
+  write(dir, "a.txt", "main\n");
+  commitAll(dir, "main change");
+  try {
+    git(dir, "merge", "-q", "side");
+  } catch {
+    // the conflict is the point
+  }
+  assert.ok(resolves(dir, "MERGE_HEAD"));
+};
+
+const lockedDuring = (run, dir, match) => async (args, opts) => {
+  if (!match(args)) return run(args, opts);
+  const lock = path.join(dir, ".git", "config.lock");
+  fs.writeFileSync(lock, "");
+  try {
+    return await run(args, opts);
+  } finally {
+    fs.rmSync(lock, { force: true });
+  }
+};
+
+const TIMED_OUT = { code: -1, stdout: "", stderr: "timed out" };
+
+const BRANCH_FLOWS = {
+  deleteBranch: (run, dir, { name, hash }) => deleteBranch(run, { name, hash }, isDir),
+  forceDeleteBranch: (run, dir, { name, hash }) => forceDeleteBranch(run, {
+    name,
+    hash,
+    upstream: null,
+    effective: NO_SETTINGS,
+    base: "HEAD",
+    baseHash: tipOf(dir, "HEAD"),
+    baseHead: ownHead(dir),
+  }, isDir),
+  restoreBranch: (run, dir, { name, hash }) => restoreBranch(run, { name: `${name}-gone`, hash, upstream: null, effective: NO_SETTINGS }, isDir),
+  renameBranch: (run, dir, { name, hash }) => renameBranch(run, { old: name, name: `${name}-new`, unset: false, hash }, isDir),
+};
+
+for (const [flowName, flow] of Object.entries(BRANCH_FLOWS)) {
+  test(`${flowName}：repo 停在有衝突的 merge 時是 busy，分支不變`, async (t) => {
+    const { dir, run, main } = branchRepo(t);
+    const extra = commitAfter(dir, main, "extra");
+    git(dir, "branch", "b", extra);
+    conflictedMerge(dir);
+    const before = headsWithTips(dir);
+    const res = await flow(run, dir, { name: "b", hash: extra });
+    assert.equal(res.outcome, "busy");
+    assert.equal(headsWithTips(dir), before);
+  });
+
+  test(`${flowName}：分支清單或 worktree 清單讀不到是 failed，不是 changed`, async (t) => {
+    const { dir, run, main } = branchRepo(t);
+    git(dir, "branch", "b", main);
+    for (const match of [isHeadsList, (args) => args[0] === "worktree"]) {
+      const before = headsWithTips(dir);
+      const res = await flow(brokenRun(run, match, TIMED_OUT), dir, { name: "b", hash: main });
+      assert.equal(res.outcome, "failed");
+      assert.equal(res.failed.result.code, -1);
+      assert.equal(headsWithTips(dir), before);
+    }
+  });
+
+  test(`${flowName}：不乾淨又來源已移動時回 busy`, async (t) => {
+    const { dir, run, main } = branchRepo(t);
+    git(dir, "branch", "b", main);
+    conflictedMerge(dir);
+    const res = await flow(run, dir, { name: "b", hash: "0".repeat(40) });
+    assert.equal(res.outcome, "busy");
+  });
+}
+
+test("readBranches 與 readWorktreeHeads：名稱、雜湊、symbolic ref 與自己的 HEAD", async (t) => {
+  const { base, dir, run, main } = branchRepo(t);
+  git(dir, "symbolic-ref", "refs/heads/alias", "refs/heads/main");
+  unbornWorktree(dir, path.join(base, "wt"), "Fresh");
+  const branches = await readBranches(run);
+  assert.equal(branches.ok, true);
+  assert.deepEqual(branches.items, [
+    { name: "alias", hash: main, symref: "refs/heads/main" },
+    { name: "main", hash: main, symref: "" },
+  ]);
+  const worktrees = await readWorktreeHeads(run);
+  assert.deepEqual(worktrees, { ok: true, names: ["main", "Fresh"], own: "main" });
+  git(dir, "switch", "-q", "--detach");
+  assert.equal((await readWorktreeHeads(run)).own, null);
+});
+
+// ---- deleteBranch ----
+
+test("deleteBranch：已合併的分支刪掉，設定也不在", async (t) => {
+  const { dir, run, main } = branchRepo(t);
+  git(dir, "branch", "b", main);
+  setUpstream(dir, "b", "origin", ["refs/heads/b"]);
+  const res = await deleteBranch(run, { name: "b", hash: main }, isDir);
+  assert.equal(res.outcome, "done");
+  assert.equal(res.forced, false);
+  assert.equal(res.warning, null);
+  assert.deepEqual(res.upstream, { remote: ["origin"], merge: ["refs/heads/b"] });
+  assert.deepEqual(res.effective, { remote: ["origin"], merge: ["refs/heads/b"] });
+  assert.ok(!heads(dir).includes("b"));
+  assert.deepEqual(configAll(dir, "branch.b.remote"), []);
+  assert.deepEqual(configAll(dir, "branch.b.merge"), []);
+});
+
+test("deleteBranch：未合併、沒有上游時是 unmerged，基準是 HEAD，清單正確", async (t) => {
+  const { dir, run, main } = branchRepo(t);
+  const c1 = commitAfter(dir, main, "one");
+  const c2 = commitAfter(dir, c1, "two");
+  git(dir, "branch", "b", c2);
+  const res = await deleteBranch(run, { name: "b", hash: c2 }, isDir);
+  assert.equal(res.outcome, "unmerged");
+  assert.ok(heads(dir).includes("b"));
+  assert.equal(res.base, "HEAD");
+  assert.equal(res.baseHash, main);
+  assert.equal(res.baseHead, "main");
+  assert.equal(res.upstream, null);
+  assert.deepEqual(res.effective, NO_SETTINGS);
+  assert.equal(res.count, 2);
+  assert.deepEqual(res.commits, [
+    { hash: c2.slice(0, 7), subject: "two" },
+    { hash: c1.slice(0, 7), subject: "one" },
+  ]);
+});
+
+test("deleteBranch：合併進 HEAD 但沒推到上游時基準是上游", async (t) => {
+  const { dir, run, main } = branchRepo(t);
+  git(dir, "update-ref", "refs/remotes/origin/b", main);
+  const c1 = commitAfter(dir, main, "one");
+  git(dir, "branch", "b", c1);
+  setUpstream(dir, "b", "origin", ["refs/heads/b"]);
+  git(dir, "merge", "-q", "--ff-only", "b");
+  const res = await deleteBranch(run, { name: "b", hash: c1 }, isDir);
+  assert.equal(res.outcome, "unmerged");
+  assert.equal(res.base, "refs/remotes/origin/b");
+  assert.equal(res.baseHash, main);
+  assert.equal(res.baseHead, null);
+  assert.equal(res.count, 1);
+  assert.ok(heads(dir).includes("b"));
+});
+
+test("deleteBranch：HEAD 與上游都沒有完全合併、兩邊差的提交不同時，清單是對上游的那一份", async (t) => {
+  const { dir, run, main } = branchRepo(t);
+  const c1 = commitAfter(dir, main, "one");
+  const c2 = commitAfter(dir, c1, "two");
+  git(dir, "update-ref", "refs/remotes/origin/b", c1);
+  git(dir, "branch", "b", c2);
+  setUpstream(dir, "b", "origin", ["refs/heads/b"]);
+  const res = await deleteBranch(run, { name: "b", hash: c2 }, isDir);
+  assert.equal(res.outcome, "unmerged");
+  assert.equal(res.base, "refs/remotes/origin/b");
+  assert.equal(res.baseHash, c1);
+  assert.equal(res.count, 1);
+  assert.deepEqual(res.commits, [{ hash: c2.slice(0, 7), subject: "two" }]);
+});
+
+test("deleteBranch：遠端追蹤分支已被 prune 時 upstream 是設定值，基準是 HEAD", async (t) => {
+  const { dir, run, main } = branchRepo(t);
+  const c1 = commitAfter(dir, main, "one");
+  git(dir, "branch", "b", c1);
+  setUpstream(dir, "b", "origin", ["refs/heads/gone"]);
+  const res = await deleteBranch(run, { name: "b", hash: c1 }, isDir);
+  assert.equal(res.outcome, "unmerged");
+  assert.deepEqual(res.upstream, { remote: ["origin"], merge: ["refs/heads/gone"] });
+  assert.equal(res.base, "HEAD");
+  assert.equal(res.baseHead, "main");
+});
+
+test("deleteBranch：merge 有兩個值時兩個都記下，順序不變", async (t) => {
+  const { dir, run, main } = branchRepo(t);
+  git(dir, "branch", "b", main);
+  setUpstream(dir, "b", ".", ["refs/heads/main", "refs/heads/other"]);
+  const res = await deleteBranch(run, { name: "b", hash: main }, isDir);
+  assert.equal(res.outcome, "done");
+  assert.deepEqual(res.upstream, { remote: ["."], merge: ["refs/heads/main", "refs/heads/other"] });
+});
+
+test("deleteBranch：上游查詢逾時是 failed，不退回 HEAD", async (t) => {
+  const { dir, run, main } = branchRepo(t);
+  git(dir, "branch", "b", main);
+  const wrapped = record(brokenRun(run, (args) => args.some((arg) => arg.endsWith("@{upstream}")), TIMED_OUT));
+  const res = await deleteBranch(wrapped, { name: "b", hash: main }, isDir);
+  assert.equal(res.outcome, "failed");
+  assert.equal(res.failed.result.code, -1);
+  assert.deepEqual(branchCalls(wrapped.calls, "-d"), []);
+  assert.ok(heads(dir).includes("b"));
+});
+
+test("deleteBranch：HEAD 分離時刪別的分支照常", async (t) => {
+  const { dir, run, main } = branchRepo(t);
+  const c1 = commitAfter(dir, main, "one");
+  git(dir, "branch", "b", c1);
+  git(dir, "branch", "merged", main);
+  git(dir, "switch", "-q", "--detach");
+  const res = await deleteBranch(run, { name: "b", hash: c1 }, isDir);
+  assert.equal(res.outcome, "unmerged");
+  assert.equal(res.base, "HEAD");
+  assert.equal(res.baseHash, main);
+  assert.equal(res.baseHead, null);
+  assert.equal(res.count, 1);
+  assert.equal((await deleteBranch(run, { name: "merged", hash: main }, isDir)).outcome, "done");
+});
+
+test("deleteBranch：HEAD 還沒有任何提交時是 unmerged，清單是 null", async (t) => {
+  const { dir, run, main } = branchRepo(t);
+  git(dir, "branch", "b", main);
+  git(dir, "switch", "-q", "--orphan", "empty");
+  const res = await deleteBranch(run, { name: "b", hash: main }, isDir);
+  assert.equal(res.outcome, "unmerged");
+  assert.equal(res.base, "HEAD");
+  assert.equal(res.baseHash, null);
+  assert.equal(res.baseHead, "empty");
+  assert.equal(res.count, null);
+  assert.equal(res.commits, null);
+  assert.ok(heads(dir).includes("b"));
+});
+
+test("deleteBranch：目前分支與雜湊不符都是 changed", async (t) => {
+  const { dir, run, main } = branchRepo(t);
+  git(dir, "branch", "b", main);
+  const wrapped = record(run);
+  assert.equal((await deleteBranch(wrapped, { name: "main", hash: main }, isDir)).outcome, "changed");
+  assert.equal((await deleteBranch(wrapped, { name: "b", hash: "0".repeat(40) }, isDir)).outcome, "changed");
+  assert.deepEqual(branchCalls(wrapped.calls), []);
+  assert.deepEqual(heads(dir), ["b", "main"]);
+});
+
+test("deleteBranch：Feature 改名成 feature 並簽出之後刪 Feature 是 changed", async (t) => {
+  const { dir, run, main } = branchRepo(t);
+  git(dir, "branch", "Feature", main);
+  git(dir, "pack-refs", "--all");
+  git(dir, "branch", "-m", "Feature", "feature");
+  git(dir, "switch", "-q", "feature");
+  const res = await deleteBranch(run, { name: "Feature", hash: main }, isDir);
+  assert.equal(res.outcome, "changed");
+  assert.equal(tipOf(dir, "HEAD"), main);
+  assert.ok(heads(dir).includes("feature"));
+});
+
+test("deleteBranch：MyCase 在 packed-refs、MYCASE 被簽出時刪 MyCase 是 twin（雜湊相同也是）", async (t) => {
+  for (const same of [false, true]) {
+    const { dir, run, main } = branchRepo(t);
+    const c1 = commitAfter(dir, main, "one");
+    git(dir, "branch", "MyCase", c1);
+    git(dir, "pack-refs", "--all");
+    git(dir, "branch", "MYCASE", same ? c1 : main);
+    git(dir, "switch", "-q", "MYCASE");
+    const head = tipOf(dir, "HEAD");
+    const wrapped = record(run);
+    const res = await deleteBranch(wrapped, { name: "MyCase", hash: c1 }, isDir);
+    assert.equal(res.outcome, "twin");
+    assert.equal(res.other, "MYCASE");
+    assert.deepEqual(branchCalls(wrapped.calls), []);
+    assert.ok(heads(dir).includes("MyCase") && heads(dir).includes("MYCASE"));
+    assert.equal(tipOf(dir, "HEAD"), head);
+  }
+});
+
+test("deleteBranch：被別的 worktree 簽出時 git 拒絕，failed，分支還在", async (t) => {
+  const { base, dir, run, main } = branchRepo(t);
+  git(dir, "branch", "b", main);
+  git(dir, "worktree", "add", "-q", path.join(base, "wt"), "b");
+  const res = await deleteBranch(run, { name: "b", hash: main }, isDir);
+  assert.equal(res.outcome, "failed");
+  assert.match(res.failed.result.stderr, /used by worktree/);
+  assert.deepEqual(res.failed.command, ["branch", "-d", "--", "b"]);
+  assert.ok(heads(dir).includes("b"));
+});
+
+test("deleteBranch：別的 worktree 以另一種大小寫簽出時是 twin（feature 對 Feature、ς 對 Σ）", async (t) => {
+  for (const [name, spelling] of [["Feature", "feature"], ["Σ", "ς"]]) {
+    const { base, dir, run, main } = branchRepo(t);
+    const c1 = commitAfter(dir, main, "one");
+    git(dir, "branch", name, c1);
+    const wt = path.join(base, "wt");
+    otherSpellingWorktree(dir, wt, spelling);
+    const res = await deleteBranch(run, { name, hash: c1 }, isDir);
+    assert.equal(res.outcome, "twin", name);
+    assert.equal(res.other, spelling);
+    assert.ok(heads(dir).includes(name));
+    if (caseInsensitiveFs) assert.equal(tipOf(wt, "HEAD"), c1);
+  }
+});
+
+test("deleteBranch：上游設定來自 include.path 時 upstream 是 null，刪除再復原後的值仍是一筆", async (t) => {
+  const { base, dir, run, main } = branchRepo(t);
+  write(base, "inc.cfg", "[branch \"b\"]\n\tremote = origin\n\tmerge = refs/heads/b\n");
+  git(dir, "config", "include.path", path.join(base, "inc.cfg"));
+  git(dir, "branch", "b", main);
+  const before = configAll(dir, "branch.b.merge");
+  assert.deepEqual(before, ["refs/heads/b"]);
+  const res = await deleteBranch(run, { name: "b", hash: main }, isDir);
+  assert.equal(res.outcome, "done");
+  assert.equal(res.upstream, null);
+  assert.deepEqual(res.effective, { remote: ["origin"], merge: ["refs/heads/b"] });
+  const restored = await restoreBranch(run, { name: "b", hash: main, upstream: res.upstream, effective: res.effective }, isDir);
+  assert.equal(restored.outcome, "done");
+  assert.deepEqual(configAll(dir, "branch.b.merge"), before);
+  assert.deepEqual(configAll(dir, "branch.b.remote"), ["origin"]);
+});
+
+test("deleteBranch：基準在讀完雜湊之後被移動時，清單與數目仍對記下的 baseHash", async (t) => {
+  const { dir, run, main } = branchRepo(t);
+  const c1 = commitAfter(dir, main, "one");
+  const c2 = commitAfter(dir, c1, "two");
+  git(dir, "branch", "b", c2);
+  const wrapped = before(run, isHeadsList, async () => git(dir, "reset", "-q", "--hard", c1));
+  const res = await deleteBranch(wrapped, { name: "b", hash: c2 }, isDir);
+  assert.equal(res.outcome, "unmerged");
+  assert.equal(res.baseHash, main);
+  assert.equal(res.count, 2);
+  assert.equal(res.commits.length, 2);
+});
+
+test("deleteBranch：設定檔被鎖住時是 done 並帶 warning", async (t) => {
+  const { dir, run, main } = branchRepo(t);
+  git(dir, "branch", "b", main);
+  setUpstream(dir, "b", "origin", ["refs/heads/b"]);
+  const wrapped = lockedDuring(run, dir, (args) => args[0] === "branch" && args[1] === "-d");
+  const res = await deleteBranch(wrapped, { name: "b", hash: main }, isDir);
+  assert.equal(res.outcome, "done");
+  assert.match(res.warning, /update of config-file failed/);
+  assert.ok(!heads(dir).includes("b"));
+  assert.deepEqual(configAll(dir, "branch.b.merge"), ["refs/heads/b"]);
+});
+
+test("deleteBranch：讀上游設定失敗時拒絕，分支還在", async (t) => {
+  const { dir, run, main } = branchRepo(t);
+  git(dir, "branch", "b", main);
+  const wrapped = record(brokenRun(run, (args) => args[0] === "config" && args.includes("--get-all"), TIMED_OUT));
+  const res = await deleteBranch(wrapped, { name: "b", hash: main }, isDir);
+  assert.equal(res.outcome, "failed");
+  assert.deepEqual(branchCalls(wrapped.calls), []);
+  assert.ok(heads(dir).includes("b"));
+});
+
+test("deleteBranch：名稱是 -f 的請求不會被當成選項", async (t) => {
+  const { dir, run, main } = branchRepo(t);
+  git(dir, "update-ref", "refs/heads/-f", main);
+  git(dir, "branch", "keep", main);
+  const res = await deleteBranch(run, { name: "-f", hash: main }, isDir);
+  assert.equal(res.outcome, "done");
+  assert.deepEqual(heads(dir), ["keep", "main"]);
+  assert.equal(ownHead(dir), "main");
+
+  const c1 = commitAfter(dir, main, "one");
+  git(dir, "update-ref", "refs/heads/-f", c1);
+  setUpstream(dir, "-f", ".", ["refs/heads/keep"]);
+  const asked = await deleteBranch(run, { name: "-f", hash: c1 }, isDir);
+  assert.equal(asked.outcome, "unmerged");
+  assert.equal(asked.base, "refs/heads/keep");
+  const forced = await forceDeleteBranch(run, { name: "-f", hash: c1, ...pickRequest(asked) }, isDir);
+  assert.equal(forced.outcome, "done");
+  assert.deepEqual(heads(dir), ["keep", "main"]);
+  assert.equal(ownHead(dir), "main");
+});
+
+// ---- deleteBranch and forceDeleteBranch ----
+
+test("deleteBranch 與 forceDeleteBranch：來源是 symbolic ref 時是 symref，沒有跑刪除", async (t) => {
+  for (const where of ["here", "other worktree"]) {
+    const { base, dir, run, main } = branchRepo(t);
+    git(dir, "symbolic-ref", "refs/heads/alias", "refs/heads/main");
+    if (where === "here") {
+      git(dir, "switch", "-q", "alias");
+    } else {
+      git(dir, "switch", "-q", "-c", "dev");
+      git(dir, "worktree", "add", "-q", path.join(base, "wt"), "alias");
+    }
+    const wrapped = record(run);
+    const res = await deleteBranch(wrapped, { name: "alias", hash: main }, isDir);
+    assert.equal(res.outcome, "symref", where);
+    assert.equal(res.other, "refs/heads/main");
+    const forced = await forceDeleteBranch(wrapped, {
+      name: "alias", hash: main, upstream: null, effective: NO_SETTINGS, base: "HEAD", baseHash: main, baseHead: ownHead(dir),
+    }, isDir);
+    assert.equal(forced.outcome, "symref", where);
+    assert.deepEqual(branchCalls(wrapped.calls), []);
+    assert.equal(tipOf(dir, "HEAD"), main);
+    assert.ok(heads(dir).includes("alias"));
+  }
+});
+
+test("deleteBranch 與 forceDeleteBranch：-d 與確認後的 -D 都把 upstream 與 effective 帶到結果裡", async (t) => {
+  const { dir, run, main } = branchRepo(t);
+  git(dir, "branch", "merged", main);
+  setUpstream(dir, "merged", "origin", ["refs/heads/merged"]);
+  const done = await deleteBranch(run, { name: "merged", hash: main }, isDir);
+  assert.equal(done.outcome, "done");
+  assert.deepEqual(done.upstream, { remote: ["origin"], merge: ["refs/heads/merged"] });
+  assert.deepEqual(done.effective, { remote: ["origin"], merge: ["refs/heads/merged"] });
+
+  const c1 = commitAfter(dir, main, "one");
+  git(dir, "branch", "b", c1);
+  setUpstream(dir, "b", "origin", ["refs/heads/gone"]);
+  const asked = await deleteBranch(run, { name: "b", hash: c1 }, isDir);
+  assert.equal(asked.outcome, "unmerged");
+  const forced = await forceDeleteBranch(run, { name: "b", hash: c1, ...pickRequest(asked) }, isDir);
+  assert.equal(forced.outcome, "done");
+  assert.equal(forced.forced, true);
+  assert.deepEqual(forced.upstream, { remote: ["origin"], merge: ["refs/heads/gone"] });
+  assert.deepEqual(forced.effective, { remote: ["origin"], merge: ["refs/heads/gone"] });
+});
+
+const pickRequest = ({ upstream, effective, base, baseHash, baseHead }) => ({ upstream, effective, base, baseHash, baseHead });
+
+// ---- forceDeleteBranch ----
+
+async function unmergedBranch(t) {
+  const repo = branchRepo(t);
+  const { dir, run, main } = repo;
+  const c1 = commitAfter(dir, main, "one");
+  git(dir, "branch", "b", c1);
+  setUpstream(dir, "b", "origin", ["refs/heads/gone"]);
+  const asked = await deleteBranch(run, { name: "b", hash: c1 }, isDir);
+  assert.equal(asked.outcome, "unmerged");
+  return { ...repo, c1, request: { name: "b", hash: c1, ...pickRequest(asked) } };
+}
+
+test("forceDeleteBranch：刪掉未合併的分支", async (t) => {
+  const { dir, run, request } = await unmergedBranch(t);
+  const res = await forceDeleteBranch(run, request, isDir);
+  assert.equal(res.outcome, "done");
+  assert.equal(res.forced, true);
+  assert.equal(res.warning, null);
+  assert.ok(!heads(dir).includes("b"));
+  assert.deepEqual(configAll(dir, "branch.b.remote"), []);
+});
+
+test("forceDeleteBranch：雜湊不符是 changed", async (t) => {
+  const { dir, run, request } = await unmergedBranch(t);
+  const res = await forceDeleteBranch(run, { ...request, hash: "0".repeat(40) }, isDir);
+  assert.equal(res.outcome, "changed");
+  assert.ok(heads(dir).includes("b"));
+});
+
+test("forceDeleteBranch：視窗打開後上游設定換成另一個是 changed", async (t) => {
+  const { dir, run, request } = await unmergedBranch(t);
+  git(dir, "config", "--replace-all", "branch.b.merge", "refs/heads/other");
+  const res = await forceDeleteBranch(run, request, isDir);
+  assert.equal(res.outcome, "changed");
+  assert.ok(heads(dir).includes("b"));
+});
+
+test("forceDeleteBranch：基準的名稱相同但被移動是 changed", async (t) => {
+  const { dir, run, request } = await unmergedBranch(t);
+  git(dir, "commit", "-q", "--allow-empty", "-m", "moved");
+  const res = await forceDeleteBranch(run, request, isDir);
+  assert.equal(res.outcome, "changed");
+  assert.ok(heads(dir).includes("b"));
+});
+
+test("forceDeleteBranch：基準是 HEAD 而切到同一個提交上的另一個分支是 changed", async (t) => {
+  const { dir, run, request } = await unmergedBranch(t);
+  assert.equal(request.baseHead, "main");
+  git(dir, "switch", "-q", "-c", "same");
+  const res = await forceDeleteBranch(run, request, isDir);
+  assert.equal(res.outcome, "changed");
+  assert.ok(heads(dir).includes("b"));
+});
+
+test("forceDeleteBranch：來源在核對上游之後、-D 之前被移動是 changed", async (t) => {
+  const { dir, run, c1, request } = await unmergedBranch(t);
+  const c3 = commitAfter(dir, c1, "three");
+  const wrapped = record(before(run, isHeadsList, async () => git(dir, "update-ref", "refs/heads/b", c3)));
+  const res = await forceDeleteBranch(wrapped, request, isDir);
+  assert.equal(res.outcome, "changed");
+  assert.deepEqual(branchCalls(wrapped.calls), []);
+  assert.equal(tipOf(dir, "refs/heads/b"), c3);
+});
+
+test("forceDeleteBranch：只差大小寫的名稱是 twin（含別的 worktree）", async (t) => {
+  {
+    const { dir, run, main } = branchRepo(t);
+    const c1 = commitAfter(dir, main, "one");
+    git(dir, "branch", "MyCase", c1);
+    git(dir, "pack-refs", "--all");
+    git(dir, "branch", "MYCASE", main);
+    const res = await forceDeleteBranch(run, {
+      name: "MyCase", hash: c1, upstream: null, effective: NO_SETTINGS, base: "HEAD", baseHash: main, baseHead: "main",
+    }, isDir);
+    assert.equal(res.outcome, "twin");
+    assert.equal(res.other, "MYCASE");
+    assert.ok(heads(dir).includes("MyCase") && heads(dir).includes("MYCASE"));
+  }
+  {
+    const { base, dir, run, main } = branchRepo(t);
+    const c1 = commitAfter(dir, main, "one");
+    git(dir, "branch", "Feature", c1);
+    const wt = path.join(base, "wt");
+    otherSpellingWorktree(dir, wt, "feature");
+    const res = await forceDeleteBranch(run, {
+      name: "Feature", hash: c1, upstream: null, effective: NO_SETTINGS, base: "HEAD", baseHash: main, baseHead: "main",
+    }, isDir);
+    assert.equal(res.outcome, "twin");
+    assert.equal(res.other, "feature");
+    assert.ok(heads(dir).includes("Feature"));
+    if (caseInsensitiveFs) assert.equal(tipOf(wt, "HEAD"), c1);
+  }
+});
+
+// ---- restoreBranch ----
+
+async function deletedBranch(t, name, { remote = null, merges = [], tip = null } = {}) {
+  const repo = branchRepo(t);
+  const { dir, run, main } = repo;
+  const hash = tip ?? main;
+  git(dir, "branch", name, hash);
+  if (remote !== null) setUpstream(dir, name, remote, merges);
+  const settings = { remote: configAll(dir, `branch.${name}.remote`), merge: configAll(dir, `branch.${name}.merge`) };
+  const res = await deleteBranch(run, { name, hash }, isDir);
+  assert.equal(res.outcome, "done");
+  return { ...repo, settings, request: { name, hash, upstream: res.upstream, effective: res.effective } };
+}
+
+test("restoreBranch：回到原本的提交，上游設定的值與順序逐字相同（兩個 merge、remote 是 .、名稱含 . 與 '）", async (t) => {
+  const name = "rel.1'x";
+  const { dir, run, main, settings, request } = await deletedBranch(t, name, { remote: ".", merges: ["refs/heads/main", "refs/heads/other"] });
+  assert.ok(!heads(dir).includes(name));
+  const res = await restoreBranch(run, request, isDir);
+  assert.equal(res.outcome, "done");
+  assert.equal(tipOf(dir, `refs/heads/${name}`), main);
+  assert.deepEqual(configAll(dir, `branch.${name}.remote`), ["."]);
+  assert.deepEqual(configAll(dir, `branch.${name}.merge`), ["refs/heads/main", "refs/heads/other"]);
+  assert.deepEqual({ remote: configAll(dir, `branch.${name}.remote`), merge: configAll(dir, `branch.${name}.merge`) }, settings);
+});
+
+test("restoreBranch：沒有上游", async (t) => {
+  const { dir, run, main, request } = await deletedBranch(t, "b");
+  assert.equal(request.upstream, null);
+  const res = await restoreBranch(run, request, isDir);
+  assert.equal(res.outcome, "done");
+  assert.equal(tipOf(dir, "refs/heads/b"), main);
+  assert.deepEqual(configAll(dir, "branch.b.remote"), []);
+});
+
+test("restoreBranch：同名分支已存在是 exists，既有的分支不變，沒有跑 git branch", async (t) => {
+  const { dir, run, main, request } = await deletedBranch(t, "b");
+  const other = commitAfter(dir, main, "other");
+  git(dir, "branch", "b", other);
+  const wrapped = record(run);
+  const res = await restoreBranch(wrapped, request, isDir);
+  assert.equal(res.outcome, "exists");
+  assert.equal(res.other, "b");
+  assert.deepEqual(branchCalls(wrapped.calls), []);
+  assert.equal(tipOf(dir, "refs/heads/b"), other);
+});
+
+test("restoreBranch：同名分支在目標的檢查之後才出現時 git 拒絕，failed", async (t) => {
+  const { dir, run, main, request } = await deletedBranch(t, "b");
+  const other = commitAfter(dir, main, "other");
+  const wrapped = before(run, (args) => args[0] === "branch" && args[1] === "--no-track", async () => git(dir, "branch", "b", other));
+  const res = await restoreBranch(wrapped, request, isDir);
+  assert.equal(res.outcome, "failed");
+  assert.deepEqual(res.failed.command, ["branch", "--no-track", "--", "b", request.hash]);
+  assert.equal(tipOf(dir, "refs/heads/b"), other);
+});
+
+test("restoreBranch：某個 worktree 還沒有提交的 HEAD 是 topic 而要復原 topic/sub 是 dir", async (t) => {
+  const { base, dir, run, request } = await deletedBranch(t, "topic/sub");
+  const wt = path.join(base, "wt");
+  unbornWorktree(dir, wt, "topic");
+  const res = await restoreBranch(run, request, isDir);
+  assert.equal(res.outcome, "dir");
+  assert.equal(res.other, "topic");
+  assert.ok(!heads(dir).includes("topic/sub"));
+  assert.ok(firstCommitWorks(wt));
+});
+
+test("restoreBranch：repo 自己的值在前、include 的值在後時分支建回，回報與之前不同，不寫 include 的檔案", async (t) => {
+  const repo = branchRepo(t);
+  const { base, dir, run, main } = repo;
+  git(dir, "branch", "b", main);
+  git(dir, "config", "branch.b.merge", "refs/heads/own");
+  const inc = path.join(base, "inc.cfg");
+  write(base, "inc.cfg", "[branch \"b\"]\n\tmerge = refs/heads/included\n");
+  git(dir, "config", "include.path", inc);
+  assert.deepEqual(configAll(dir, "branch.b.merge"), ["refs/heads/own", "refs/heads/included"]);
+  const deleted = await deleteBranch(run, { name: "b", hash: main }, isDir);
+  assert.equal(deleted.outcome, "done");
+  assert.deepEqual(deleted.upstream, { remote: [], merge: ["refs/heads/own"] });
+  const res = await restoreBranch(run, { name: "b", hash: main, upstream: deleted.upstream, effective: deleted.effective }, isDir);
+  assert.equal(res.outcome, "differs");
+  assert.equal(res.unchecked, false);
+  assert.equal(tipOf(dir, "refs/heads/b"), main);
+  assert.equal(fs.readFileSync(inc, "utf8"), "[branch \"b\"]\n\tmerge = refs/heads/included\n");
+});
+
+test("restoreBranch：最後一次讀有效值失敗時分支建回，回報無法核對", async (t) => {
+  const { dir, run, main, request } = await deletedBranch(t, "b", { remote: "origin", merges: ["refs/heads/b"] });
+  const effectiveRead = (args) => args[0] === "config" && args.includes("--get-all") && !args.includes("--local");
+  const res = await restoreBranch(brokenRun(run, effectiveRead, TIMED_OUT), request, isDir);
+  assert.equal(res.outcome, "differs");
+  assert.equal(res.unchecked, true);
+  assert.equal(res.failed.result.code, -1);
+  assert.equal(tipOf(dir, "refs/heads/b"), main);
+  assert.deepEqual(configAll(dir, "branch.b.merge"), ["refs/heads/b"]);
+});
+
+test("restoreBranch：遠端追蹤分支已不在時設定照樣寫回", async (t) => {
+  const { dir, run, request } = await deletedBranch(t, "b", { remote: "origin", merges: ["refs/heads/gone"] });
+  const res = await restoreBranch(run, request, isDir);
+  assert.equal(res.outcome, "done");
+  assert.deepEqual(configAll(dir, "branch.b.remote"), ["origin"]);
+  assert.deepEqual(configAll(dir, "branch.b.merge"), ["refs/heads/gone"]);
+});
+
+test("restoreBranch：本地有 origin/feature 而上游是遠端的 origin/feature 時 remote 仍是 origin", async (t) => {
+  const repo = branchRepo(t);
+  const { dir, run, main } = repo;
+  git(dir, "update-ref", "refs/remotes/origin/feature", main);
+  git(dir, "branch", "origin/feature", main);
+  git(dir, "branch", "b", main);
+  setUpstream(dir, "b", "origin", ["refs/heads/feature"]);
+  const deleted = await deleteBranch(run, { name: "b", hash: main }, isDir);
+  assert.equal(deleted.outcome, "done");
+  const res = await restoreBranch(run, { name: "b", hash: main, upstream: deleted.upstream, effective: deleted.effective }, isDir);
+  assert.equal(res.outcome, "done");
+  assert.deepEqual(configAll(dir, "branch.b.remote"), ["origin"]);
+  assert.equal(git(dir, "rev-parse", "--symbolic-full-name", "b@{upstream}").trim(), "refs/remotes/origin/feature");
+});
+
+test("restoreBranch：pack-refs 之後有只差大小寫的分支是 twin，那個分支不變", async (t) => {
+  const { dir, run, main, request } = await deletedBranch(t, "mycase");
+  const other = commitAfter(dir, main, "other");
+  git(dir, "branch", "MyCase", other);
+  git(dir, "pack-refs", "--all");
+  const res = await restoreBranch(run, request, isDir);
+  assert.equal(res.outcome, "twin");
+  assert.equal(res.other, "MyCase");
+  assert.equal(tipOf(dir, "refs/heads/MyCase"), other);
+  assert.ok(!heads(dir).includes("mycase"));
+});
+
+test("restoreBranch：某個 worktree 在 switch --orphan 之後還沒有提交時是 exists", async (t) => {
+  const { base, dir, run, request } = await deletedBranch(t, "b");
+  const wt = path.join(base, "wt");
+  unbornWorktree(dir, wt, "b");
+  const res = await restoreBranch(run, request, isDir);
+  assert.equal(res.outcome, "exists");
+  assert.ok(!resolves(wt, "HEAD"));
+  assert.ok(!heads(dir).includes("b"));
+});
+
+test("restoreBranch：刪除時設定檔被鎖住留下兩個 merge 值，復原後值與順序與刪除前相同", async (t) => {
+  const { dir, run, main } = branchRepo(t);
+  git(dir, "branch", "b", main);
+  setUpstream(dir, "b", ".", ["refs/heads/main", "refs/heads/other"]);
+  const wrapped = lockedDuring(run, dir, (args) => args[0] === "branch" && args[1] === "-d");
+  const deleted = await deleteBranch(wrapped, { name: "b", hash: main }, isDir);
+  assert.equal(deleted.outcome, "done");
+  assert.match(deleted.warning, /update of config-file failed/);
+  assert.deepEqual(configAll(dir, "branch.b.merge"), ["refs/heads/main", "refs/heads/other"]);
+  const res = await restoreBranch(run, { name: "b", hash: main, upstream: deleted.upstream, effective: deleted.effective }, isDir);
+  assert.equal(res.outcome, "done");
+  assert.deepEqual(configAll(dir, "branch.b.remote"), ["."]);
+  assert.deepEqual(configAll(dir, "branch.b.merge"), ["refs/heads/main", "refs/heads/other"]);
+});
+
+test("restoreBranch：寫回上游設定失敗時分支已建回，回報 upstream", async (t) => {
+  const { dir, run, main, request } = await deletedBranch(t, "b", { remote: "origin", merges: ["refs/heads/b"] });
+  const res = await restoreBranch(brokenRun(run, (args) => args[0] === "config" && args.includes("--replace-all"), { code: 4, stdout: "", stderr: "error: simulated" }), request, isDir);
+  assert.equal(res.outcome, "upstream");
+  assert.equal(res.failed.result.stderr, "error: simulated");
+  assert.equal(tipOf(dir, "refs/heads/b"), main);
+});
+
+// ---- renameBranch ----
+
+const rename = (run, old, name, hash, unset = false) => renameBranch(run, { old, name, unset, hash }, isDir);
+
+test("renameBranch：一般分支", async (t) => {
+  const { dir, run, main } = branchRepo(t);
+  git(dir, "branch", "b", main);
+  const res = await rename(run, "b", "c", main);
+  assert.equal(res.outcome, "done");
+  assert.deepEqual(heads(dir), ["c", "main"]);
+  assert.equal(tipOf(dir, "refs/heads/c"), main);
+});
+
+test("renameBranch：目前分支，HEAD 跟著", async (t) => {
+  const { dir, run, main } = branchRepo(t);
+  const res = await rename(run, "main", "trunk", main);
+  assert.equal(res.outcome, "done");
+  assert.equal(ownHead(dir), "trunk");
+  assert.equal(tipOf(dir, "HEAD"), main);
+});
+
+test("renameBranch：上游保留，unset 時取消上游", async (t) => {
+  const { dir, run, main } = branchRepo(t);
+  git(dir, "branch", "b", main);
+  setUpstream(dir, "b", "origin", ["refs/heads/b"]);
+  assert.equal((await rename(run, "b", "c", main)).outcome, "done");
+  assert.deepEqual(configAll(dir, "branch.c.remote"), ["origin"]);
+  assert.deepEqual(configAll(dir, "branch.c.merge"), ["refs/heads/b"]);
+  assert.equal((await rename(run, "c", "d", main, true)).outcome, "done");
+  assert.deepEqual(configAll(dir, "branch.d.remote"), []);
+  assert.deepEqual(configAll(dir, "branch.d.merge"), []);
+  assert.ok(heads(dir).includes("d"));
+});
+
+test("renameBranch：沒有上游時 unset 照樣成功", async (t) => {
+  const { dir, run, main } = branchRepo(t);
+  git(dir, "branch", "b", main);
+  const res = await rename(run, "b", "c", main, true);
+  assert.equal(res.outcome, "done");
+  assert.ok(heads(dir).includes("c"));
+});
+
+test("renameBranch：取消上游失敗時分支已改名，回報 unset", async (t) => {
+  const { dir, run, main } = branchRepo(t);
+  git(dir, "branch", "b", main);
+  setUpstream(dir, "b", "origin", ["refs/heads/b"]);
+  const wrapped = brokenRun(run, (args) => args.includes("--unset-upstream"), { code: 128, stdout: "", stderr: "fatal: simulated" });
+  const res = await rename(wrapped, "b", "c", main, true);
+  assert.equal(res.outcome, "unset");
+  assert.deepEqual(res.failed.command, ["branch", "--unset-upstream", "--", "c"]);
+  assert.deepEqual(heads(dir), ["c", "main"]);
+});
+
+test("renameBranch：新名稱已存在是 exists；檢查之後才出現時 git 拒絕，failed", async (t) => {
+  const { dir, run, main } = branchRepo(t);
+  git(dir, "branch", "b", main);
+  git(dir, "branch", "c", main);
+  const wrapped = record(run);
+  const res = await rename(wrapped, "b", "c", main);
+  assert.equal(res.outcome, "exists");
+  assert.equal(res.other, "c");
+  assert.deepEqual(branchCalls(wrapped.calls), []);
+  assert.deepEqual(heads(dir), ["b", "c", "main"]);
+
+  const late = before(run, (args) => args[0] === "branch" && args[1] === "-m", async () => git(dir, "branch", "d", main));
+  const refused = await rename(late, "b", "d", main);
+  assert.equal(refused.outcome, "failed");
+  assert.match(refused.failed.result.stderr, /already exists/);
+  assert.deepEqual(heads(dir), ["b", "c", "d", "main"]);
+});
+
+test("renameBranch：某個 worktree 還沒有提交的 HEAD 是 topic/sub 而新名稱是 topic 時是 dir", async (t) => {
+  const { base, dir, run, main } = branchRepo(t);
+  git(dir, "branch", "b", main);
+  const wt = path.join(base, "wt");
+  unbornWorktree(dir, wt, "topic/sub");
+  const res = await rename(run, "b", "topic", main);
+  assert.equal(res.outcome, "dir");
+  assert.equal(res.other, "topic/sub");
+  assert.ok(heads(dir).includes("b"));
+  assert.ok(firstCommitWorks(wt));
+});
+
+test("renameBranch：雜湊不符是 changed", async (t) => {
+  const { dir, run, main } = branchRepo(t);
+  git(dir, "branch", "b", main);
+  const res = await rename(run, "b", "c", "0".repeat(40));
+  assert.equal(res.outcome, "changed");
+  assert.ok(heads(dir).includes("b"));
+});
+
+test("renameBranch：新名稱是 -f 時 git 拒絕，沒有分支被蓋掉", async (t) => {
+  const { dir, run, main } = branchRepo(t);
+  const c1 = commitAfter(dir, main, "one");
+  git(dir, "branch", "b", c1);
+  const before = headsWithTips(dir);
+  const res = await rename(run, "b", "-f", c1);
+  assert.equal(res.outcome, "failed");
+  assert.deepEqual(res.failed.command, ["branch", "-m", "--", "b", "-f"]);
+  assert.equal(headsWithTips(dir), before);
+  assert.equal(ownHead(dir), "main");
+});
+
+test("renameBranch：pack-refs 之後把另一個分支改成只差大小寫的名稱是 twin，兩個都不變", async (t) => {
+  const { dir, run, main } = branchRepo(t);
+  const c1 = commitAfter(dir, main, "one");
+  git(dir, "branch", "mycase", main);
+  git(dir, "branch", "other", c1);
+  git(dir, "pack-refs", "--all");
+  const before = headsWithTips(dir);
+  const res = await rename(run, "other", "MYCASE", c1);
+  assert.equal(res.outcome, "twin");
+  assert.equal(res.other, "mycase");
+  assert.equal(headsWithTips(dir), before);
+});
+
+test("renameBranch：只改自己的大小寫照 git 的結果", async (t) => {
+  {
+    const { dir, run, main } = branchRepo(t);
+    git(dir, "branch", "mycase", main);
+    git(dir, "pack-refs", "--all");
+    const res = await rename(run, "mycase", "MyCase", main);
+    assert.equal(res.outcome, "done");
+    assert.deepEqual(heads(dir), ["MyCase", "main"]);
+  }
+  {
+    const { dir, run, main } = branchRepo(t);
+    git(dir, "branch", "mycase", main);
+    const res = await rename(run, "mycase", "MyCase", main);
+    if (caseInsensitiveFs) {
+      assert.equal(res.outcome, "failed");
+      assert.ok(heads(dir).includes("mycase"));
+    } else {
+      assert.equal(res.outcome, "done");
+      assert.deepEqual(heads(dir), ["MyCase", "main"]);
+    }
+  }
+});
+
+test("renameBranch：來源有只差大小寫的名稱是 twin（含別的 worktree 以另一種大小寫簽出）", async (t) => {
+  {
+    const { dir, run, main } = branchRepo(t);
+    const c1 = commitAfter(dir, main, "one");
+    git(dir, "branch", "MyCase", c1);
+    git(dir, "pack-refs", "--all");
+    git(dir, "branch", "MYCASE", main);
+    const before = headsWithTips(dir);
+    const res = await rename(run, "MyCase", "renamed", c1);
+    assert.equal(res.outcome, "twin");
+    assert.equal(res.other, "MYCASE");
+    assert.equal(headsWithTips(dir), before);
+  }
+  {
+    const { base, dir, run, main } = branchRepo(t);
+    git(dir, "branch", "Feature", main);
+    const wt = path.join(base, "wt");
+    otherSpellingWorktree(dir, wt, "feature");
+    const res = await rename(run, "Feature", "renamed", main);
+    assert.equal(res.outcome, "twin");
+    assert.equal(res.other, "feature");
+    assert.ok(heads(dir).includes("Feature"));
+    if (caseInsensitiveFs) assert.equal(tipOf(wt, "HEAD"), main);
+  }
+});
+
+test("renameBranch：新名稱是某個 worktree 還沒有提交的 HEAD 時是 exists，拼法不同時是 twin", async (t) => {
+  const { base, dir, run, main } = branchRepo(t);
+  git(dir, "branch", "b", main);
+  const wt = path.join(base, "wt");
+  unbornWorktree(dir, wt, "fresh");
+  const exists = await rename(run, "b", "fresh", main);
+  assert.equal(exists.outcome, "exists");
+  assert.equal(exists.other, "fresh");
+  const twin = await rename(run, "b", "FRESH", main);
+  assert.equal(twin.outcome, "twin");
+  assert.equal(twin.other, "fresh");
+  assert.ok(heads(dir).includes("b"));
+  assert.ok(!resolves(wt, "HEAD"));
+});
+
+test("renameBranch：被別的 worktree 以相同拼法簽出的分支只改大小寫是 done，那個 worktree 的 HEAD 跟著", async (t) => {
+  if (!caseInsensitiveFs) {
+    t.skip("this filesystem keeps both spellings apart");
+    return;
+  }
+  const { base, dir, run, main } = branchRepo(t);
+  git(dir, "branch", "mycase", main);
+  const wt = path.join(base, "wt");
+  git(dir, "worktree", "add", "-q", wt, "mycase");
+  git(dir, "pack-refs", "--all");
+  const res = await rename(run, "mycase", "MyCase", main);
+  assert.equal(res.outcome, "done");
+  assert.equal(ownHead(wt), "MyCase");
+  assert.equal(tipOf(wt, "HEAD"), main);
+});
+
+test("renameBranch：設定檔被鎖住時是 partial", async (t) => {
+  const { dir, run, main } = branchRepo(t);
+  git(dir, "branch", "b", main);
+  setUpstream(dir, "b", "origin", ["refs/heads/b"]);
+  const wrapped = lockedDuring(run, dir, (args) => args[0] === "branch" && args[1] === "-m");
+  const res = await rename(wrapped, "b", "c", main);
+  assert.equal(res.outcome, "partial");
+  assert.match(res.failed.result.stderr, /update of config-file failed/);
+  assert.deepEqual(heads(dir), ["c", "main"]);
+});
+
+test("renameBranch：-m 失敗後兩個名稱都不在是 uncertain", async (t) => {
+  const { dir, run, main } = branchRepo(t);
+  git(dir, "branch", "b", main);
+  const wrapped = before(run, (args) => args[0] === "branch" && args[1] === "-m", async () => git(dir, "branch", "-D", "b"));
+  const res = await rename(wrapped, "b", "c", main);
+  assert.equal(res.outcome, "uncertain");
+  assert.ok(res.failed.result.code !== 0);
+  assert.deepEqual(heads(dir), ["main"]);
+});
+
+test("renameBranch：舊名稱不在而新名稱指向別的提交是 uncertain", async (t) => {
+  const { dir, run, main } = branchRepo(t);
+  const c1 = commitAfter(dir, main, "one");
+  git(dir, "branch", "b", main);
+  const wrapped = async (args, opts) => {
+    if (args[0] === "branch" && args[1] === "-m") {
+      await run(args, opts);
+      git(dir, "update-ref", "refs/heads/c", c1);
+      return { code: 128, stdout: "", stderr: "fatal: simulated" };
+    }
+    return run(args, opts);
+  };
+  const res = await rename(wrapped, "b", "c", main);
+  assert.equal(res.outcome, "uncertain");
+  assert.equal(res.failed.result.stderr, "fatal: simulated");
+  assert.equal(tipOf(dir, "refs/heads/c"), c1);
+});
+
+test("renameBranch：topic 改成 topic/sub 再改回來", async (t) => {
+  const { dir, run, main } = branchRepo(t);
+  git(dir, "branch", "topic", main);
+  assert.equal((await rename(run, "topic", "topic/sub", main)).outcome, "done");
+  assert.deepEqual(heads(dir), ["main", "topic/sub"]);
+  assert.equal((await rename(run, "topic/sub", "topic", main)).outcome, "done");
+  assert.deepEqual(heads(dir), ["main", "topic"]);
 });
