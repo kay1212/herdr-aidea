@@ -1332,4 +1332,4 @@ JetBrains 的做法查自 intellij-community master（2026-12-23）：`GitDelete
   - 視窗可拖標題列；拖完打字仍進輸入框。
   - 選定打字時就地改寫（原本準備的備案是不改輸入、只顯示會改成什麼，不需要）。
 - **名稱規則的實作**：`cleanBranchTyping` 是一個不動點迴圈（第 1 段把空白與控制字元換成 `-`、拿掉禁用字元；第 2 段重複套用拿掉 `@{`、`//`→`/`、`..`→`.`、`/.`→`/`、`./`→`/` 與開頭的 `.`、`-`、`/`，直到不再變），順序不影響結果，所以 `~-f` 不剩 `-f`、`a@@{{b` 不剩 `a@{b`；`cleanBranchName` 再重複拿掉結尾的 `.`、`/`、`.lock`；`foo/.lock/` 因為 `/.` 先被換成 `/` 而得 `foo/lock`。`validBranchName` 涵蓋整理規則管不到的情況（以 `-` 開頭、空的段、中間一段以 `.lock` 結尾等）；單獨一個 `@` 不另擋，交給 git。`renameError` 的 `HEAD` 比對用 `foldPath`；`topic` 在 `topic/sub` 的舊名稱以外有別的分支占著時先落在第 4 條（`dir`），不是第 5 條（`exists`）。
-- **還沒在實機確認的**：`InputState.new` 本身若觸發一次 `change`，視窗一打開就是 `touched` 並顯示 `already exists`；Herdr 對同 key 再開一次的行為；高度 200／170 是否放得下；切換 layout 關掉視窗時 `close()` 沒有錯誤（`herdr-app status` 的 errors）。見 `docs/spec.md` GP-158。
+- **實機確認過的（2026-12-24）**：`InputState.new` 不會觸發讓視窗一打開就是 `touched` 的 `change`；同 key 再開一次會換成新的那一個；高度 200／170 都放得下。**還沒確認的**：切換 layout 關掉視窗時 `close()` 沒有錯誤（`herdr-app status` 的 errors）。見 `docs/spec.md` GP-158。
